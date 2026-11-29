@@ -38,7 +38,14 @@ const {
     deleteLedgerEntriesForOfficialBills,
 } = require('./resellerErpLedger');
 const { registerResellerErpLedgerCategoryRoutes } = require('./resellerErpLedgerCategories');
-const { registerResellerErpCounterReportRoutes } = require('./resellerErpCounterReport');
+const {
+    registerResellerErpCounterReportRoutes,
+    seedEstimateCounterSession,
+    mergeEstimateCounterSession,
+    preserveCounterSessionFields,
+    parseSession: parseCounterSession,
+    parseLines: parseCounterLines,
+} = require('./resellerErpCounterReport');
 const { registerResellerErpSlabSettingsRoutes } = require('./resellerErpSlabSettings');
 const {
     ensureCashBookCustomers,
@@ -1865,6 +1872,9 @@ function registerResellerErpRoutes(app, deps) {
                     });
                 }
             }
+            if (billType === 'estimate' && req.body.session && typeof req.body.session === 'object') {
+                req.body.session = seedEstimateCounterSession(req.body.session, lines);
+            }
             const sessionJson =
                 req.body.session && typeof req.body.session === 'object'
                     ? JSON.stringify(req.body.session)
@@ -2019,7 +2029,7 @@ function registerResellerErpRoutes(app, deps) {
             const id = parseInt(String(req.params.id), 10);
             if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid id' });
             const existingRows = await query(
-                `SELECT bill_type, status FROM reseller_erp_bills
+                `SELECT bill_type, status, lines_json, session_json FROM reseller_erp_bills
                  WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
                 [id, req.user.id],
             );
@@ -2037,6 +2047,12 @@ function registerResellerErpRoutes(app, deps) {
             const lines = normalizeErpBillLines(req.body.lines);
             if (!req.body.session || typeof req.body.session !== 'object') req.body.session = {};
             req.body.session = ensureSessionNetTotalInr(req.body, lines);
+            if (existingType === 'estimate') {
+                const prevSession = parseCounterSession(existingRows[0].session_json);
+                const prevLines = parseCounterLines(existingRows[0].lines_json);
+                const merged = preserveCounterSessionFields(prevSession, req.body.session);
+                req.body.session = mergeEstimateCounterSession(merged, prevLines, lines);
+            }
             const gstEnabled = billGstEnabledFromPayload(req.body);
             if (!gstEnabled) req.body.session.gstEnabled = false;
             const billTypeForTotal = String(

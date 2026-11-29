@@ -57,7 +57,7 @@ function CounterWiseDocument({ report }: { report: CounterWisePdfReport }) {
         <Text style={styles.title}>Counter wise report</Text>
         <Text style={styles.sub}>
           Weights in grams
-          {report.jewelleryMetal ? ` · ${report.jewelleryMetal} metal filter` : ''} · {period}
+          {report.jewelleryMetal ? ` · metal ${report.jewelleryMetal}` : ''} · {period}
         </Text>
         <View style={styles.header}>
           <Text style={styles.cName}>Counter</Text>
@@ -89,5 +89,8 @@ function CounterWiseDocument({ report }: { report: CounterWisePdfReport }) {
 
 export async function previewCounterWisePdf(report: CounterWisePdfReport) {
   const blob = await pdf(<CounterWiseDocument report={report} />).toBlob()
-  await presentPdfBlob(blob, `counter-wise-${report.from}-${report.to}.pdf`)
+  await presentPdfBlob(
+    blob,
+    `counter-wise-${report.jewelleryMetal || 'all'}-${report.from}-${report.to}.pdf`,
+  )
 }

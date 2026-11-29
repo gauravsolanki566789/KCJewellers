@@ -23,6 +23,10 @@ const {
     operatorCanSaveSalesBill,
 } = require('./resellerErpOperators');
 const { recomputeRunningTagBalances } = require('./resellerErpRunningTags');
+const {
+    stampApprovalIssuedSession,
+    stampApprovalReturnedSession,
+} = require('./resellerErpCounterReport');
 
 const DEFAULT_APPROVAL_NARRATIONS = [
     'ITEM SENT FOR REPAIR AND POLISH',
@@ -311,7 +315,7 @@ function registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson,
                 session.approvalNarration = narration;
                 session.approvalSourceEstimateNumber = String(row.bill_number || '').trim();
                 session.approvalSourceEstimateStatus = status || 'draft';
-                session.approvalIssuedAt = new Date().toISOString();
+                session = stampApprovalIssuedSession(session, lines);
                 const updated = await query(
                     `UPDATE reseller_erp_bills SET
                         bill_type = 'approval',
@@ -396,11 +400,16 @@ function registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson,
                 }
                 const lines = parseLines(row.lines_json);
                 await restorePiecesInStock(query, req.user.id, lines);
-                const nextSession = { ...session };
-                delete nextSession.approvalNarration;
-                delete nextSession.approvalIssuedAt;
-                delete nextSession.approvalSourceEstimateNumber;
-                delete nextSession.approvalSourceEstimateStatus;
+                const nextSession = stampApprovalReturnedSession(
+                    {
+                        ...session,
+                        approvalNarration: session.approvalNarration,
+                        approvalIssuedAt: session.approvalIssuedAt,
+                        approvalSourceEstimateNumber: session.approvalSourceEstimateNumber,
+                        approvalSourceEstimateStatus: session.approvalSourceEstimateStatus,
+                    },
+                    lines,
+                );
                 const updated = await query(
                     `UPDATE reseller_erp_bills SET
                         bill_type = 'estimate',

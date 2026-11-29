@@ -80,8 +80,8 @@ export function ErpCounterWiseReport({
       const next = { ...openDraft }
       for (const c of COUNTERS) {
         const row = res.data.rows.find((r) => r.counter_key === c.key || r.counter === c.key)
-        const storeKey = row?.opening_store_key || (c.key === 'metal' ? `metal_${jewelleryMetal}` : c.key)
-        const o = res.data.openings?.[storeKey] || (c.key === 'metal' ? res.data.openings?.[c.key] : undefined)
+        const storeKey = row?.opening_store_key || `${c.key}_${jewelleryMetal}`
+        const o = res.data.openings?.[storeKey] || res.data.openings?.[c.key]
         next[c.key] = {
           gm: o ? exactGm(o.opening_gm) : next[c.key].gm,
           date: o?.opening_date || from,
@@ -103,13 +103,13 @@ export function ErpCounterWiseReport({
 
   const saveOpening = async (key: CounterKey) => {
     try {
-      const storeKey = key === 'metal' ? `metal_${jewelleryMetal}` : key
+      const storeKey = `${key}_${jewelleryMetal}`
       await axios.put('/api/reseller/erp/ledger/counter-openings', {
         counter_key: storeKey,
         opening_gm: Number(openDraft[key].gm) || 0,
         opening_date: openDraft[key].date || from,
       })
-      appAlert(`Opening saved for ${key}`, 'success')
+      appAlert(`Opening saved for ${key === 'metal' ? `metal ${jewelleryMetal}` : key}`, 'success')
       await load()
     } catch (e) {
       alert(erpErr(e))
@@ -211,7 +211,7 @@ export function ErpCounterWiseReport({
             {COUNTERS.map((c) => (
               <div key={c.key} className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white p-3">
                 <p className="text-sm font-semibold capitalize text-[var(--color-jewelry-black,#1a1814)]">
-                  {c.key === 'metal' ? `metal ${jewelleryMetal}` : c.label}
+                  {c.key === 'metal' ? `metal ${jewelleryMetal}` : `${c.label} (${jewelleryMetal})`}
                 </p>
                 <label className="mt-2 block text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                   Opening (g)
