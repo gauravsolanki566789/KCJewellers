@@ -23,7 +23,8 @@ import { resellerErpModulePath } from '@/lib/reseller-erp-modules'
 import { appAlert, appConfirm } from '@/lib/app-notice'
 import { erpDateFilterToIso, formatErpDateDdMmYyyy, isoToDdMmYyyyInput, erpDefaultHistoryFromIso, erpTodayIso } from '@/lib/erp-date-format'
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
-import { ClipboardList, FileText, Loader2, RotateCcw, ShoppingCart, Trash2 } from 'lucide-react'
+import { ClipboardList, Eye, FileText, Loader2, RotateCcw, ShoppingCart, Trash2 } from 'lucide-react'
+import { ErpApprovalPreviewEditor } from '@/components/reseller/erp/ErpApprovalPreviewEditor'
 import { billWeightGm, summarizeBillsMetalTotals } from '@/lib/erp-bill-metal-totals'
 import { formatMetalGm } from '@/lib/erp-ledger-metal'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
@@ -46,6 +47,7 @@ export function ErpApprovalIssueWorkspace() {
   const [to, setTo] = useState('')
   const [onDate, setOnDate] = useState('')
   const [actionId, setActionId] = useState<number | null>(null)
+  const [previewBill, setPreviewBill] = useState<ErpBill | null>(null)
 
   const sessionRestore = useErpModuleSession(
     'approval-issue',
@@ -97,6 +99,18 @@ export function ErpApprovalIssueWorkspace() {
     }, 200)
     return () => clearTimeout(t)
   }, [load])
+
+  const openPreview = async (id: number) => {
+    setActionId(id)
+    try {
+      const res = await axios.get<{ bill: ErpBill }>(`/api/reseller/erp/bills/${id}`)
+      setPreviewBill(res.data.bill)
+    } catch (e) {
+      alert(erpErr(e))
+    } finally {
+      setActionId(null)
+    }
+  }
 
   const downloadPdf = async (id: number) => {
     setBusy(true)
@@ -215,6 +229,16 @@ export function ErpApprovalIssueWorkspace() {
     const acting = actionId === b.id
     return (
       <div className="flex flex-wrap gap-1">
+        <button
+          type="button"
+          className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 text-[11px] font-semibold text-[var(--color-jewelry-black,#1a1814)] hover:bg-[var(--color-slate-900,#faf8f4)]"
+          title="Preview pieces — scan to add or highlight, then save"
+          disabled={acting}
+          onClick={() => void openPreview(b.id)}
+        >
+          {acting ? <Loader2 className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}
+          Preview
+        </button>
         <button
           type="button"
           className="inline-flex size-9 items-center justify-center rounded-lg border border-[var(--color-slate-700,#e8e4df)] text-[var(--color-jewelry-black,#1a1814)] hover:bg-[var(--color-slate-900,#faf8f4)]"
@@ -435,6 +459,20 @@ export function ErpApprovalIssueWorkspace() {
           </tbody>
         </table>
       </div>
+
+      {previewBill ? (
+        <ErpApprovalPreviewEditor
+          bill={previewBill}
+          slabSettingsRaw={auth.user}
+          onClose={() => setPreviewBill(null)}
+          onSaved={(next) => {
+            setPreviewBill(next)
+            setBills((prev) => prev.map((row) => (row.id === next.id ? next : row)))
+            setOpenApprovals((prev) => prev.map((row) => (row.id === next.id ? next : row)))
+          }}
+          onPreviewPdf={(id) => void downloadPdf(id)}
+        />
+      ) : null}
     </div>
   )
 }

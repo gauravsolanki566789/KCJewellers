@@ -8,6 +8,7 @@ const {
     lookupStockPiece,
     markPiecesSold,
     findSoldBarcodeConflicts,
+    findOpenEstimateBarcodeConflicts,
     restorePiecesInStock,
     markReturnedPiecesSoldAgain,
     assertStockAvailableForBillLines,
@@ -513,11 +514,6 @@ async function nextBillNumber(query, userId, billType) {
         const { n, width } = nextGapNumber(used, 3);
         return `${prefix}${String(n).padStart(width, '0')}`;
     }
-    const rows = await query(
-        `SELECT bill_number FROM reseller_erp_bills
-         WHERE reseller_user_id = $1 AND bill_type = $2 AND UPPER(bill_number) ~ $3`,
-        [userId, billType, `^${prefix}-[0-9]+$`],
-    );
     const used = new Set();
     const re = new RegExp(`^${prefix}-(\\d+)$`, 'i');
     const ingestEstimateNumber = (billNumber) => {
@@ -529,8 +525,22 @@ async function nextBillNumber(query, userId, billType) {
         if (billType === 'estimate' && digits.length > 3 && n < 1000) return;
         used.add(n);
     };
-    for (const row of rows) ingestEstimateNumber(row.bill_number);
     if (billType === 'estimate') {
+        const live = await query(
+            `SELECT bill_number FROM reseller_erp_bills
+             WHERE reseller_user_id = $1 AND UPPER(bill_number) ~ '^ESTIMATE-[0-9]+$'`,
+            [userId],
+        );
+        for (const row of live) ingestEstimateNumber(row.bill_number);
+        const reserved = await query(
+            `SELECT NULLIF(TRIM(session_json->>'approvalSourceEstimateNumber'), '') AS bill_number
+             FROM reseller_erp_bills
+             WHERE reseller_user_id = $1
+               AND session_json ? 'approvalSourceEstimateNumber'
+               AND COALESCE(NULLIF(TRIM(session_json->>'approvalSourceEstimateNumber'), ''), '') <> ''`,
+            [userId],
+        );
+        for (const row of reserved) ingestEstimateNumber(row.bill_number);
         try {
             const archived = await query(
                 `SELECT bill_number FROM reseller_erp_lane_estimate_archive WHERE reseller_user_id = $1`,
@@ -540,10 +550,46 @@ async function nextBillNumber(query, userId, billType) {
         } catch {
             /* archive table may not exist until shadow schema migrates */
         }
+    } else {
+        const rows = await query(
+            `SELECT bill_number FROM reseller_erp_bills
+             WHERE reseller_user_id = $1 AND bill_type = $2 AND UPPER(bill_number) ~ $3`,
+            [userId, billType, `^${prefix}-[0-9]+$`],
+        );
+        for (const row of rows) ingestEstimateNumber(row.bill_number);
     }
     const pad = billType === 'estimate' ? 3 : 4;
     const { n, width } = nextGapNumber(used, pad);
     return `${prefix}-${String(n).padStart(width, '0')}`;
+}
+
+function formatOpenDocumentConflictError(conflicts) {
+    const lines = (conflicts || []).map((c) => {
+        const bits = [
+            c.barcode ? `Barcode ${c.barcode}` : null,
+            c.name ? `Name ${c.name}` : null,
+            c.sku ? `SKU ${c.sku}` : null,
+            c.style_code ? `Style ${c.style_code}` : null,
+        ].filter(Boolean);
+        const kind = c.bill_type === 'approval' ? 'approval' : 'estimate';
+        const no = c.bill_number || c.estimate_number || c.approval_number || '';
+        const who = c.customer_name ? ` (${c.customer_name})` : '';
+        return `${bits.join(' · ')} is already in ${kind} ${no}${who}`.trim();
+    });
+    return {
+        error: lines.length
+            ? `Remove the product from the existing document first:\n${lines.join('\n')}`
+            : 'One or more products are already on another estimate',
+        conflicts,
+    };
+}
+
+async function rejectIfBarcodesOnOtherDocuments(query, userId, lines, excludeBillIds) {
+    const barcodes = (lines || []).map((l) => (l.barcode || l.code || '').trim()).filter(Boolean);
+    if (!barcodes.length) return null;
+    const conflicts = await findOpenEstimateBarcodeConflicts(query, userId, barcodes, excludeBillIds);
+    if (!conflicts.length) return null;
+    return formatOpenDocumentConflictError(conflicts);
 }
 
 const AUTO_BILL_PREFIXES = new Set(['SCB', 'ESTIMATE', 'CREDIT', 'ORDER', 'SSR', 'DN', 'GAI']);
@@ -1856,11 +1902,32 @@ function registerResellerErpRoutes(app, deps) {
                     return res.status(409).json({ error: stockErr.message || 'Insufficient stock' });
                 }
             }
+            if (billType === 'estimate' || billType === 'sale') {
+                const sourceEstimateIdsRaw = Array.isArray(req.body.source_estimate_ids)
+                    ? req.body.source_estimate_ids
+                    : [];
+                const sourceEstimateId =
+                    req.body.source_estimate_id != null
+                        ? parseInt(String(req.body.source_estimate_id), 10)
+                        : null;
+                const excludeIds = [
+                    ...(Number.isFinite(sourceEstimateId) && sourceEstimateId > 0 ? [sourceEstimateId] : []),
+                    ...sourceEstimateIdsRaw
+                        .map((v) => parseInt(String(v), 10))
+                        .filter((n) => Number.isFinite(n) && n > 0),
+                ];
+                const openDoc = await rejectIfBarcodesOnOtherDocuments(
+                    query,
+                    req.user.id,
+                    lines,
+                    excludeIds,
+                );
+                if (openDoc) return res.status(409).json(openDoc);
+            }
             const typePrefix = billTypePrefix(billType);
-            const billNumber =
-                trimStr(req.body.bill_number, 64) ||
-                (await nextBillNumber(query, req.user.id, billType));
-            if (trimStr(req.body.bill_number, 64)) {
+            const explicitBillNumber = trimStr(req.body.bill_number, 64);
+            let billNumber = explicitBillNumber || (await nextBillNumber(query, req.user.id, billType));
+            if (explicitBillNumber) {
                 const dup = await query(
                     `SELECT id FROM reseller_erp_bills
                      WHERE reseller_user_id = $1 AND bill_number = $2 LIMIT 1`,
@@ -1880,27 +1947,36 @@ function registerResellerErpRoutes(app, deps) {
                     ? JSON.stringify(req.body.session)
                     : null;
 
-            const rows = await query(
-                `INSERT INTO reseller_erp_bills (
+            const insertBillArgs = () => [
+                req.user.id,
+                billNumber,
+                billType,
+                req.body.customer_id != null ? parseInt(String(req.body.customer_id), 10) || null : null,
+                normalizeCustomerCapsField(trimStr(req.body.customer_name, 255), 255),
+                Math.round(total * 100) / 100,
+                trimStr(req.body.status, 32) || 'draft',
+                JSON.stringify(lines),
+                trimStr(req.body.notes, 2000),
+                parseDateOrNull(req.body.bill_date) || new Date().toISOString().slice(0, 10),
+                sessionJson,
+                gstEnabled,
+            ];
+            const insertSql = `INSERT INTO reseller_erp_bills (
                     reseller_user_id, bill_number, bill_type, customer_id, customer_name,
                     total_inr, status, lines_json, notes, bill_date, session_json, gst_enabled
                  ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11::jsonb,$12)
-                 RETURNING *`,
-                [
-                    req.user.id,
-                    billNumber,
-                    billType,
-                    req.body.customer_id != null ? parseInt(String(req.body.customer_id), 10) || null : null,
-                    normalizeCustomerCapsField(trimStr(req.body.customer_name, 255), 255),
-                    Math.round(total * 100) / 100,
-                    trimStr(req.body.status, 32) || 'draft',
-                    JSON.stringify(lines),
-                    trimStr(req.body.notes, 2000),
-                    parseDateOrNull(req.body.bill_date) || new Date().toISOString().slice(0, 10),
-                    sessionJson,
-                    gstEnabled,
-                ],
-            );
+                 RETURNING *`;
+            let rows;
+            try {
+                rows = await query(insertSql, insertBillArgs());
+            } catch (ie) {
+                if (ie && ie.code === '23505' && !explicitBillNumber) {
+                    billNumber = await nextBillNumber(query, req.user.id, billType);
+                    rows = await query(insertSql, insertBillArgs());
+                } else {
+                    throw ie;
+                }
+            }
             const bill = mapBill(rows[0]);
             if (trimStr(req.body.bill_number, 64) && billType === 'sale' && !/^SCB\d+$/i.test(billNumber)) {
                 await rememberManualBillPrefix(query, req.user.id, billNumber);
@@ -2129,6 +2205,10 @@ function registerResellerErpRoutes(app, deps) {
                         return res.status(409).json({ error: stockErr.message || 'Insufficient stock' });
                     }
                 }
+            }
+            if (existingType === 'estimate' || billTypeForTotal === 'estimate' || billTypeForTotal === 'sale') {
+                const openDoc = await rejectIfBarcodesOnOtherDocuments(query, req.user.id, lines, [id]);
+                if (openDoc) return res.status(409).json(openDoc);
             }
             const rows = await query(
                 `UPDATE reseller_erp_bills SET

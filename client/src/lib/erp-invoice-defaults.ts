@@ -112,7 +112,15 @@ export function groupMarlechaInvoiceLines(
 
 export type SoldBillConflict = {
   barcode: string
+  name?: string | null
+  sku?: string | null
+  style_code?: string | null
   source?: string
+  bill_type?: string | null
+  bill_number?: string | null
+  estimate_number?: string | null
+  approval_number?: string | null
+  customer_name?: string | null
   sold_bill?: {
     bill_id?: number
     bill_number?: string
@@ -126,8 +134,38 @@ export type SoldBillConflict = {
   } | null
 }
 
+export function isOpenDocumentConflict(
+  c: SoldBillConflict,
+): boolean {
+  const kind = String(c.bill_type || '').toLowerCase()
+  return kind === 'estimate' || kind === 'approval' || Boolean(c.estimate_number || c.approval_number)
+}
+
+export function formatOpenDocumentConflictMessage(conflicts: SoldBillConflict[]): string {
+  if (!conflicts.length) {
+    return 'One or more products are already on another estimate or approval.'
+  }
+  const lines = conflicts.map((c) => {
+    const kind = String(c.bill_type || '').toLowerCase() === 'approval' ? 'approval' : 'estimate'
+    const no =
+      (kind === 'approval' ? c.approval_number : c.estimate_number) || c.bill_number || '—'
+    const bits = [
+      c.barcode ? `Barcode ${c.barcode}` : null,
+      c.name ? `Name ${c.name}` : null,
+      c.sku ? `SKU ${c.sku}` : null,
+      c.style_code ? `Style ${c.style_code}` : null,
+      c.customer_name ? `Customer ${c.customer_name}` : null,
+    ].filter(Boolean)
+    return `${bits.join(' · ')} is already in ${kind} ${no}`
+  })
+  return `Remove the product from the existing document first:\n${lines.join('\n')}`
+}
+
 export function formatSoldStockMessage(conflicts: SoldBillConflict[]): string {
   if (!conflicts.length) return 'This item is already sold.'
+  if (conflicts.some(isOpenDocumentConflict)) {
+    return formatOpenDocumentConflictMessage(conflicts)
+  }
   const lines = conflicts.map((c) => {
     const b = c.sold_bill
     const laneNo = /^SCB\d{4}-\d+/i.test(String(b?.bill_number || '')) || /^JSR\d{4}-\d+/i.test(String(b?.bill_number || ''))
@@ -142,4 +180,9 @@ export function formatSoldStockMessage(conflicts: SoldBillConflict[]): string {
     return `${c.barcode} — ${parts.join(' · ')}`
   })
   return `Stock already sold:\n${lines.join('\n')}`
+}
+
+export function occupancyDialogTitle(conflicts?: SoldBillConflict[] | null): string {
+  if (conflicts?.some(isOpenDocumentConflict)) return 'Already on an estimate'
+  return 'Stock already sold'
 }

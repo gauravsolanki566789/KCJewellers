@@ -1732,6 +1732,61 @@ async function findSoldBarcodeConflicts(query, resellerUserId, barcodes, exclude
     return conflicts;
 }
 
+/** Barcodes already on an open estimate or approval (still in_stock until sold). */
+async function findOpenEstimateBarcodeConflicts(query, resellerUserId, barcodes, excludeBillId = null) {
+    const normalized = normalizeBarcodeList(barcodes);
+    if (!normalized.length) return [];
+    const excludeIds = (Array.isArray(excludeBillId) ? excludeBillId : [excludeBillId])
+        .map((n) => parseInt(String(n), 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    const rows = await query(
+        `SELECT
+            COALESCE(NULLIF(trim(line->>'barcode'), ''), NULLIF(trim(line->>'code'), '')) AS barcode,
+            NULLIF(trim(line->>'name'), '') AS product_name,
+            NULLIF(trim(line->>'sku'), '') AS sku,
+            NULLIF(trim(line->>'style_code'), '') AS style_code,
+            b.id AS bill_id,
+            b.bill_number,
+            b.bill_type,
+            b.customer_name,
+            b.status
+         FROM reseller_erp_bills b,
+              jsonb_array_elements(COALESCE(b.lines_json, '[]'::jsonb)) AS line
+         WHERE b.reseller_user_id = $1
+           AND LOWER(TRIM(b.bill_type)) IN ('estimate', 'approval')
+           AND LOWER(TRIM(COALESCE(b.status, ''))) NOT IN ('cancelled', 'canceled', 'billed')
+           AND (cardinality($3::int[]) = 0 OR NOT (b.id = ANY($3::int[])))
+           AND (
+             lower(trim(COALESCE(line->>'barcode', ''))) = ANY($2::text[])
+             OR lower(trim(COALESCE(line->>'code', ''))) = ANY($2::text[])
+           )
+         ORDER BY b.created_at DESC, b.id DESC`,
+        [resellerUserId, normalized, excludeIds],
+    );
+    const seen = new Set();
+    const conflicts = [];
+    for (const row of rows) {
+        const bc = String(row.barcode || '').trim();
+        const key = bc.toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const kind = String(row.bill_type || '').toLowerCase() === 'approval' ? 'approval' : 'estimate';
+        conflicts.push({
+            barcode: bc,
+            name: row.product_name || null,
+            sku: row.sku || null,
+            style_code: row.style_code || null,
+            bill_id: row.bill_id,
+            bill_number: row.bill_number,
+            bill_type: kind,
+            customer_name: row.customer_name || null,
+            estimate_number: kind === 'estimate' ? row.bill_number : null,
+            approval_number: kind === 'approval' ? row.bill_number : null,
+        });
+    }
+    return conflicts;
+}
+
 function registerStockPieceRoutes(app, deps) {
     const { query, pool, checkAuth, requireJson, erpGate } = deps;
 
@@ -3458,7 +3513,7 @@ function registerStockPieceRoutes(app, deps) {
         }
     });
 
-    return { lookupStockPiece, markPiecesSold, markPiecesShadowLane, markPiecesShadowSold, restorePiecesFromShadowSold, restorePiecesInStock, markReturnedPiecesSoldAgain, reclassifyOfficialSoldToShadow, syncStockAlertCounts, mapPiece, mapPieceForClient, parseExcelRowToPiece, findSoldBarcodeConflicts };
+    return { lookupStockPiece, markPiecesSold, markPiecesShadowLane, markPiecesShadowSold, restorePiecesFromShadowSold, restorePiecesInStock, markReturnedPiecesSoldAgain, reclassifyOfficialSoldToShadow, syncStockAlertCounts, mapPiece, mapPieceForClient, parseExcelRowToPiece, findSoldBarcodeConflicts, findOpenEstimateBarcodeConflicts };
 }
 
 module.exports = {
@@ -3476,6 +3531,7 @@ module.exports = {
     mapPieceForClient,
     parseExcelRowToPiece,
     findSoldBarcodeConflicts,
+    findOpenEstimateBarcodeConflicts,
     syncStockAlertCounts,
     assertStockAvailableForBillLines,
     isQtyTrackedFixedPricePiece,

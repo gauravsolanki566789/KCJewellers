@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Document, Page, Text, View, Image, StyleSheet } from '@react-pdf/renderer'
+import { Document, Page, Font, Text, View, Image, StyleSheet } from '@react-pdf/renderer'
 import type { ErpBill, ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import type { ItemWithPdfImage } from '@/lib/pdf-embed-images'
 import { getKcPdfPalette, type KcPdfPalette } from '@/lib/kc-pdf-palette'
@@ -30,6 +30,69 @@ import { formatErpDateDdMmYyyy } from '@/lib/erp-date-format'
 export type ErpQuotePdfLayoutMode = 'detailed' | 'summary'
 
 type PdfCol = { key: string; label: string; w: string }
+
+/** Split long tokens so @react-pdf wraps inside the cell instead of painting over the next column. */
+function splitPdfHyphenation(word: string): string[] {
+  const w = String(word || '')
+  if (!w) return ['']
+  if (w.length <= 9) return [w]
+  if (w.includes('-')) {
+    const out: string[] = []
+    let buf = ''
+    for (const ch of w) {
+      buf += ch
+      if (ch === '-') {
+        out.push(buf)
+        buf = ''
+      }
+    }
+    if (buf) out.push(buf)
+    return out.length ? out : [w]
+  }
+  const chunks: string[] = []
+  for (let i = 0; i < w.length; i += 8) chunks.push(w.slice(i, i + 8))
+  return chunks.length ? chunks : [w]
+}
+
+try {
+  Font.registerHyphenationCallback(splitPdfHyphenation)
+} catch {
+  /* bundler may evaluate this module twice */
+}
+
+function wrapPdfTableText(text: string, colKey: string): string {
+  const s = String(text ?? '').trim()
+  if (!s || s === '—') return s
+  const dense = colKey === 'barcode' || colKey === 'sku' || colKey === 'style' || colKey === 'name'
+  if (!dense) return s
+  if (colKey === 'barcode') return s.replace(/-/g, '-\n')
+  const max = colKey === 'name' || colKey === 'sku' ? 12 : 10
+  const lines: string[] = []
+  let cur = ''
+  const push = (piece: string) => {
+    if (!piece) return
+    if (!cur) {
+      cur = piece
+      return
+    }
+    if (`${cur} ${piece}`.length <= max) cur = `${cur} ${piece}`
+    else {
+      lines.push(cur)
+      cur = piece
+    }
+  }
+  for (const token of s.split(/\s+/).filter(Boolean)) {
+    if (token.includes('-') && token.length > max) {
+      for (const bit of token.replace(/-/g, '-\n').split('\n')) push(bit)
+    } else if (token.length > max) {
+      for (let i = 0; i < token.length; i += max) push(token.slice(i, i + max))
+    } else {
+      push(token)
+    }
+  }
+  if (cur) lines.push(cur)
+  return lines.join('\n')
+}
 
 function paymentMethodPdfLabel(method?: string | null): string {
   const m = String(method || '').toLowerCase()
@@ -99,10 +162,10 @@ function buildPdfColumns(
     rateSlab === 'R' && lines.some((line) => lineShowsMcRPdfColumn(line, rateSlab, slabSettings))
 
   const candidates: PdfCol[] = [
-    { key: 'barcode', label: 'Barcode', w: '11%' },
-    { key: 'sku', label: 'SKU', w: '8%' },
-    { key: 'style', label: 'Style', w: '7%' },
-    { key: 'name', label: 'Product', w: '10%' },
+    { key: 'barcode', label: 'Barcode', w: '15%' },
+    { key: 'sku', label: 'SKU', w: '11%' },
+    { key: 'style', label: 'Style', w: '8%' },
+    { key: 'name', label: 'Product', w: '11%' },
     { key: 'size', label: 'Size', w: '4%' },
     { key: 'gross', label: 'Gross', w: '5%' },
     { key: 'bagWt', label: 'Bag Wt', w: '4%' },
@@ -135,39 +198,42 @@ function buildPdfColumns(
     })
   })
 
-  /** Row # uses 3%; spread remaining width evenly when purity column is on (many cols stay readable). */
+  /** Row # uses 3%. Prefer wider barcode / SKU / product so long tags wrap inside the cell. */
   const indexColPct = 3
   const widthBudget = 100 - indexColPct
-  if (showPurityColumn && visible.length > 0) {
-    const each = widthBudget / visible.length
-    return visible.map((col) => ({ ...col, w: `${each.toFixed(2)}%` }))
+  const WEIGHT: Record<string, number> = {
+    barcode: 20,
+    sku: 14,
+    style: 9,
+    name: 14,
+    size: 4,
+    gross: 5.5,
+    bagWt: 4.5,
+    netOrig: 5.5,
+    slabPct: 4.5,
+    wast: 3.5,
+    wt: 5,
+    purity: 5,
+    rate: 6,
+    mc: 5,
+    mcR: 4.5,
+    pcs: 3.5,
+    mcValue: 6,
+    mct: 5.5,
+    bags: 4,
+    box: 4,
+    stone: 4,
+    metal: 6,
+    fixed: 4.5,
+    amt: 10,
   }
-
-  const total = visible.reduce((s, c) => s + parseFloat(c.w), 0)
-  if (total <= 0) return visible
-  let out = visible.map((col) => {
-    const pct = (parseFloat(col.w) / total) * 100
-    return { ...col, w: `${pct.toFixed(1)}%` }
-  })
-  const amtIdx = out.findIndex((c) => c.key === 'amt')
-  if (amtIdx >= 0) {
-    const minAmt = 9
-    const cur = parseFloat(out[amtIdx]!.w)
-    if (cur < minAmt) {
-      const steal = minAmt - cur
-      out[amtIdx] = { ...out[amtIdx]!, w: `${minAmt.toFixed(1)}%` }
-      const others = out.filter((_, i) => i !== amtIdx)
-      const oSum = others.reduce((s, c) => s + parseFloat(c.w), 0)
-      if (oSum > steal) {
-        out = out.map((col, i) => {
-          if (i === amtIdx) return col
-          const shrink = (parseFloat(col.w) / oSum) * steal
-          return { ...col, w: `${Math.max(2.5, parseFloat(col.w) - shrink).toFixed(1)}%` }
-        })
-      }
-    }
-  }
-  return out
+  if (visible.length === 0) return visible
+  const weights = visible.map((c) => WEIGHT[c.key] ?? 5)
+  const sum = weights.reduce((a, b) => a + b, 0) || 1
+  return visible.map((col, i) => ({
+    ...col,
+    w: `${((weights[i]! / sum) * widthBudget).toFixed(2)}%`,
+  }))
 }
 
 /** Estimate line table: show SKU/metal/MC type in caps; keep currency lines as-is. */
@@ -260,6 +326,10 @@ function buildStyles(p: KcPdfPalette) {
       borderRightWidth: 0.75,
       borderBottomWidth: 0.75,
       borderColor: p.textPrimary,
+      overflow: 'hidden',
+      minWidth: 0,
+      flexGrow: 0,
+      flexShrink: 0,
     },
     headRow: {
       flexDirection: 'row',
@@ -302,16 +372,21 @@ function buildStyles(p: KcPdfPalette) {
     bodyRowAlt: { backgroundColor: p.cardBg },
     bodyCell: {
       paddingVertical: 3,
-      paddingHorizontal: 2,
+      paddingHorizontal: 1.5,
       fontSize: 6,
       fontWeight: 'bold',
       color: p.textPrimary,
       flexWrap: 'wrap',
+      maxWidth: '100%',
     },
     bodyCellWrap: {
       paddingVertical: 3,
-      paddingHorizontal: 2,
+      paddingHorizontal: 1.5,
       justifyContent: 'flex-start',
+      overflow: 'hidden',
+      minWidth: 0,
+      flexGrow: 0,
+      flexShrink: 0,
     },
     bodyCellAmt: {
       paddingVertical: 3,
@@ -602,44 +677,56 @@ export function ErpQuotePdfDocument({
         </View>
         <View style={!isInvoice ? styles.estimateTableOuter : undefined}>
           <View style={!isInvoice ? styles.headRowGrid : styles.headRow}>
-            <Text
+            <View
               style={[
-                styles.headCell,
-                { width: '3%' },
-                ...(!isInvoice ? [styles.estimateGridCell, { fontSize: 8 }] : []),
+                styles.headCellStack,
+                { width: '3%', maxWidth: '3%' },
+                ...(!isInvoice ? [styles.estimateGridCell] : []),
               ]}
             >
-              #
-            </Text>
-            {cols.map((c) =>
+              <Text style={[styles.headCellStackLine, ...(!isInvoice ? [{ fontSize: 7.5 }] : [])]}>#</Text>
+            </View>
+            {cols.map((c, colIdx) =>
               c.key === 'mcValue' ? (
                 <View
                   key={c.key}
                   style={[
                     styles.headCellStack,
-                    { width: c.w },
-                    ...(!isInvoice ? [styles.estimateGridCell] : []),
+                    { width: c.w, maxWidth: c.w },
+                    ...(!isInvoice
+                      ? [styles.estimateGridCell, colIdx === cols.length - 1 ? { borderRightWidth: 0 } : {}]
+                      : []),
                   ]}
                 >
-                  <Text style={[styles.headCellStackLine, ...(!isInvoice ? [{ fontSize: 7.5 }] : [])]}>
+                  <Text style={[styles.headCellStackLine, ...(!isInvoice ? [{ fontSize: 7 }] : [])]}>
                     MC
                   </Text>
-                  <Text style={[styles.headCellStackLine, ...(!isInvoice ? [{ fontSize: 7.5 }] : [])]}>
+                  <Text style={[styles.headCellStackLine, ...(!isInvoice ? [{ fontSize: 7 }] : [])]}>
                     Value
                   </Text>
                 </View>
               ) : (
-                <Text
+                <View
                   key={c.key}
                   style={[
-                    styles.headCell,
-                    { width: c.w },
-                    ...(c.key === 'purity' ? [{ textAlign: 'center' as const }] : []),
-                    ...(!isInvoice ? [styles.estimateGridCell, { fontSize: 8 }] : []),
+                    styles.headCellStack,
+                    { width: c.w, maxWidth: c.w },
+                    ...(!isInvoice
+                      ? [styles.estimateGridCell, colIdx === cols.length - 1 ? { borderRightWidth: 0 } : {}]
+                      : []),
                   ]}
                 >
-                  {c.label}
-                </Text>
+                  <Text
+                    wrap
+                    style={[
+                      styles.headCellStackLine,
+                      ...(c.key === 'purity' ? [{ textAlign: 'center' as const }] : []),
+                      ...(!isInvoice ? [{ fontSize: 7 }] : []),
+                    ]}
+                  >
+                    {c.label}
+                  </Text>
+                </View>
               ),
             )}
           </View>
@@ -652,36 +739,41 @@ export function ErpQuotePdfDocument({
                 i % 2 === 1 ? styles.bodyRowAlt : {},
               ]}
             >
-              <Text
+              <View
                 style={[
-                  styles.bodyCell,
-                  { width: '3%' },
-                  ...(!isInvoice ? [styles.estimateGridCell, { fontSize: 7 }] : []),
+                  styles.bodyCellWrap,
+                  { width: '3%', maxWidth: '3%' },
+                  ...(!isInvoice ? [styles.estimateGridCell] : []),
                 ]}
               >
-                {i + 1}
-              </Text>
-              {cols.map((c) => {
+                <Text style={[styles.bodyCell, ...(!isInvoice ? [{ fontSize: 6.5 }] : [])]}>{i + 1}</Text>
+              </View>
+              {cols.map((c, colIdx) => {
                 const raw = sanitizePdfText(cell(line, c.key, rateSlab, ratesUnfixed, slabSettings))
-                const text = !isInvoice ? formatEstimatePdfTableCell(raw, c.key) : raw
+                const formatted = !isInvoice ? formatEstimatePdfTableCell(raw, c.key) : raw
+                const text = wrapPdfTableText(formatted, c.key)
                 const dense = c.key === 'barcode' || c.key === 'sku' || c.key === 'style' || c.key === 'name'
                 const centered = c.key === 'purity' || c.key === 'pcs' || c.key === 'wast'
+                const lastCol = colIdx === cols.length - 1
                 return (
                   <View
                     key={c.key}
                     style={[
                       c.key === 'amt' ? styles.bodyCellAmtWrap : styles.bodyCellWrap,
-                      { width: c.w },
-                      ...(!isInvoice ? [styles.estimateGridCell] : []),
+                      { width: c.w, maxWidth: c.w },
+                      ...(!isInvoice
+                        ? [styles.estimateGridCell, lastCol ? { borderRightWidth: 0 } : {}]
+                        : []),
                     ]}
                   >
                     <Text
+                      wrap
                       style={[
                         c.key === 'amt' ? styles.bodyCellAmt : styles.bodyCell,
                         ...(dense
-                          ? [{ fontSize: !isInvoice ? 6.5 : 5.5, lineHeight: 1.15 }]
+                          ? [{ fontSize: !isInvoice ? 6 : 5.5, lineHeight: 1.18 }]
                           : !isInvoice
-                            ? [{ fontSize: 7 }]
+                            ? [{ fontSize: 6.5, lineHeight: 1.15 }]
                             : []),
                         ...(centered ? [{ textAlign: 'center' as const }] : []),
                       ]}

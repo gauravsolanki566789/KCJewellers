@@ -7,6 +7,7 @@ const {
     markPiecesSold,
     restorePiecesInStock,
     findSoldBarcodeConflicts,
+    findOpenEstimateBarcodeConflicts,
     assertStockAvailableForBillLines,
     reclassifyOfficialSoldToShadow,
 } = require('./resellerErpStockPieces');
@@ -26,6 +27,7 @@ const { recomputeRunningTagBalances } = require('./resellerErpRunningTags');
 const {
     stampApprovalIssuedSession,
     stampApprovalReturnedSession,
+    stampApprovalLineDiff,
 } = require('./resellerErpCounterReport');
 
 const DEFAULT_APPROVAL_NARRATIONS = [
@@ -385,17 +387,15 @@ function registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson,
                 const session = parseSession(row.session_json);
                 const sourceNo = trimStr(session.approvalSourceEstimateNumber, 64);
                 const sourceStatus = trimStr(session.approvalSourceEstimateStatus, 32) || 'draft';
-                const estimateNumber = sourceNo || (await nextBillNumber(query, req.user.id, 'estimate'));
+                let estimateNumber = sourceNo || (await nextBillNumber(query, req.user.id, 'estimate'));
                 if (sourceNo) {
                     const dup = await query(
                         `SELECT id FROM reseller_erp_bills
                          WHERE reseller_user_id = $1 AND bill_number = $2 AND id <> $3 LIMIT 1`,
-                        [req.user.id, estimateNumber, id],
+                        [req.user.id, sourceNo, id],
                     );
                     if (dup.length) {
-                        return res.status(409).json({
-                            error: `Estimate number ${estimateNumber} is already in use. Delete that document first or return after it is freed.`,
-                        });
+                        estimateNumber = await nextBillNumber(query, req.user.id, 'estimate');
                     }
                 }
                 const lines = parseLines(row.lines_json);
@@ -410,17 +410,37 @@ function registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson,
                     },
                     lines,
                 );
-                const updated = await query(
-                    `UPDATE reseller_erp_bills SET
-                        bill_type = 'estimate',
-                        bill_number = $1,
-                        status = $2,
-                        session_json = $3::jsonb,
-                        updated_at = NOW()
-                     WHERE id = $4 AND reseller_user_id = $5 AND bill_type = 'approval'
-                     RETURNING *`,
-                    [estimateNumber, sourceStatus, JSON.stringify(nextSession), id, req.user.id],
-                );
+                let updated;
+                try {
+                    updated = await query(
+                        `UPDATE reseller_erp_bills SET
+                            bill_type = 'estimate',
+                            bill_number = $1,
+                            status = $2,
+                            session_json = $3::jsonb,
+                            updated_at = NOW()
+                         WHERE id = $4 AND reseller_user_id = $5 AND bill_type = 'approval'
+                         RETURNING *`,
+                        [estimateNumber, sourceStatus, JSON.stringify(nextSession), id, req.user.id],
+                    );
+                } catch (ue) {
+                    if (ue && ue.code === '23505') {
+                        estimateNumber = await nextBillNumber(query, req.user.id, 'estimate');
+                        updated = await query(
+                            `UPDATE reseller_erp_bills SET
+                                bill_type = 'estimate',
+                                bill_number = $1,
+                                status = $2,
+                                session_json = $3::jsonb,
+                                updated_at = NOW()
+                             WHERE id = $4 AND reseller_user_id = $5 AND bill_type = 'approval'
+                             RETURNING *`,
+                            [estimateNumber, sourceStatus, JSON.stringify(nextSession), id, req.user.id],
+                        );
+                    } else {
+                        throw ue;
+                    }
+                }
                 if (!updated.length) {
                     return res.status(409).json({ error: 'Approval could not be returned' });
                 }
@@ -551,6 +571,124 @@ function registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson,
             } catch (e) {
                 console.error('erp approval bill:', e);
                 res.status(500).json({ error: e.message || 'Failed to convert approval to bill' });
+            }
+        },
+    );
+
+    app.put(
+        '/api/reseller/erp/approvals/:id/lines',
+        checkAuth,
+        erpGate,
+        requireJson,
+        approvalGate,
+        async (req, res) => {
+            try {
+                const id = parseInt(String(req.params.id), 10);
+                if (!Number.isFinite(id) || id <= 0) {
+                    return res.status(400).json({ error: 'Invalid id' });
+                }
+                const row = await loadBillRow(query, req.user.id, id);
+                if (!row) return res.status(404).json({ error: 'Approval not found' });
+                if (String(row.bill_type || '').toLowerCase() !== 'approval') {
+                    return res.status(400).json({ error: 'This is not an open approval issue' });
+                }
+                const nextLines = Array.isArray(req.body.lines) ? req.body.lines : [];
+                if (!nextLines.length) {
+                    return res.status(400).json({ error: 'Keep at least one piece on the approval, or return it to estimate' });
+                }
+                const prevLines = parseLines(row.lines_json);
+                const prevKeys = new Set(
+                    prevLines.map((l) => String(l.barcode || l.code || '').trim().toLowerCase()).filter(Boolean),
+                );
+                const nextKeys = new Set(
+                    nextLines.map((l) => String(l.barcode || l.code || '').trim().toLowerCase()).filter(Boolean),
+                );
+                const addedLines = nextLines.filter((l) => {
+                    const k = String(l.barcode || l.code || '').trim().toLowerCase();
+                    return k && !prevKeys.has(k);
+                });
+                const removedLines = prevLines.filter((l) => {
+                    const k = String(l.barcode || l.code || '').trim().toLowerCase();
+                    return k && !nextKeys.has(k);
+                });
+                const addedBarcodes = addedLines.map((l) => l.barcode || l.code).filter(Boolean);
+                if (addedBarcodes.length) {
+                    const onOther = await findOpenEstimateBarcodeConflicts(
+                        query,
+                        req.user.id,
+                        addedBarcodes,
+                        id,
+                    );
+                    if (onOther.length) {
+                        const msg = onOther
+                            .map((c) => {
+                                const bits = [
+                                    c.barcode ? `Barcode ${c.barcode}` : null,
+                                    c.name ? `Name ${c.name}` : null,
+                                    c.sku ? `SKU ${c.sku}` : null,
+                                    c.style_code ? `Style ${c.style_code}` : null,
+                                ].filter(Boolean);
+                                const doc =
+                                    c.bill_type === 'approval'
+                                        ? `approval ${c.bill_number}`
+                                        : `estimate ${c.bill_number}`;
+                                return `${bits.join(' · ')} is already in ${doc}`;
+                            })
+                            .join('\n');
+                        return res.status(409).json({
+                            error: `Remove the product from the existing document first:\n${msg}`,
+                            conflicts: onOther,
+                        });
+                    }
+                    const sold = await findSoldBarcodeConflicts(query, req.user.id, addedBarcodes, id);
+                    if (sold.length) {
+                        return res.status(409).json({
+                            error: 'One or more items are already sold',
+                            conflicts: sold,
+                        });
+                    }
+                    try {
+                        await assertStockAvailableForBillLines(query, req.user.id, addedLines);
+                    } catch (stockErr) {
+                        return res.status(409).json({ error: stockErr.message || 'Insufficient stock' });
+                    }
+                }
+                if (removedLines.length) {
+                    await restorePiecesInStock(query, req.user.id, removedLines);
+                }
+                if (addedLines.length) {
+                    await markPiecesSold(query, req.user.id, addedLines, id);
+                }
+                const session = stampApprovalLineDiff(parseSession(row.session_json), prevLines, nextLines);
+                const total = nextLines.reduce((s, l) => s + (Number(l.lineTotalInr) || 0), 0);
+                const updated = await query(
+                    `UPDATE reseller_erp_bills SET
+                        lines_json = $1::jsonb,
+                        total_inr = $2,
+                        session_json = $3::jsonb,
+                        updated_at = NOW()
+                     WHERE id = $4 AND reseller_user_id = $5 AND bill_type = 'approval'
+                     RETURNING *`,
+                    [
+                        JSON.stringify(nextLines),
+                        Math.round(total * 100) / 100,
+                        JSON.stringify(session),
+                        id,
+                        req.user.id,
+                    ],
+                );
+                if (!updated.length) {
+                    return res.status(409).json({ error: 'Approval could not be updated' });
+                }
+                try {
+                    await recomputeRunningTagBalances(query, req.user.id);
+                } catch (rt) {
+                    console.warn('erp running tags after approval lines:', rt.message);
+                }
+                res.json({ success: true, bill: mapBill(updated[0]) });
+            } catch (e) {
+                console.error('erp approval lines:', e);
+                res.status(500).json({ error: e.message || 'Failed to update approval pieces' });
             }
         },
     );

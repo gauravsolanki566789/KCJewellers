@@ -16,6 +16,8 @@ const COUNTER_SESSION_KEYS = [
     'approvalNarration',
     'approvalSourceEstimateNumber',
     'approvalSourceEstimateStatus',
+    'approvalLineAdds',
+    'approvalLineRemoves',
 ];
 
 function gm(n) {
@@ -229,6 +231,46 @@ function stampApprovalReturnedSession(session, lines) {
     return next;
 }
 
+function stampApprovalLineDiff(session, prevLines, nextLines) {
+    const next = { ...(session || {}) };
+    if (!Array.isArray(next.approvalLineAdds)) next.approvalLineAdds = [];
+    if (!Array.isArray(next.approvalLineRemoves)) next.approvalLineRemoves = [];
+    const at = new Date().toISOString();
+    const prevMap = new Map();
+    for (const line of prevLines || []) {
+        const key = lineBarcode(line);
+        if (key) prevMap.set(key, line);
+    }
+    const nextMap = new Map();
+    for (const line of nextLines || []) {
+        const key = lineBarcode(line);
+        if (key) nextMap.set(key, line);
+    }
+    for (const [key, line] of nextMap) {
+        if (prevMap.has(key)) continue;
+        const weight = lineWeightGm(line);
+        if (!(weight >= 0.0005)) continue;
+        next.approvalLineAdds.push({
+            at,
+            gm: weight,
+            metal: lineJewelleryMetal(line),
+            barcode: key,
+        });
+    }
+    for (const [key, line] of prevMap) {
+        if (nextMap.has(key)) continue;
+        const weight = lineWeightGm(line);
+        if (!(weight >= 0.0005)) continue;
+        next.approvalLineRemoves.push({
+            at,
+            gm: weight,
+            metal: lineJewelleryMetal(line),
+            barcode: key,
+        });
+    }
+    return next;
+}
+
 function historyRows(session, field) {
     const rows = session && Array.isArray(session[field]) ? session[field] : [];
     return rows
@@ -295,12 +337,16 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
     const pieceMetalByBarcode = await loadPieceMetalMap(query, resellerUserId);
     const billedSaleIds = new Set();
     const billedSaleNumbers = new Set();
+    const stockFromApprovalRemoves = new Set();
     for (const b of bills) {
         const session = parseSession(b.session_json);
         const saleId = Number(session.billedSaleBillId);
         if (Number.isFinite(saleId) && saleId > 0) billedSaleIds.add(saleId);
         const saleNo = String(session.billedSaleBillNumber || '').trim().toUpperCase();
         if (saleNo) billedSaleNumbers.add(saleNo);
+        for (const row of historyRows(session, 'approvalLineRemoves')) {
+            if (row.barcode) stockFromApprovalRemoves.add(String(row.barcode).toUpperCase());
+        }
     }
 
     for (const b of bills) {
@@ -339,6 +385,10 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
                 applyFiltered(acc, 'item', 'approval', w, issuedAt || created, from, to, metal, jm);
                 applyFiltered(acc, 'approval', null, w, billedAt, from, to, metal, jm);
             }
+            for (const row of historyRows(session, 'approvalLineRemoves')) {
+                applyFiltered(acc, 'item', 'approval', row.gm, issuedAt || created, from, to, row.metal, jm);
+                applyFiltered(acc, 'approval', 'stock', row.gm, row.at || billedAt, from, to, row.metal, jm);
+            }
             continue;
         }
 
@@ -354,9 +404,27 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
         }
 
         if (type === 'approval') {
-            for (const metal of ['gold', 'silver']) {
-                const w = groups[metal] || 0;
-                applyFiltered(acc, 'item', 'approval', w, issuedAt || isoDay(b.bill_date) || created, from, to, metal, jm);
+            const dayIssued = issuedAt || isoDay(b.bill_date) || created;
+            for (const line of parseLines(b.lines_json)) {
+                const w = lineWeightGm(line);
+                const metal = lineJewelleryMetal(
+                    line,
+                    pieceMetalByBarcode.get(lineBarcode(line)),
+                );
+                const bc = lineBarcode(line);
+                const fromStock = bc && stockFromApprovalRemoves.has(bc);
+                applyFiltered(
+                    acc,
+                    fromStock ? 'stock' : 'item',
+                    'approval',
+                    w,
+                    dayIssued,
+                    from, to, metal, jm,
+                );
+            }
+            for (const row of historyRows(session, 'approvalLineRemoves')) {
+                applyFiltered(acc, 'item', 'approval', row.gm, dayIssued, from, to, row.metal, jm);
+                applyFiltered(acc, 'approval', 'stock', row.gm, row.at || dayIssued, from, to, row.metal, jm);
             }
             continue;
         }
@@ -411,7 +479,10 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
         }
 
         if (adds.length) {
-            for (const row of adds) applyFiltered(acc, 'item', 'stock', row.gm, row.at || created, from, to, row.metal, jm);
+            for (const row of adds) {
+                if (row.barcode && stockFromApprovalRemoves.has(String(row.barcode).toUpperCase())) continue;
+                applyFiltered(acc, 'item', 'stock', row.gm, row.at || created, from, to, row.metal, jm);
+            }
             for (const row of removes) applyFiltered(acc, 'stock', 'item', row.gm, row.at, from, to, row.metal, jm);
         } else {
             for (const metal of ['gold', 'silver']) {
@@ -670,6 +741,7 @@ module.exports = {
     preserveCounterSessionFields,
     stampApprovalIssuedSession,
     stampApprovalReturnedSession,
+    stampApprovalLineDiff,
     parseSession,
     parseLines,
 };

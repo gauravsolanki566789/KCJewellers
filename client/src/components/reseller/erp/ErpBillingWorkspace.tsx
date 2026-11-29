@@ -87,6 +87,7 @@ import {
   defaultHsnCode,
   defaultInvoiceItemName,
   formatSoldStockMessage,
+  occupancyDialogTitle,
   type SoldBillConflict,
 } from '@/lib/erp-invoice-defaults'
 import {
@@ -496,6 +497,7 @@ export function ErpBillingWorkspace() {
   } | null>(null)
   const [soldStockOpen, setSoldStockOpen] = useState(false)
   const [soldStockMessage, setSoldStockMessage] = useState('')
+  const [soldStockTitle, setSoldStockTitle] = useState('Stock already sold')
   const scanRef = useRef<HTMLInputElement>(null)
   const modalWhSilverRef = useRef<HTMLInputElement>(null)
   const rateEditSilverRef = useRef<HTMLInputElement>(null)
@@ -1573,6 +1575,7 @@ export function ErpBillingWorkspace() {
         const msg = conflicts?.length
           ? formatSoldStockMessage(conflicts)
           : err.response.data?.error || 'This item is already sold.'
+        setSoldStockTitle(occupancyDialogTitle(conflicts))
         setSoldStockMessage(msg)
         setSoldStockOpen(true)
         setScanErrorMsg(null)
@@ -2319,6 +2322,7 @@ export function ErpBillingWorkspace() {
         response?: { status?: number; data?: { error?: string; conflicts?: SoldBillConflict[] } }
       }
       if (err.response?.status === 409 && err.response.data?.conflicts?.length) {
+        setSoldStockTitle(occupancyDialogTitle(err.response.data.conflicts))
         setSoldStockMessage(formatSoldStockMessage(err.response.data.conflicts))
         setSoldStockOpen(true)
       } else if (isOfflineOrNetworkError(e)) {
@@ -2806,7 +2810,7 @@ export function ErpBillingWorkspace() {
       <Dialog open={soldStockOpen} onOpenChange={setSoldStockOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto border-rose-200 bg-white sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-rose-900">Stock already sold</DialogTitle>
+            <DialogTitle className="text-rose-900">{soldStockTitle}</DialogTitle>
           </DialogHeader>
           <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/75">
             {soldStockMessage}
