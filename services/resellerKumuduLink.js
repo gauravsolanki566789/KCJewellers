@@ -25,13 +25,13 @@ const ENDPOINTS = [
         id: 'product_creation',
         label: 'Product creation',
         path: 'product_creation',
-        hint: 'New product row — name, photo and other details.',
+        hint: 'Creates a catalogue product only when the call includes an image. Without an image, an existing product is updated and its current photo is kept.',
     },
     {
         id: 'product_edit',
         label: 'Product edit',
         path: 'product_edit',
-        hint: 'Update an existing piece (product_sync_id or piece sku) — Shortcode, photo, weights, MC, etc.',
+        hint: 'Updates an existing piece only. A call with an image replaces the photo. A call without an image updates the details and keeps the current catalogue photo.',
     },
     {
         id: 'stock',
@@ -974,18 +974,45 @@ function pickDefaultMediaImageUrl(record) {
     const media = record?.media;
     if (!Array.isArray(media)) return '';
     const preferred =
-        media.find((m) => m && m.default && String(m.mediaUrl || m.url || '').trim()) ||
-        media.find((m) => m && String(m.type || '').toLowerCase() === 'image' && String(m.mediaUrl || m.url || '').trim()) ||
-        media.find((m) => m && String(m.mediaUrl || m.url || '').trim());
-    const url = String(preferred?.mediaUrl || preferred?.url || '').trim();
+        media.find((m) => m && m.default && String(m.mediaUrl || m.url || m.mediaURL || '').trim()) ||
+        media.find((m) => m && String(m.type || '').toLowerCase() === 'image' && String(m.mediaUrl || m.url || m.mediaURL || '').trim()) ||
+        media.find((m) => m && String(m.mediaUrl || m.url || m.mediaURL || '').trim());
+    const url = String(preferred?.mediaUrl || preferred?.url || preferred?.mediaURL || '').trim();
     return url;
 }
 
+function pickInboundPictureUrl(record) {
+    return pickErpScalar(
+        record,
+        'pictureUrl',
+        'PictureUrl',
+        'pictureURL',
+        'picture_url',
+        'PictureURL',
+        'imageUrl',
+        'ImageUrl',
+        'image_url',
+        'ImageURL',
+    );
+}
+
+function inboundPrimaryImageRaw(record, mapped) {
+    return String(mapped?.image_url || pickDefaultMediaImageUrl(record) || pickInboundPictureUrl(record) || '').trim();
+}
+
 function hasValidPrimaryImage(record, mapped) {
-    const raw = String(mapped.image_url || pickDefaultMediaImageUrl(record) || '').trim();
+    const raw = inboundPrimaryImageRaw(record, mapped);
     if (!raw) return false;
     if (/^https?:\/\//i.test(raw)) return true;
     return /^data:image\/(png|jpe?g|webp);base64,/i.test(raw);
+}
+
+/** Drop photo fields so a call without a picture cannot replace the catalogue image. */
+function stripInboundImageFields(mapped) {
+    if (!mapped || typeof mapped !== 'object') return;
+    delete mapped.image_url;
+    delete mapped.secondary_image_url;
+    delete mapped.box_image_url;
 }
 
 async function applyCataloguePlacementToMapped(query, mapped, placement, record) {
@@ -1089,7 +1116,7 @@ async function findProductForKumuduEdit(query, resellerUserId, record, mapped) {
             query,
             resellerUserId,
             { ...mapped, barcode },
-            { allowSubcategoryOnlyMatch: false },
+            { allowSubcategoryOnlyMatch: false, matchCatalogueIdentity: true },
         );
         if (hit) {
             return { row: hit, product_sync_id: prodSync || null, syncRow: null };
@@ -1101,7 +1128,7 @@ async function findProductForKumuduEdit(query, resellerUserId, record, mapped) {
             query,
             resellerUserId,
             { ...mapped, product_name: design, barcode: slugPart(design) },
-            { allowSubcategoryOnlyMatch: false },
+            { allowSubcategoryOnlyMatch: false, matchCatalogueIdentity: true },
         );
         if (hit) return { row: hit, product_sync_id: prodSync || null, syncRow: null };
     }
@@ -1970,10 +1997,11 @@ async function findExistingProduct(query, resellerUserId, mapped, options = {}) 
         return rows[0] || null;
     };
 
+    const matchCatalogueIdentity = !!options.matchCatalogueIdentity;
     if (barcodeSlug) {
         const hit = (await matchBarcode(barcodeSlug)) || (barcode !== barcodeSlug ? await matchBarcode(barcode) : null);
         if (hit) return hit;
-        if (!allowSubcategoryOnly) return null;
+        if (!allowSubcategoryOnly && !matchCatalogueIdentity) return null;
     }
 
     if (!name && !barcode && !(style && sku)) return null;
@@ -2010,6 +2038,24 @@ async function findExistingProduct(query, resellerUserId, mapped, options = {}) 
             best = row;
             bestScore = s;
         }
+    }
+
+    if (matchCatalogueIdentity) {
+        if (!name || !(style || (sku && !isPlaceholderCatalogueSku(sku)))) return null;
+        let identityBest = null;
+        let identityScore = 0;
+        for (const row of loose) {
+            if (trimCmp(row.name) !== trimCmp(name)) continue;
+            if (style && trimCmp(row.style_name) !== trimCmp(style)) continue;
+            if (sku && !isPlaceholderCatalogueSku(sku) && trimCmp(row.subcategory_name) !== trimCmp(sku)) continue;
+            if (metal && row.metal_type && trimCmp(row.metal_type) !== trimCmp(metal)) continue;
+            const s = scoreRow(row);
+            if (!identityBest || s > identityScore) {
+                identityBest = row;
+                identityScore = s;
+            }
+        }
+        return identityBest;
     }
 
     if (allowSubcategoryOnly) {
@@ -2236,11 +2282,14 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
     if (endpoint === 'product_creation' || endpoint === 'product_edit' || endpoint === 'stock') {
         enrichKumuduConnectionFields(record, mapped, endpoint);
     }
+    let inboundHasImage = false;
     if (endpoint === 'product_creation' || endpoint === 'product_edit') {
         if (!String(mapped.image_url || '').trim()) {
-            const mediaUrl = pickDefaultMediaImageUrl(record);
+            const mediaUrl = pickDefaultMediaImageUrl(record) || pickInboundPictureUrl(record);
             if (mediaUrl) mapped.image_url = mediaUrl;
         }
+        inboundHasImage = hasValidPrimaryImage(record, mapped);
+        if (!inboundHasImage) stripInboundImageFields(mapped);
     }
 
     if (endpoint === 'product_edit') {
@@ -2397,14 +2446,6 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
                 _record: record,
             };
         }
-        if (!hasValidPrimaryImage(record, mapped)) {
-            return {
-                action: 'skipped',
-                error: 'Primary image required — include media[] with mediaUrl or map primary image',
-                mapped,
-                _record: record,
-            };
-        }
     }
 
     if (endpoint === 'stock') {
@@ -2452,7 +2493,7 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
 
     const productLookupOpts =
         endpoint === 'product_creation'
-            ? { allowSubcategoryOnlyMatch: false }
+            ? { allowSubcategoryOnlyMatch: false, matchCatalogueIdentity: true }
             : endpoint === 'catalogue_creation'
               ? { allowSubcategoryOnlyMatch: true }
               : {};
@@ -2517,6 +2558,19 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
 
     if (endpoint === 'stock') {
         return { action: 'skipped', reason: 'product_not_found', mapped };
+    }
+
+    if (endpoint === 'product_creation' && !inboundHasImage) {
+        return {
+            action: 'skipped',
+            reason: 'no_image_product_not_in_catalogue',
+            error: 'No image and this product is not in the catalogue — call accepted, product was not created',
+            style_code: mapped.style_code || null,
+            catId: mapped._placement?.category_id ?? null,
+            subId: mapped._placement?.subcategory_id ?? null,
+            mapped,
+            _record: record,
+        };
     }
 
     if (mapped.style_code) {
