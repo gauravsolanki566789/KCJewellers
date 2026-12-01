@@ -83,6 +83,56 @@ type KumuduLinkPayload = {
 
 const EMPTY_MAP: MappingState = { selected: [], map: {} }
 
+const BASIC_PROFILE_ID = 'basic'
+
+const BASIC_DEFAULT_MAPS: Partial<Record<EndpointId, MappingState>> = {
+  catalogue_creation: {
+    selected: ['style_code', 'sku', 'metal_type'],
+    map: { style_code: 'Item', sku: 'Item', metal_type: 'MetalName' },
+  },
+  product_creation: {
+    selected: ['catalogue_sync_id', 'product_name', 'sku', 'metal_type', 'net_weight', 'purity', 'brand', 'image_url'],
+    map: {
+      catalogue_sync_id: 'catalogue_sync_id',
+      product_name: 'Design',
+      sku: 'Item',
+      metal_type: 'MetalName',
+      net_weight: 'AvgWt',
+      purity: 'Purity',
+      brand: 'Brand',
+      image_url: 'media.mediaUrl',
+    },
+  },
+  product_edit: {
+    selected: ['product_sync_id', 'catalogue_sync_id', 'product_name', 'sku', 'metal_type', 'net_weight', 'purity', 'brand', 'image_url'],
+    map: {
+      product_sync_id: 'product_sync_id',
+      catalogue_sync_id: 'catalogue_sync_id',
+      product_name: 'Design',
+      sku: 'Item',
+      metal_type: 'MetalName',
+      net_weight: 'AvgWt',
+      purity: 'Purity',
+      brand: 'Brand',
+      image_url: 'media.mediaUrl',
+    },
+  },
+  stock: {
+    selected: ['product_sync_id', 'quantity', 'net_weight'],
+    map: { product_sync_id: 'product_sync_id', quantity: 'quantity', net_weight: 'AvgWt' },
+  },
+}
+
+function withBasicProfile(raw: FamilyMappings | undefined): FamilyMappings {
+  const src = raw || {}
+  const current = src[BASIC_PROFILE_ID] || {}
+  const next: Partial<Record<EndpointId, MappingState>> = { ...current }
+  for (const id of ['catalogue_creation', 'product_creation', 'product_edit', 'stock'] as EndpointId[]) {
+    if (!next[id]?.selected?.length) next[id] = BASIC_DEFAULT_MAPS[id] || EMPTY_MAP
+  }
+  return { ...src, [BASIC_PROFILE_ID]: next }
+}
+
 const TAB_META: { id: EndpointId; short: string }[] = [
   { id: 'catalogue_creation', short: 'Catalogue' },
   { id: 'product_creation', short: 'Products' },
@@ -151,7 +201,7 @@ export default function KumuduStockLinkPageClient() {
         stock: d.stock_mapping || EMPTY_MAP,
       })
       if (d.erp_config) setErpConfig(d.erp_config)
-      if (d.family_mappings) setFamilyMaps(d.family_mappings)
+      setFamilyMaps(withBasicProfile(d.family_mappings))
     } catch (e: unknown) {
       const err = e as { response?: { status?: number; data?: { enabled?: boolean; error?: string } } }
       if (err.response?.status === 403 || err.response?.data?.enabled === false) {
@@ -667,6 +717,17 @@ export default function KumuduStockLinkPageClient() {
             >
               Intelligent (Pitara / Air / …)
             </button>
+            <button
+              type="button"
+              onClick={() => setMappingProfile(BASIC_PROFILE_ID)}
+              className={`min-h-[40px] rounded-full px-3 text-xs font-semibold ${
+                mappingProfile === BASIC_PROFILE_ID
+                  ? 'bg-[var(--kc-accent,#c41e3a)] text-white'
+                  : 'border border-[var(--color-slate-700,#e8e4df)] bg-white text-[var(--color-jewelry-black,#1a1814)]'
+              }`}
+            >
+              Basic
+            </button>
             {erpConfig.shortcode_families.map((fam) => (
               <button
                 key={fam.id}
@@ -744,7 +805,12 @@ export default function KumuduStockLinkPageClient() {
 
         <section className="kc-profile-card mb-4 space-y-3 rounded-2xl p-4">
           <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">
-            {endpointDef?.short} API — {mappingProfile === 'intelligent' ? 'Intelligent mapping' : 'Shortcode family mapping'}
+            {endpointDef?.short} API —{' '}
+            {mappingProfile === 'intelligent'
+              ? 'Intelligent mapping'
+              : mappingProfile === BASIC_PROFILE_ID
+                ? 'Basic mapping'
+                : 'Shortcode family mapping'}
           </p>
           <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/65">
             Kumudu must call this URL with <span className="font-semibold">POST</span> and JSON body.
@@ -911,9 +977,20 @@ export default function KumuduStockLinkPageClient() {
               </div>
             ) : null}
             <p className="mt-2 text-[11px] text-[var(--color-jewelry-black,#1a1814)]/60">
-              Kumudu live POSTs use only paths you save below — nothing is auto-mapped on the server until then.
+              {mappingProfile === BASIC_PROFILE_ID
+                ? 'Basic starts with Item as style and SKU, and MetalName as metal. Change any path, then Save mappings.'
+                : 'Kumudu live POSTs use only paths you save below — nothing is auto-mapped on the server until then.'}
             </p>
-            {tab === 'catalogue_creation' && mappingProfile !== 'intelligent' ? (
+            {tab === 'catalogue_creation' && mappingProfile === BASIC_PROFILE_ID ? (
+              <p className="mt-2 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)] px-3 py-2 text-[11px] leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/80">
+                Basic is used when Item is not Pitara, Air, or a shortcode family (for example Bingle Test). Map the
+                fields you want, then save. If Style code is still empty, Item becomes the style and the catalogue is
+                created. Silver, gold, and other metals follow Metal name.
+              </p>
+            ) : null}
+            {tab === 'catalogue_creation' &&
+            mappingProfile !== 'intelligent' &&
+            mappingProfile !== BASIC_PROFILE_ID ? (
               <p className="mt-2 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)] px-3 py-2 text-[11px] leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/80">
                 Shortcode family: map <span className="font-mono">Shortcode</span> → SKU,{' '}
                 <span className="font-mono">Design</span> → product name, <span className="font-mono">MetalName</span> →
@@ -932,7 +1009,8 @@ export default function KumuduStockLinkPageClient() {
               <p className="mt-2 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)] px-3 py-2 text-[11px] leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/80">
                 <span className="font-mono">catalogue_sync_id</span> is read automatically. Intelligent products:{' '}
                 <span className="font-mono">Item</span> / <span className="font-mono">Design</span>; shortcode families:{' '}
-                <span className="font-mono">Shortcode</span> + <span className="font-mono">Design</span>. Web SKU ={' '}
+                <span className="font-mono">Shortcode</span> + <span className="font-mono">Design</span>; Basic uses the
+                paths saved on the Basic profile. Web SKU ={' '}
                 <span className="font-mono">subcategory-design</span>. Stock: qty 0 → Make on order; qty &gt; 0 shows
                 quantity.
               </p>

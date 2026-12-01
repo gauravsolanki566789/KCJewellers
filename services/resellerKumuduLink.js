@@ -42,6 +42,7 @@ const ENDPOINTS = [
 ];
 
 const ENDPOINT_IDS = ENDPOINTS.map((e) => e.id);
+const BASIC_PROFILE_ID = 'basic';
 
 const KC_FIELDS = [
     {
@@ -677,14 +678,91 @@ function detectShortcodeFamily(record, erpConfig) {
     return null;
 }
 
+function isIntelligentKumuduItem(record) {
+    const item = pickErpScalar(record, 'Item', 'item', 'ITEM');
+    if (!item) return false;
+    const fw = erpItemFirstWord(item);
+    return fw === 'pitara' || fw === 'air';
+}
+
+function defaultBasicMapping(endpoint) {
+    if (endpoint === 'catalogue_creation') {
+        return {
+            selected: ['style_code', 'sku', 'metal_type'],
+            map: { style_code: 'Item', sku: 'Item', metal_type: 'MetalName' },
+        };
+    }
+    if (endpoint === 'product_creation') {
+        return {
+            selected: ['catalogue_sync_id', 'product_name', 'sku', 'metal_type', 'net_weight', 'purity', 'brand', 'image_url'],
+            map: {
+                catalogue_sync_id: 'catalogue_sync_id',
+                product_name: 'Design',
+                sku: 'Item',
+                metal_type: 'MetalName',
+                net_weight: 'AvgWt',
+                purity: 'Purity',
+                brand: 'Brand',
+                image_url: 'media.mediaUrl',
+            },
+        };
+    }
+    if (endpoint === 'product_edit') {
+        return {
+            selected: ['product_sync_id', 'catalogue_sync_id', 'product_name', 'sku', 'metal_type', 'net_weight', 'purity', 'brand', 'image_url'],
+            map: {
+                product_sync_id: 'product_sync_id',
+                catalogue_sync_id: 'catalogue_sync_id',
+                product_name: 'Design',
+                sku: 'Item',
+                metal_type: 'MetalName',
+                net_weight: 'AvgWt',
+                purity: 'Purity',
+                brand: 'Brand',
+                image_url: 'media.mediaUrl',
+            },
+        };
+    }
+    return {
+        selected: ['product_sync_id', 'quantity', 'net_weight'],
+        map: { product_sync_id: 'product_sync_id', quantity: 'quantity', net_weight: 'AvgWt' },
+    };
+}
+
+function basicMappingForEndpoint(familyMappings, endpoint) {
+    const saved = familyMappings?.[BASIC_PROFILE_ID]?.[endpoint];
+    if (saved?.selected?.length) return normalizeMapping(saved, endpoint);
+    return normalizeMapping(defaultBasicMapping(endpoint), endpoint);
+}
+
+function withBasicProfileDefaults(familyMappings) {
+    const out = { ...(familyMappings || {}) };
+    const current = out[BASIC_PROFILE_ID] && typeof out[BASIC_PROFILE_ID] === 'object' ? out[BASIC_PROFILE_ID] : {};
+    const next = { ...current };
+    for (const ep of ENDPOINT_IDS) {
+        if (!current[ep]?.selected?.length) next[ep] = defaultBasicMapping(ep);
+    }
+    out[BASIC_PROFILE_ID] = next;
+    return out;
+}
+
 function resolveMappingForRecord(linkRow, endpoint, record) {
     const erpConfig = parseErpConfig(linkRow.erp_config);
     const familyId = detectShortcodeFamily(record, erpConfig);
     const families = normalizeFamilyMappings(linkRow.family_mappings);
     if (familyId && families[familyId]?.[endpoint]?.selected?.length) {
-        return { mapping: families[familyId][endpoint], familyId, erpConfig };
+        return { mapping: families[familyId][endpoint], familyId, profile: 'family', erpConfig };
     }
-    return { mapping: mappingForEndpoint(linkRow, endpoint), familyId: null, erpConfig };
+    const item = pickErpScalar(record, 'Item', 'item', 'ITEM');
+    if (item && !familyId && !isIntelligentKumuduItem(record)) {
+        return {
+            mapping: basicMappingForEndpoint(families, endpoint),
+            familyId: null,
+            profile: 'basic',
+            erpConfig,
+        };
+    }
+    return { mapping: mappingForEndpoint(linkRow, endpoint), familyId: null, profile: 'intelligent', erpConfig };
 }
 
 function applyShortcodeFamilySemantics(record, mapped, familyId, erpConfig) {
@@ -699,6 +777,22 @@ function applyShortcodeFamilySemantics(record, mapped, familyId, erpConfig) {
 
     if (shortcode) out.sku = shortcode;
     if (design) out.product_name = design;
+    return out;
+}
+
+/**
+ * Basic profile: anything that is not Pitara, Air, or a shortcode family.
+ * Mapped fields win. If style is still empty, Item itself becomes the style so the catalogue is created.
+ */
+function applyBasicProfileSemantics(record, mapped, endpoint) {
+    const out = { ...mapped };
+    const item = pickErpScalar(record, 'Item', 'item', 'ITEM');
+    const design = pickErpScalar(record, 'Design', 'design', 'DESIGN', 'name', 'Name');
+    if (endpoint === 'catalogue_creation' && item) {
+        if (!String(out.style_code || '').trim()) out.style_code = item;
+        if (!String(out.sku || '').trim()) out.sku = item;
+    }
+    if (design && !out.product_name) out.product_name = design;
     return out;
 }
 
@@ -735,8 +829,9 @@ function applyIntelligentFamilySemantics(record, mapped, endpoint, erpConfig) {
 }
 
 function applyPostMappingSemantics(record, mapped, options = {}) {
-    const { endpoint, familyId, erpConfig } = options;
+    const { endpoint, familyId, erpConfig, profile } = options;
     if (familyId) return applyShortcodeFamilySemantics(record, mapped, familyId, erpConfig);
+    if (profile === 'basic') return applyBasicProfileSemantics(record, mapped, endpoint);
     return applyIntelligentFamilySemantics(record, mapped, endpoint, erpConfig);
 }
 
@@ -769,6 +864,7 @@ function applyMapping(mapping, record, body, options = {}) {
     let next = applyPostMappingSemantics(record, out, {
         endpoint: options.endpoint,
         familyId: options.familyId || null,
+        profile: options.profile || null,
         erpConfig: options.erpConfig || parseErpConfig(null),
     });
     if (options.endpoint === 'stock') next = applyStockQuantityRules(next);
@@ -1812,7 +1908,7 @@ function serializeLink(row, origin) {
         last_product_edit_at: row.last_product_edit_at,
         last_stock_at: row.last_stock_at,
         erp_config: parseErpConfig(row.erp_config),
-        family_mappings: normalizeFamilyMappings(row.family_mappings),
+        family_mappings: withBasicProfileDefaults(normalizeFamilyMappings(row.family_mappings)),
     };
 }
 
@@ -2274,8 +2370,8 @@ async function createProductFromMapped(upsertDeps, resellerUserId, mapped) {
 }
 
 async function processRecord(deps, { endpoint, linkRow, record, body, resellerUserId }) {
-    const { mapping, familyId, erpConfig } = resolveMappingForRecord(linkRow, endpoint, record);
-    const mapped = applyMapping(mapping, record, body, { strict: true, endpoint, familyId, erpConfig });
+    const { mapping, familyId, erpConfig, profile } = resolveMappingForRecord(linkRow, endpoint, record);
+    const mapped = applyMapping(mapping, record, body, { strict: true, endpoint, familyId, profile, erpConfig });
     if (!Object.keys(mapped).length) {
         return { action: 'skipped', reason: 'no_mapped_values' };
     }
@@ -3488,6 +3584,7 @@ function registerResellerKumuduLinkRoutes(app, deps) {
                     strict: false,
                     endpoint,
                     familyId: resolved.familyId,
+                    profile: resolved.profile,
                     erpConfig: resolved.erpConfig,
                 });
             });
