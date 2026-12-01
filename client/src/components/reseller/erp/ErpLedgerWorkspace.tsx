@@ -499,6 +499,33 @@ function emptyPvForm(metalLedger = false) {
   }
 }
 
+type PvExtraLine = {
+  id: string
+  sku: string
+  weight_gm: string
+  gross_wt_gm: string
+  metal_pct: string
+}
+
+function newPvExtraLine(): PvExtraLine {
+  return {
+    id:
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `pv-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    sku: '',
+    weight_gm: '',
+    gross_wt_gm: '',
+    metal_pct: '',
+  }
+}
+
+function pvLineFineGm(weight_gm: string, gross_wt_gm: string, metal_pct: string): number {
+  const fromGross = fineGmFromGrossPct(gross_wt_gm, metal_pct)
+  if (fromGross) return Number(fromGross)
+  return Number(String(weight_gm).replace(/[,₹\s]/g, ''))
+}
+
 type DesignMasterStyle = {
   style_code: string
   style_name?: string | null
@@ -593,6 +620,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       customer_address?: string | null
       style_code?: string | null
       sku?: string | null
+      pv_lines?: { sku: string; style_code?: string | null; weight_gm: number }[]
     }[]
   >([])
   const [designTree, setDesignTree] = useState<DesignMasterStyle[]>([])
@@ -603,6 +631,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
   const [inlineDraft, setInlineDraft] = useState(emptyInlineDraft)
   const [employees, setEmployees] = useState<{ id: number; name: string; mobile?: string | null }[]>([])
   const [pvForm, setPvForm] = useState(() => emptyPvForm(false))
+  const [pvExtraLines, setPvExtraLines] = useState<PvExtraLine[]>([])
   const [expenseForm, setExpenseForm] = useState(emptyExpenseForm)
   const [shopOpeningInr, setShopOpeningInr] = useState('')
   const [shopOpeningGm, setShopOpeningGm] = useState('')
@@ -635,6 +664,16 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     const style = designTree.find((s) => normDesignKey(s.style_code) === normDesignKey(pvForm.style_code))
     return (style?.skus || []).map((sk) => sk.sku).filter(Boolean)
   }, [designTree, pvForm.style_code])
+  const pvAllSkuOptions = useMemo(() => {
+    const styles = stylesForPvMetal(designTree, pvForm.metal_type)
+    const out: string[] = []
+    for (const s of styles) {
+      for (const sk of s.skus || []) {
+        if (sk.sku) out.push(sk.sku)
+      }
+    }
+    return [...new Set(out)]
+  }, [designTree, pvForm.metal_type])
   const categoryOptions = useMemo(
     () =>
       ledgerCategories.length
@@ -1675,7 +1714,44 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       alert('Enter purchase amount')
       return
     }
-    if (!generalPurchase && (!Number.isFinite(weightGm) || weightGm <= 0)) {
+  const itemStockPv =
+      metalLedgerShop &&
+      String(pvForm.pv_category || '').toLowerCase() === 'item' &&
+      !generalPurchase
+    let pv_lines: {
+      sku: string
+      weight_gm: number
+      gross_wt_gm?: number
+      metal_pct?: number
+    }[] = []
+    if (itemStockPv) {
+      const primaryWt = pvLineFineGm(pvForm.weight_gm, pvForm.gross_wt_gm, pvForm.metal_pct)
+      if (pvForm.sku.trim() && Number.isFinite(primaryWt) && primaryWt > 0) {
+        const row: (typeof pv_lines)[0] = {
+          sku: pvForm.sku.trim(),
+          weight_gm: primaryWt,
+        }
+        const gross = Number(String(pvForm.gross_wt_gm).replace(/[,₹\s]/g, ''))
+        const pct = Number(String(pvForm.metal_pct).replace(/[,₹\s]/g, ''))
+        if (Number.isFinite(gross) && gross > 0) row.gross_wt_gm = gross
+        if (Number.isFinite(pct) && pct > 0) row.metal_pct = pct
+        pv_lines.push(row)
+      }
+      for (const line of pvExtraLines) {
+        const w = pvLineFineGm(line.weight_gm, line.gross_wt_gm, line.metal_pct)
+        if (!line.sku.trim() || !Number.isFinite(w) || w <= 0) continue
+        const row: (typeof pv_lines)[0] = { sku: line.sku.trim(), weight_gm: w }
+        const gross = Number(String(line.gross_wt_gm).replace(/[,₹\s]/g, ''))
+        const pct = Number(String(line.metal_pct).replace(/[,₹\s]/g, ''))
+        if (Number.isFinite(gross) && gross > 0) row.gross_wt_gm = gross
+        if (Number.isFinite(pct) && pct > 0) row.metal_pct = pct
+        pv_lines.push(row)
+      }
+      if (!pv_lines.length) {
+        alert('Choose at least one SKU and weight for Item purchases')
+        return
+      }
+    } else if (!generalPurchase && (!Number.isFinite(weightGm) || weightGm <= 0)) {
       alert('Enter weight in grams')
       return
     }
@@ -1683,17 +1759,22 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       alert('Select a category')
       return
     }
-    if (
+    if (itemStockPv) {
+      if (pv_lines.some((l) => !l.sku)) {
+        alert('Each item line needs a SKU from design master')
+        return
+      }
+    } else if (
       metalLedgerShop &&
       String(pvForm.pv_category).toLowerCase() === 'item' &&
-      pvForm.metal_type !== 'GENERAL' &&
-      pvForm.metal_type !== 'OTHER'
+      !generalPurchase
     ) {
       if (!pvForm.style_code.trim() || !pvForm.sku.trim()) {
         alert('Choose a style and SKU from design master for Item purchases')
         return
       }
     }
+    const totalItemGm = pv_lines.reduce((s, l) => s + l.weight_gm, 0)
     setBusy(true)
     try {
       const res = await axios.post<{
@@ -1701,12 +1782,15 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         general_purchase?: boolean
       }>('/api/reseller/erp/purchase-vouchers', {
         ...pvForm,
+        style_code: itemStockPv ? '' : pvForm.style_code,
+        sku: itemStockPv ? '' : pvForm.sku,
         amount_inr: amountOptional ? amount > 0 ? amount : 0 : amount,
-        weight_gm: generalPurchase ? 0 : weightGm,
+        weight_gm: generalPurchase ? 0 : itemStockPv ? totalItemGm : weightGm,
         general_purchase: generalPurchase,
         pv_category: pvForm.pv_category || null,
         receipt_no: pvForm.receipt_no || null,
         customer_id: pvForm.customer_id ? Number(pvForm.customer_id) : null,
+        pv_lines: itemStockPv ? pv_lines : undefined,
       })
       if (res.data.general_purchase) {
         appAlert('Purchase saved on the ledger (no PV).', 'success')
@@ -1717,6 +1801,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         )
       }
       setPvForm(emptyPvForm(metalLedgerShop))
+      setPvExtraLines([])
       setPvCustomerQ('')
       setPvCustomerLabel('')
       setPvCustomerResults([])
@@ -3053,6 +3138,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     style_code: still ? pvForm.style_code : '',
                     sku: still ? pvForm.sku : '',
                   })
+                  setPvExtraLines([])
                 }}
               >
                 <option value="SILVER">Silver</option>
@@ -3087,52 +3173,136 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
             ) : null}
             {pvItemCategory ? (
               <>
-                <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-                  Style code
-                  <div className="mt-1">
-                    <ErpBillingSuggestField
-                      value={pvForm.style_code}
-                      placeholder="Type or pick style…"
-                      options={pvStyleOptions}
-                      emptyText="No styles in design master for this metal"
-                      inputClassName={erpInputCls}
-                      onChange={(v) =>
-                        setPvForm({
-                          ...pvForm,
-                          style_code: v,
-                          sku: normDesignKey(v) === normDesignKey(pvForm.style_code) ? pvForm.sku : '',
-                        })
-                      }
-                      onCommit={(v) => {
-                        const code = normDesignKey(v)
-                        const match = pvStyleOptions.find((s) => normDesignKey(s) === code) || v.trim()
-                        setPvForm({
-                          ...pvForm,
-                          style_code: match,
-                          sku: normDesignKey(match) === normDesignKey(pvForm.style_code) ? pvForm.sku : '',
-                        })
-                      }}
-                    />
-                  </div>
-                </label>
-                <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
                   SKU
                   <div className="mt-1">
                     <ErpBillingSuggestField
                       value={pvForm.sku}
-                      placeholder={pvForm.style_code ? 'Type or pick SKU…' : 'Choose a style first'}
-                      options={pvSkuOptions}
-                      emptyText={pvForm.style_code ? 'No SKUs under this style' : 'Choose a style first'}
+                      placeholder="Type or pick SKU…"
+                      options={pvAllSkuOptions}
+                      emptyText="No SKUs in design master for this metal"
                       inputClassName={erpInputCls}
                       onChange={(v) => setPvForm({ ...pvForm, sku: v })}
                       onCommit={(v) => {
                         const code = normDesignKey(v)
-                        const match = pvSkuOptions.find((s) => normDesignKey(s) === code) || v.trim()
+                        const match = pvAllSkuOptions.find((s) => normDesignKey(s) === code) || v.trim()
                         setPvForm({ ...pvForm, sku: match })
                       }}
                     />
                   </div>
                 </label>
+                {pvExtraLines.map((line) => (
+                  <div
+                    key={line.id}
+                    className="space-y-3 sm:col-span-2 lg:col-span-3 rounded-xl border border-dashed border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)]/40 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
+                        Additional item line
+                      </p>
+                      <button
+                        type="button"
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[11px] font-semibold text-rose-700"
+                        onClick={() => setPvExtraLines((rows) => rows.filter((r) => r.id !== line.id))}
+                      >
+                        <Trash2 className="size-3" />
+                        Remove
+                      </button>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                        Gross Wt (g){' '}
+                        <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">optional</span>
+                        <input
+                          className={`${erpInputCls} mt-1 tabular-nums`}
+                          inputMode="decimal"
+                          value={line.gross_wt_gm}
+                          onChange={(e) => {
+                            const gross_wt_gm = e.target.value.replace(/[^\d.]/g, '')
+                            const autoWt = fineGmFromGrossPct(gross_wt_gm, line.metal_pct)
+                            setPvExtraLines((rows) =>
+                              rows.map((r) =>
+                                r.id === line.id
+                                  ? { ...r, gross_wt_gm, weight_gm: autoWt || r.weight_gm }
+                                  : r,
+                              ),
+                            )
+                          }}
+                        />
+                      </label>
+                      <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                        Metal %{' '}
+                        <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">optional</span>
+                        <input
+                          className={`${erpInputCls} mt-1 tabular-nums`}
+                          inputMode="decimal"
+                          value={line.metal_pct}
+                          onChange={(e) => {
+                            const metal_pct = e.target.value.replace(/[^\d.]/g, '')
+                            const autoWt = fineGmFromGrossPct(line.gross_wt_gm, metal_pct)
+                            setPvExtraLines((rows) =>
+                              rows.map((r) =>
+                                r.id === line.id
+                                  ? { ...r, metal_pct, weight_gm: autoWt || r.weight_gm }
+                                  : r,
+                              ),
+                            )
+                          }}
+                        />
+                      </label>
+                      <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                        Weight (grams)
+                        <input
+                          className={`${erpInputCls} mt-1 tabular-nums`}
+                          inputMode="decimal"
+                          value={line.weight_gm}
+                          onChange={(e) => {
+                            const weight_gm = e.target.value.replace(/[^\d.]/g, '')
+                            setPvExtraLines((rows) =>
+                              rows.map((r) => (r.id === line.id ? { ...r, weight_gm } : r)),
+                            )
+                          }}
+                          readOnly={!!fineGmFromGrossPct(line.gross_wt_gm, line.metal_pct)}
+                        />
+                      </label>
+                      <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2 lg:col-span-1">
+                        SKU
+                        <div className="mt-1">
+                          <ErpBillingSuggestField
+                            value={line.sku}
+                            placeholder="Type or pick SKU…"
+                            options={pvAllSkuOptions}
+                            emptyText="No SKUs for this metal"
+                            inputClassName={erpInputCls}
+                            onChange={(v) =>
+                              setPvExtraLines((rows) =>
+                                rows.map((r) => (r.id === line.id ? { ...r, sku: v } : r)),
+                              )
+                            }
+                            onCommit={(v) => {
+                              const code = normDesignKey(v)
+                              const match =
+                                pvAllSkuOptions.find((s) => normDesignKey(s) === code) || v.trim()
+                              setPvExtraLines((rows) =>
+                                rows.map((r) => (r.id === line.id ? { ...r, sku: match } : r)),
+                              )
+                            }}
+                          />
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+                ))}
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <button
+                    type="button"
+                    className={`${erpBtnGhost} min-h-[40px] w-full sm:w-auto`}
+                    onClick={() => setPvExtraLines((rows) => [...rows, newPvExtraLine()])}
+                  >
+                    <Plus className="size-4" />
+                    Add another item line (same PV)
+                  </button>
+                </div>
               </>
             ) : null}
             <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
@@ -3187,9 +3357,12 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
                         {pv.vendor_name || 'Vendor'}
                         {pv.pv_category ? ` · ${categoryLabel(pv.pv_category)}` : ''}
-                        {pv.style_code ? ` · ${pv.style_code}` : ''}
-                        {pv.sku ? ` / ${pv.sku}` : ''} ·{' '}
-                        {formatPvWeightGrams(pv.weight_kg)} · pending {formatPvWeightGrams(pv.pending_weight_kg)} ·{' '}
+                        {pv.pv_lines && pv.pv_lines.length > 1
+                          ? ` · ${pv.pv_lines.map((l) => `${l.sku} ${l.weight_gm}g`).join(' · ')}`
+                          : pv.pv_lines?.length === 1
+                            ? ` · ${pv.pv_lines[0].style_code ? `${pv.pv_lines[0].style_code} / ` : ''}${pv.pv_lines[0].sku}`
+                            : `${pv.style_code ? ` · ${pv.style_code}` : ''}${pv.sku ? ` / ${pv.sku}` : ''}`}{' '}
+                        · {formatPvWeightGrams(pv.weight_kg)} · pending {formatPvWeightGrams(pv.pending_weight_kg)} ·{' '}
                         {pv.status} · {formatErpDateDdMmYyyy(pv.entry_date)}
                       </p>
                       {pv.customer_name ? (

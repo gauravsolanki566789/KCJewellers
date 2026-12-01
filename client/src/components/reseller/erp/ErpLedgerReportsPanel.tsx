@@ -28,6 +28,7 @@ import {
 } from '@/lib/erp-ledger-customer-balances-pdf'
 import { ErpLedgerSalesReportsSection } from '@/components/reseller/erp/ErpLedgerSalesReportsSection'
 import { ErpCounterWiseReport } from '@/components/reseller/erp/ErpCounterWiseReport'
+import { ErpMetalPurityStockReport } from '@/components/reseller/erp/ErpMetalPurityStockReport'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
 
 type ReportId =
@@ -37,6 +38,7 @@ type ReportId =
   | 'gst_sales_register'
   | 'lane_all_bills_detail'
   | 'counter_wise'
+  | 'metal_purity_stock'
 
 type ReportMeta = {
   id: ReportId
@@ -331,6 +333,12 @@ export function ErpLedgerReportsPanel({
               description: 'Metal, item, approval & stock — opening / receipt / issue / closing (g)',
               icon: FileText,
             },
+            {
+              id: 'metal_purity_stock' as const,
+              title: 'Metal purity stock',
+              description: 'Gross & net grams on hand by purity % — live from ledger metal',
+              icon: FileText,
+            },
           ]
         : []),
     ]
@@ -382,6 +390,10 @@ export function ErpLedgerReportsPanel({
         onBack={() => setActiveReport(null)}
       />
     )
+  }
+
+  if (activeReport === 'metal_purity_stock') {
+    return <ErpMetalPurityStockReport onBack={() => setActiveReport(null)} />
   }
 
   const meta = REPORTS.find((r) => r.id === activeReport)

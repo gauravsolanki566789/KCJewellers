@@ -527,15 +527,26 @@ async function counterMovements(query, resellerUserId, from, to, jewelleryMetalF
         catSql = `LOWER(TRIM(COALESCE(ledger_category, ''))) IN ('metal', 'item')
             AND LOWER(TRIM(COALESCE(jewellery_metal, 'silver'))) = $${params.length}`;
     }
+    const ledgerGramsSql = `
+        CASE
+            WHEN LOWER(TRIM(COALESCE(ledger_category, ''))) = 'metal' THEN
+                CASE
+                    WHEN COALESCE(gross_wt_gm, 0) > 0 THEN ABS(gross_wt_gm)
+                    WHEN COALESCE(metal_pct, 0) > 0 AND ABS(COALESCE(metal_gm, 0)) > 0
+                        THEN ABS(metal_gm) / (metal_pct / 100.0)
+                    ELSE ABS(COALESCE(metal_gm, 0))
+                END
+            ELSE ABS(COALESCE(metal_gm, 0))
+        END`;
     const metalItem = await query(
         `
         SELECT
             LOWER(TRIM(COALESCE(ledger_category, ''))) AS cat,
-            COALESCE(SUM(ABS(COALESCE(metal_gm, 0))) FILTER (
+            COALESCE(SUM(${ledgerGramsSql}) FILTER (
                 WHERE entry_type IN ('payment_in', 'purchase', 'opening', 'suspense_in')
                   AND COALESCE(fixed_asset_metal, false) = false
             ), 0)::float AS receipt_gm,
-            COALESCE(SUM(ABS(COALESCE(metal_gm, 0))) FILTER (
+            COALESCE(SUM(${ledgerGramsSql}) FILTER (
                 WHERE entry_type IN ('payment_out', 'expense')
                   AND COALESCE(fixed_asset_metal, false) = false
             ), 0)::float AS issue_gm

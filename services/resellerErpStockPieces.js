@@ -8,6 +8,7 @@ const erpPrint = require('../scripts/erp-print-templates');
 const poshRfid = require('./poshRfid');
 const {
     lookupDesignDefaults,
+    lookupDesignDefaultsBySku,
     applyDesignDefaultsToPiece,
     upsertDesignSkuCostsFromExcel,
 } = require('./resellerErpDesignMaster');
@@ -19,10 +20,41 @@ const {
 } = require('./resellerErpPurchaseVouchers');
 const { requireJainavUnlockedAdmin } = require('./resellerErpOperators');
 
+function parsePvLinesJson(pv) {
+    if (!pv) return [];
+    let raw = pv.pv_lines_json;
+    if (raw == null) return [];
+    if (typeof raw === 'string') {
+        try {
+            raw = JSON.parse(raw);
+        } catch {
+            return [];
+        }
+    }
+    return Array.isArray(raw) ? raw : [];
+}
+
+function pickProductNameFromDesignDefaults(defaults) {
+    if (!defaults) return null;
+    const direct = String(defaults.product_name || '').trim();
+    if (direct) return direct;
+    const names = defaults.product_names;
+    if (Array.isArray(names) && names.length === 1) {
+        const one = String(names[0] || '').trim();
+        if (one) return one;
+    }
+    return null;
+}
+
 function fillPieceFromPvDesign(piece, pv) {
     if (!piece || !pv) return piece;
-    const style = String(pv.style_code || '').trim();
-    const sku = String(pv.sku || '').trim();
+    const pieceSku = String(piece.sku || '').trim().toUpperCase();
+    const pvLines = parsePvLinesJson(pv);
+    const lineHit = pieceSku
+        ? pvLines.find((l) => String(l.sku || '').trim().toUpperCase() === pieceSku)
+        : null;
+    const style = String(lineHit?.style_code || pv.style_code || '').trim();
+    const sku = String(lineHit?.sku || pv.sku || '').trim();
     const metal = String(pv.metal_type || '').trim();
     if (!String(piece.style_code || '').trim() && style) piece.style_code = style;
     if (!String(piece.sku || '').trim() && sku) piece.sku = sku;
@@ -31,7 +63,31 @@ function fillPieceFromPvDesign(piece, pv) {
 }
 
 async function applyDesignMasterToPiece(query, resellerUserId, piece) {
-    if (!piece || !piece.style_code || !piece.sku) return piece;
+    if (!piece) return piece;
+    if (!String(piece.style_code || '').trim() && piece.sku) {
+        try {
+            const bySku = await lookupDesignDefaultsBySku(
+                query,
+                resellerUserId,
+                piece.sku,
+                piece.metal_type,
+            );
+            if (bySku) {
+                if (bySku.style_code) piece.style_code = bySku.style_code;
+                applyDesignDefaultsToPiece(piece, bySku);
+                const name = pickProductNameFromDesignDefaults(bySku);
+                if (name && !String(piece.product_name || '').trim()) piece.product_name = name;
+            }
+        } catch {
+            /* optional */
+        }
+        try {
+            await upsertDesignSkuCostsFromExcel(query, resellerUserId, piece);
+        } catch {
+            /* optional */
+        }
+    }
+    if (!piece.style_code || !piece.sku) return piece;
     try {
         await upsertDesignSkuCostsFromExcel(query, resellerUserId, piece);
     } catch {
@@ -62,7 +118,7 @@ async function loadPvDesignForBatch(query, resellerUserId, batchId) {
     if (!pvId) return { pvId: null, pv: null };
     try {
         const pvRows = await query(
-            `SELECT style_code, sku, metal_type FROM reseller_erp_purchase_vouchers
+            `SELECT style_code, sku, metal_type, pv_lines_json FROM reseller_erp_purchase_vouchers
              WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
             [pvId, resellerUserId],
         );
@@ -1200,6 +1256,69 @@ async function syncAlertsForPieceIds(query, resellerUserId, pieceIds) {
     }
 }
 
+/** Sold pieces whose bill was deleted — restore so PV / stock delete can proceed. */
+async function healOrphanSoldPiecesInBatch(query, resellerUserId, batchId) {
+    if (!batchId) return 0;
+    const rows = await query(
+        `UPDATE reseller_erp_stock_pieces p SET
+            status = 'in_stock',
+            sold_bill_id = NULL,
+            shadow_bill_id = NULL,
+            updated_at = NOW()
+         WHERE p.batch_id = $1::uuid AND p.reseller_user_id = $2
+           AND p.status IN ('sold', 'shadow_sold', 'lane')
+           AND (
+                (p.sold_bill_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM reseller_erp_bills b
+                    WHERE b.id = p.sold_bill_id AND b.reseller_user_id = $2
+                ))
+                OR (p.shadow_bill_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM reseller_erp_shadow_bills b
+                    WHERE b.id = p.shadow_bill_id AND b.reseller_user_id = $2
+                ))
+           )
+         RETURNING id`,
+        [batchId, resellerUserId],
+    );
+    return rows.length;
+}
+
+async function restoreRunningTagSoldLine(query, resellerUserId, line) {
+    const tagBarcode = lineStockBarcode(line);
+    if (!tagBarcode) return null;
+    let runningTagSet;
+    try {
+        runningTagSet = await loadRunningTagBarcodeSet(query, resellerUserId);
+    } catch {
+        return null;
+    }
+    if (!runningTagSet.has(String(tagBarcode).trim().toLowerCase())) return null;
+    const wt = lineWeightGm(line);
+    const rt = String(tagBarcode).trim();
+    const intakeBc = wt > 0 ? runningTagIntakeBarcode(rt, wt) : null;
+    const barcodes = [...new Set([intakeBc, rt].filter(Boolean))];
+    const rows = await query(
+        `UPDATE reseller_erp_stock_pieces SET
+            status = 'in_stock',
+            sold_bill_id = NULL,
+            shadow_bill_id = NULL,
+            rfid_tag = NULL,
+            updated_at = NOW()
+         WHERE reseller_user_id = $1
+           AND status IN ('sold', 'shadow_sold', 'lane')
+           AND (
+                barcode = ANY($2::text[])
+                OR (
+                    lower(trim(COALESCE(payload_json->>'running_tag_barcode', ''))) = lower($3)
+                    AND ($4::numeric <= 0 OR ABS(COALESCE(avg_weight, 0) - $4::numeric) <= $5::numeric)
+                )
+           )
+         RETURNING id`,
+        [resellerUserId, barcodes, rt, wt, RUNNING_TAG_SALE_WEIGHT_EPS_GM],
+    );
+    return rows[0]?.id || null;
+}
+
 /** Restore only the returned piece(s) — never every sold piece of the same item_code. */
 async function restorePiecesInStock(query, resellerUserId, lines) {
     const restoredIds = [];
@@ -1244,7 +1363,12 @@ async function restorePiecesInStock(query, resellerUserId, lines) {
                 [resellerUserId, barcode],
             );
         }
-        if (rows[0]) restoredIds.push(rows[0].id);
+        if (!rows.length) {
+            const rtId = await restoreRunningTagSoldLine(query, resellerUserId, line);
+            if (rtId) restoredIds.push(rtId);
+        } else if (rows[0]) {
+            restoredIds.push(rows[0].id);
+        }
     }
     await syncAlertsForPieceIds(query, resellerUserId, restoredIds);
 }
@@ -3536,4 +3660,5 @@ module.exports = {
     assertStockAvailableForBillLines,
     isQtyTrackedFixedPricePiece,
     healRunningTagIntakeShadowSold,
+    healOrphanSoldPiecesInBatch,
 };

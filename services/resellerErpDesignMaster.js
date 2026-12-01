@@ -611,6 +611,43 @@ async function loadAllBillingCatalogsForOffline(query, resellerUserId, invoiceIt
     return out;
 }
 
+async function lookupDesignDefaultsBySku(query, resellerUserId, sku, jewelleryMetalHint) {
+    const sk = normKey(sku);
+    if (!sk) return null;
+    const rows = await query(
+        `SELECT ds.id AS style_id, ds.style_code, ds.style_name,
+                sk.id, sk.sku, sk.product_name, sk.product_names, sk.purity, sk.metal_type,
+                sk.wastage_pct, sk.mc_rate, sk.mc_rate_slab_r, sk.mc_rate_slab_r1, sk.mc_rate_slab_w, sk.mc_rate_slab_f,
+                sk.metal_slab_r_pct, sk.metal_slab_r1_pct, sk.metal_slab_w_pct, sk.metal_slab_f_pct, sk.mc_type,
+                sk.invoice_item_name, sk.hsn_code, sk.fixed_price,
+                sk.mrp_cost, sk.metal_cost_pct, sk.mc_cost, sk.wastage_cost_pct
+         FROM reseller_erp_design_styles ds
+         JOIN reseller_erp_design_skus sk ON sk.style_id = ds.id AND sk.reseller_user_id = ds.reseller_user_id
+         WHERE ds.reseller_user_id = $1 AND upper(trim(sk.sku)) = $2
+         ORDER BY ds.style_code ASC, sk.id ASC`,
+        [resellerUserId, sk],
+    );
+    if (!rows.length) return null;
+    const hint = String(jewelleryMetalHint || '')
+        .toLowerCase()
+        .replace(/[^a-z]/g, '');
+    let pick = rows[0];
+    if (rows.length > 1 && hint) {
+        const metalMatch = (mt) => {
+            const m = String(mt || '').toLowerCase();
+            if (hint.startsWith('gold')) return m.includes('gold');
+            if (hint.startsWith('silver')) return m.includes('silver');
+            return false;
+        };
+        const hit = rows.find((r) => metalMatch(r.metal_type));
+        if (hit) pick = hit;
+    }
+    const mapped = mapDesignSku(pick);
+    mapped.style_code = pick.style_code;
+    mapped.size_variants = await loadSkuSizes(query, mapped.id, resellerUserId);
+    return mapped;
+}
+
 async function lookupDesignDefaults(query, resellerUserId, styleCode, sku) {
     const sc = normKey(styleCode);
     const sk = normKey(sku);
@@ -1396,6 +1433,7 @@ function registerDesignMasterRoutes(app, deps) {
 module.exports = {
     ensureDesignMasterSchema,
     lookupDesignDefaults,
+    lookupDesignDefaultsBySku,
     applyDesignDefaultsToPiece,
     upsertDesignSkuCostsFromExcel,
     propagateDesignSkuToStock,

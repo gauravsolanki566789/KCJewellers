@@ -350,10 +350,15 @@ async function listMetalPurityPools(query, resellerUserId, opts) {
     }
     return [...buckets.values()]
         .filter((b) => b.remaining_gross_gm > 0.0005)
-        .map((b) => ({
-            ...b,
-            remaining_gross_gm: roundMetalGm(b.remaining_gross_gm),
-        }))
+        .map((b) => {
+            const gross = roundMetalGm(b.remaining_gross_gm);
+            const pct = Number(b.metal_pct) || 100;
+            return {
+                ...b,
+                remaining_gross_gm: gross,
+                remaining_net_gm: roundMetalGm(gross * (pct / 100)),
+            };
+        })
         .sort((a, b) => b.metal_pct - a.metal_pct);
 }
 
@@ -873,6 +878,39 @@ function registerResellerErpLedgerRoutes(app, deps) {
         } catch (e) {
             console.error('erp ledger metal-purity-pools:', e);
             res.status(500).json({ error: e.message || 'Failed to load metal stock by purity' });
+        }
+    });
+
+    app.get('/api/reseller/erp/ledger/reports/metal-purity-stock', checkAuth, erpGate, async (req, res) => {
+        try {
+            if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
+                return res.status(403).json({
+                    error: 'Turn on Ledger in metal under Print formats → Templates',
+                });
+            }
+            const jewelleryMetal = normalizeJewelleryMetal(
+                req.query.jewellery_metal || req.query.jewelleryMetal || req.query.metal,
+            );
+            const ledgerScope = resolveRequestedLedgerScope(req, req.query.ledger_scope);
+            const pools = await listMetalPurityPools(query, req.user.id, {
+                jewelleryMetal,
+                ledgerScope,
+            });
+            const total_gross_gm = roundMetalGm(
+                pools.reduce((s, p) => s + (Number(p.remaining_gross_gm) || 0), 0),
+            );
+            const total_net_gm = roundMetalGm(
+                pools.reduce((s, p) => s + (Number(p.remaining_net_gm) || 0), 0),
+            );
+            res.json({
+                jewellery_metal: jewelleryMetal || null,
+                pools,
+                total_gross_gm,
+                total_net_gm,
+            });
+        } catch (e) {
+            console.error('erp metal-purity-stock report:', e);
+            res.status(500).json({ error: e.message || 'Failed to load metal purity stock' });
         }
     });
 

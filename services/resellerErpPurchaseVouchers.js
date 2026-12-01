@@ -8,6 +8,7 @@ const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSetting
 const { roundMetalGm, normalizeJewelleryMetal } = require('./erpLedgerMetal');
 const { istTodayIso } = require('./erpDateNormalize');
 const { listCategories, slugify } = require('./resellerErpLedgerCategories');
+const { lookupDesignDefaultsBySku } = require('./resellerErpDesignMaster');
 
 const PV_CATEGORY_VALUES = new Set(['metal', 'item', 'repair', 'return', 'sample', 'non_metal']);
 
@@ -153,7 +154,46 @@ async function ensurePurchaseSchema(pool) {
             ADD COLUMN IF NOT EXISTS receipt_no VARCHAR(120);
         ALTER TABLE reseller_erp_ledger_entries
             ADD COLUMN IF NOT EXISTS ledger_category VARCHAR(64);
+        ALTER TABLE reseller_erp_purchase_vouchers
+            ADD COLUMN IF NOT EXISTS pv_lines_json JSONB NOT NULL DEFAULT '[]'::jsonb;
     `);
+}
+
+function parsePvItemLines(body) {
+    const out = [];
+    const push = (sku, weightGm, styleCode, grossGm, metalPct) => {
+        const sk = trimStr(sku, 128).toUpperCase();
+        const gm = Number(weightGm);
+        if (!sk || !Number.isFinite(gm) || gm <= 0) return;
+        out.push({
+            sku: sk,
+            style_code: trimStr(styleCode, 128).toUpperCase() || null,
+            weight_gm: roundMetalGm(gm),
+            gross_wt_gm: grossGm != null && Number.isFinite(Number(grossGm)) ? roundMetalGm(Number(grossGm)) : null,
+            metal_pct: metalPct != null && Number.isFinite(Number(metalPct)) ? Number(metalPct) : null,
+        });
+    };
+    const rawLines = Array.isArray(body.pv_lines) ? body.pv_lines : [];
+    for (const row of rawLines) {
+        if (!row || typeof row !== 'object') continue;
+        push(row.sku, row.weight_gm ?? row.weightGm, row.style_code ?? row.style, row.gross_wt_gm, row.metal_pct);
+    }
+    if (body.sku && (body.weight_gm != null || body.weight_kg != null)) {
+        const primaryGm =
+            body.weight_gm != null
+                ? Number(String(body.weight_gm).replace(/[,₹\s]/g, ''))
+                : resolvePurchaseWeightKg(body) != null
+                  ? resolvePurchaseWeightKg(body) * 1000
+                  : null;
+        push(body.sku, primaryGm, body.style_code || body.style, body.gross_wt_gm, body.metal_pct);
+    }
+    const seen = new Set();
+    return out.filter((l) => {
+        const k = `${l.sku}|${l.weight_gm}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+    });
 }
 
 function computePvMetalRatePerGm(amountInr, weightGm) {
@@ -225,9 +265,23 @@ function mapPv(row) {
         customer_address: row.customer_address || null,
         metal_rate_per_gm: row.metal_rate_per_gm != null ? Number(row.metal_rate_per_gm) : null,
         receipt_no: row.receipt_no || null,
+        pv_lines: parseJsonPvLines(row.pv_lines_json),
         created_at: row.created_at,
         updated_at: row.updated_at,
     };
+}
+
+function parseJsonPvLines(raw) {
+    if (raw == null) return [];
+    let v = raw;
+    if (typeof v === 'string') {
+        try {
+            v = JSON.parse(v);
+        } catch {
+            return [];
+        }
+    }
+    return Array.isArray(v) ? v : [];
 }
 
 async function nextPvNumber(query, resellerUserId) {
@@ -374,9 +428,33 @@ async function deletePurchaseVoucherById(query, resellerUserId, pvId) {
     const pv = pvRows[0];
 
     if (pv.stock_batch_id) {
+        try {
+            await query(
+                `UPDATE reseller_erp_stock_pieces p SET
+                    status = 'in_stock',
+                    sold_bill_id = NULL,
+                    shadow_bill_id = NULL,
+                    updated_at = NOW()
+                 WHERE p.batch_id = $1::uuid AND p.reseller_user_id = $2
+                   AND p.status IN ('sold', 'shadow_sold', 'lane')
+                   AND (
+                        (p.sold_bill_id IS NOT NULL AND NOT EXISTS (
+                            SELECT 1 FROM reseller_erp_bills b
+                            WHERE b.id = p.sold_bill_id AND b.reseller_user_id = $2
+                        ))
+                        OR (p.shadow_bill_id IS NOT NULL AND NOT EXISTS (
+                            SELECT 1 FROM reseller_erp_shadow_bills b
+                            WHERE b.id = p.shadow_bill_id AND b.reseller_user_id = $2
+                        ))
+                   )`,
+                [pv.stock_batch_id, resellerUserId],
+            );
+        } catch (healErr) {
+            console.warn('pv delete heal sold:', healErr.message);
+        }
         const sold = await query(
             `SELECT 1 FROM reseller_erp_stock_pieces
-             WHERE batch_id = $1::uuid AND reseller_user_id = $2 AND status = 'sold' LIMIT 1`,
+             WHERE batch_id = $1::uuid AND reseller_user_id = $2 AND status IN ('sold', 'shadow_sold') LIMIT 1`,
             [pv.stock_batch_id, resellerUserId],
         );
         if (sold.length) {
@@ -596,7 +674,12 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
 
             const metalLedgerOn = await loadJewelleryLedgerMetalEnabled(query, req.user.id);
             let amount = parseAmount(req.body.amount_inr);
-            const weightKg = resolvePurchaseWeightKg(req.body);
+            const pvItemLines = parsePvItemLines(req.body);
+            let weightKg = resolvePurchaseWeightKg(req.body);
+            if (pvItemLines.length) {
+                const sumGm = pvItemLines.reduce((s, l) => s + (Number(l.weight_gm) || 0), 0);
+                weightKg = Math.round((sumGm / 1000) * 1000000) / 1000000;
+            }
             if (weightKg == null || weightKg <= 0) return res.status(400).json({ error: 'Valid weight (grams) required' });
             const paymentMode =
                 trimStr(req.body.payment_mode, 32).toLowerCase() || (metalLedgerOn ? 'metal' : 'neft');
@@ -632,10 +715,49 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
             }
             let styleCode = trimStr(req.body.style_code || req.body.style, 128).toUpperCase();
             let skuCode = trimStr(req.body.sku, 128).toUpperCase();
+            let pvLinesJson = [];
             if (pvCategory !== 'item') {
                 styleCode = '';
                 skuCode = '';
-            } else if (metalLedgerOn && (!styleCode || !skuCode)) {
+            } else if (metalLedgerOn) {
+                const lines =
+                    pvItemLines.length > 0
+                        ? pvItemLines
+                        : skuCode && weightGm > 0
+                          ? [
+                                {
+                                    sku: skuCode,
+                                    style_code: styleCode || null,
+                                    weight_gm: weightGm,
+                                },
+                            ]
+                          : [];
+                if (!lines.length) {
+                    return res.status(400).json({ error: 'Choose at least one SKU and weight for Item purchases' });
+                }
+                for (const line of lines) {
+                    if (!line.sku) {
+                        return res.status(400).json({ error: 'Each item line needs a SKU' });
+                    }
+                    if (!(Number(line.weight_gm) > 0)) {
+                        return res.status(400).json({ error: 'Each item line needs weight in grams' });
+                    }
+                    try {
+                        const def = await lookupDesignDefaultsBySku(
+                            query,
+                            req.user.id,
+                            line.sku,
+                            metalType,
+                        );
+                        if (def?.style_code) line.style_code = def.style_code;
+                    } catch {
+                        /* optional */
+                    }
+                }
+                pvLinesJson = lines;
+                styleCode = lines.length === 1 ? lines[0].style_code || '' : '';
+                skuCode = lines.length === 1 ? lines[0].sku : '';
+            } else if (!styleCode || !skuCode) {
                 return res.status(400).json({
                     error: 'Choose a style and SKU from design master when category is Item',
                 });
@@ -655,8 +777,8 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
             const insertPvSql = `INSERT INTO reseller_erp_purchase_vouchers (
                     reseller_user_id, pv_number, entry_date, vendor_name, vendor_bill_ref,
                     amount_inr, weight_kg, metal_type, pv_category, narration, status, customer_id,
-                    metal_rate_per_gm, style_code, sku, receipt_no
-                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$14,$15)
+                    metal_rate_per_gm, style_code, sku, receipt_no, pv_lines_json
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$14,$15,$16::jsonb)
                  RETURNING *`;
             const insertPvParams = [
                 req.user.id,
@@ -674,6 +796,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 styleCode || null,
                 skuCode || null,
                 receiptNo || null,
+                JSON.stringify(pvLinesJson || []),
             ];
             let pvRows;
             try {
