@@ -802,6 +802,11 @@ export function ErpBillingWorkspace() {
       if (shouldUseWeightSilverNotMrp(line)) {
         next.mrpMode = false
       }
+      if (metalLedgerOn && line.rateLocked && !(Number(line.ratePerGram) > 0)) {
+        const mcOnly = Math.round(bd.mc || 0)
+        next.ratePerGram = null
+        next.lineTotalInr = mcOnly > 0 ? mcOnly : null
+      }
       return next
     },
     [
@@ -814,6 +819,7 @@ export function ErpBillingWorkspace() {
       silverPerG,
       goldSlabRShowMc,
       gstEnabled,
+      metalLedgerOn,
     ],
   )
 
@@ -1559,6 +1565,9 @@ export function ErpBillingWorkspace() {
       line = applyInvoiceItemMrpMode(line, mrpNames)
       line = overlayCustomerSlabsOnLine(line, customerSlabs)
       line = applyBillingSlabToLine(line, rateSlab)
+      if (metalLedgerOn) {
+        line = { ...line, rateLocked: true, ratePerGram: null }
+      }
       line = recalcLine(line)
       setLines((prev) => [...prev, line])
       setScanCode('')
@@ -1857,8 +1866,28 @@ export function ErpBillingWorkspace() {
   const unlockLineRates = (list: ErpBillLine[]) =>
     list.map((l) => ({ ...l, rateLocked: false }))
 
+  const applyMetalLedgerRateHold = (line: ErpBillLine): ErpBillLine =>
+    metalLedgerOn ? { ...line, rateLocked: true, ratePerGram: null } : line
+
   const requestSlabTransition = useCallback(
     (next: ErpRateSlab) => {
+      if (metalLedgerOn) {
+        if (next === rateSlab) {
+          setLines((prev) => (prev.length ? transitionLinesForSlab(prev, next) : prev))
+          return
+        }
+        void loadDisplayRates().then((rates) => {
+          const pg = displayRatesToPerGram(rates)
+          setRateSlab(next)
+          setLines((prev) => {
+            if (!prev.length) return prev
+            const held = prev.map(applyMetalLedgerRateHold)
+            return transitionLinesForSlab(held, next, rates, pg.gold, pg.silver)
+          })
+        })
+        return
+      }
+
       if (next === rateSlab && (next === 'R' || next === 'Q')) {
         setLines((prev) => (prev.length ? transitionLinesForSlab(prev, next) : prev))
         return
@@ -1894,7 +1923,7 @@ export function ErpBillingWorkspace() {
         )
       })
     },
-    [rateSlab, transitionLinesForSlab, loadDisplayRates],
+    [rateSlab, transitionLinesForSlab, loadDisplayRates, metalLedgerOn],
   )
 
   const onSlabChange = (next: ErpRateSlab) => {
@@ -1969,7 +1998,7 @@ export function ErpBillingWorkspace() {
               displayMcBeforeDiscount: null,
               displayMcDiscountPct: null,
             }
-        return recalcLine(base, {
+        return recalcLine({ ...base, rateLocked: false }, {
           slab: nextSlab,
           wholesaleGold: whGold,
           wholesaleSilver: whSilver,
@@ -2009,6 +2038,22 @@ export function ErpBillingWorkspace() {
 
   const rateUnfix = () => {
     setLines((prev) => prev.map((l) => ({ ...l, ratePerGram: null, rateLocked: true })))
+  }
+
+  const rateFix = () => {
+    if (erpSlabUsesWholesaleMetal(rateSlab)) {
+      setPendingSlab(null)
+      setModalWhGold(wholesaleGold != null ? String(wholesaleGold) : '')
+      setModalWhSilver(wholesaleSilver != null ? String(wholesaleSilver) : '')
+      setShowWholesaleModal(true)
+      return
+    }
+    void loadDisplayRates().then((rates) => {
+      const pg = displayRatesToPerGram(rates)
+      setEditGold(String(pg.gold || ''))
+      setEditSilver(String(pg.silver || ''))
+      setShowRateEdit(true)
+    })
   }
 
   const ratesUnfixed = useMemo(() => billLinesRatesUnfixed(lines), [lines])
@@ -2357,9 +2402,13 @@ export function ErpBillingWorkspace() {
     placeOfSupply: string
     billKind?: ErpBillKind
   }) => {
-    if (ratesUnfixed) {
+    if (ratesUnfixed && !(metalLedgerOn && opts.billKind === 'metal')) {
       setSaveConfirmOpen(false)
-      alert('Rates are unfixed. Fix rates before saving a completed sales bill — use Generate quote for rate-unfix estimates.')
+      alert(
+        metalLedgerOn
+          ? 'Rates are not fixed yet. Use Metal bill, or tap Rate fix before an Amount bill.'
+          : 'Rates are unfixed. Fix rates before saving a completed sales bill — use Generate quote for rate-unfix estimates.',
+      )
       return
     }
     setSaveConfirmOpen(false)
@@ -2586,12 +2635,18 @@ export function ErpBillingWorkspace() {
     }
   }
 
-  const collapsedTableCols = visibleCollapsedBillTableCols(
+  const collapsedTableColsBase = visibleCollapsedBillTableCols(
     lines,
     tableCols,
     rateSlab,
     (line, key) => cellVal(line, key),
   )
+  const collapsedTableCols =
+    metalLedgerOn && ratesUnfixed
+      ? collapsedTableColsBase.filter(
+          (c) => !['ratePerGram', 'amount', 'fixed_price', 'fixed_price_r'].includes(c.key),
+        )
+      : collapsedTableColsBase
   const collapsedColWidth = equalCollapsedColWidthPct(collapsedTableCols.length)
 
   const cellInputDisplayValue = (lineKey: string, key: string, line: ErpBillLine): string => {
@@ -2782,6 +2837,7 @@ export function ErpBillingWorkspace() {
         customerGst={customerGst}
         defaultPlaceOfSupply={placeOfSupply || defaultPlaceOfSupply}
         metalLedgerOn={metalLedgerOn}
+        ratesUnfixed={ratesUnfixed}
         onConfirm={(opts) => void confirmSaveBill(opts)}
       />
       <ErpLedgerBillSavedDialog
@@ -3385,7 +3441,7 @@ export function ErpBillingWorkspace() {
             disabled={
               saveBusy ||
               lines.length === 0 ||
-              ratesUnfixed ||
+              (ratesUnfixed && !metalLedgerOn) ||
               !canSaveBill ||
               String(editingBillStatus || '').toLowerCase() === 'billed'
             }
@@ -3394,9 +3450,11 @@ export function ErpBillingWorkspace() {
                 ? 'Your ERP login cannot save sales bills — ask admin to enable Save bill'
                 : String(editingBillStatus || '').toLowerCase() === 'billed'
                 ? 'This estimation is already billed'
-                : ratesUnfixed
+                : ratesUnfixed && !metalLedgerOn
                   ? 'Fix rates before saving a sales bill'
-                  : undefined
+                  : ratesUnfixed && metalLedgerOn
+                    ? 'Metal bill available without fixing rates; use Rate fix for Amount bill'
+                    : undefined
             }
             onClick={() => {
               if (!canSaveBill) {
@@ -3407,7 +3465,7 @@ export function ErpBillingWorkspace() {
                 alert('This estimation is already billed.')
                 return
               }
-              if (ratesUnfixed) {
+              if (ratesUnfixed && !metalLedgerOn) {
                 alert('Rates are unfixed. Fix rates or use Generate quote to save as an estimate.')
                 return
               }
@@ -3425,7 +3483,17 @@ export function ErpBillingWorkspace() {
         ) : null}
         {ratesUnfixed ? (
           <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-            Rates are unfixed — sales bill save is disabled. Use <strong>Generate quote</strong> to save as a rate-unfix estimate.
+            {metalLedgerOn ? (
+              <>
+                Rates not fixed — <strong>Metal bill</strong> or estimates work without a rate. Tap{' '}
+                <strong>Rate fix</strong> before an <strong>Amount bill</strong>.
+              </>
+            ) : (
+              <>
+                Rates are unfixed — sales bill save is disabled. Use <strong>Generate quote</strong> to save as a
+                rate-unfix estimate.
+              </>
+            )}
           </p>
         ) : null}
       </div>
@@ -3558,13 +3626,23 @@ export function ErpBillingWorkspace() {
               </button>
             ) : null}
             {lines.length > 0 ? (
-              <button
-                type="button"
-                className="mt-3 w-full rounded-lg border border-[var(--color-slate-700,#e8e4df)] px-2 py-2 text-[10px] font-semibold text-[var(--color-jewelry-black,#1a1814)]/70 hover:bg-[var(--color-slate-900,#faf8f4)]"
-                onClick={rateUnfix}
-              >
-                Rate unfix
-              </button>
+              metalLedgerOn ? (
+                <button
+                  type="button"
+                  className="mt-3 w-full rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-2 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100/80"
+                  onClick={rateFix}
+                >
+                  Rate fix
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="mt-3 w-full rounded-lg border border-[var(--color-slate-700,#e8e4df)] px-2 py-2 text-[10px] font-semibold text-[var(--color-jewelry-black,#1a1814)]/70 hover:bg-[var(--color-slate-900,#faf8f4)]"
+                  onClick={rateUnfix}
+                >
+                  Rate unfix
+                </button>
+              )
             ) : null}
           </div>
         </div>

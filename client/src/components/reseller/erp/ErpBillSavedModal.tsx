@@ -361,6 +361,8 @@ type ConfirmProps = {
   defaultPlaceOfSupply?: string
   /** Ledger in metal is on for this shop — Amount vs Metal bill. */
   metalLedgerOn?: boolean
+  /** Scan table has no fixed metal rates yet (metal-ledger shops). */
+  ratesUnfixed?: boolean
 }
 
 const MANUAL_BILL_VALUE = '__manual__'
@@ -377,6 +379,7 @@ export function ErpSaveBillConfirmDialog({
   customerGst = '',
   defaultPlaceOfSupply = '',
   metalLedgerOn = false,
+  ratesUnfixed = false,
 }: ConfirmProps) {
   const [autoNumber, setAutoNumber] = useState('')
   const [manualSuggestion, setManualSuggestion] = useState('')
@@ -389,8 +392,8 @@ export function ErpSaveBillConfirmDialog({
 
   useEffect(() => {
     if (!open) return
-    setBillKind('amount')
-  }, [open])
+    setBillKind(metalLedgerOn && ratesUnfixed ? 'metal' : 'amount')
+  }, [open, metalLedgerOn, ratesUnfixed])
 
   useEffect(() => {
     if (!open || !isOfficialGst) return
@@ -447,6 +450,10 @@ export function ErpSaveBillConfirmDialog({
 
   const handleConfirm = () => {
     setLocalErr('')
+    if (metalLedgerOn && ratesUnfixed && billKind === 'amount') {
+      setLocalErr('Fix rates (Rate fix) before an Amount bill. Metal bill is allowed without fixing rates.')
+      return
+    }
     if (isOfficialGst) {
       const gstCheck = validateGstin(customerGst, 'Customer GST number')
       if (!gstCheck.ok) {
@@ -503,9 +510,14 @@ export function ErpSaveBillConfirmDialog({
               onChange={(e) => setBillKind(e.target.value === 'metal' ? 'metal' : 'amount')}
               disabled={busy}
             >
-              <option value="amount">Amount bill</option>
+              {!(metalLedgerOn && ratesUnfixed) ? <option value="amount">Amount bill</option> : null}
               <option value="metal">Metal bill</option>
             </select>
+            {ratesUnfixed ? (
+              <span className="mt-1 block text-[10px] text-amber-800">
+                Rates not fixed — only Metal bill until you tap Rate fix.
+              </span>
+            ) : null}
           </label>
         ) : null}
 
@@ -554,9 +566,14 @@ export function ErpSaveBillConfirmDialog({
                   onChange={(e) => setBillKind(e.target.value === 'metal' ? 'metal' : 'amount')}
                   disabled={busy}
                 >
-                  <option value="amount">Amount bill</option>
+                  {!(metalLedgerOn && ratesUnfixed) ? <option value="amount">Amount bill</option> : null}
                   <option value="metal">Metal bill</option>
                 </select>
+                {ratesUnfixed ? (
+                  <span className="mt-1 block text-[10px] text-amber-800">
+                    Rates not fixed — only Metal bill until you tap Rate fix.
+                  </span>
+                ) : null}
               </label>
             ) : null}
             <label className="block text-xs font-semibold text-[var(--color-jewelry-black,#1a1814)]/70">

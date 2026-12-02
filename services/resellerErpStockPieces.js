@@ -601,18 +601,21 @@ function parseExcelRowToPiece(row) {
     const barcode = pickRowVal(row, EXCEL_ALIASES.barcode);
     const productName = pickRowVal(row, EXCEL_ALIASES.product_name);
     const itemCode = pickRowVal(row, EXCEL_ALIASES.item_code);
-    if (!barcode && !productName && !itemCode) return null;
-
     const num = (keys) => {
         const v = pickRowVal(row, keys);
         if (v == null || v === '') return null;
         const n = Number(v);
         return Number.isFinite(n) ? n : null;
     };
+    const skuRaw = pickRowVal(row, EXCEL_ALIASES.sku);
+    const skuStr = skuRaw ? String(skuRaw).trim().slice(0, 128) : '';
+    const avgFromExcel = num(EXCEL_ALIASES.avg_weight);
+    const hasSkuWeight = !!skuStr && avgFromExcel != null && avgFromExcel > 0;
+    if (!barcode && !productName && !itemCode && !hasSkuWeight) return null;
 
     return {
         barcode: normalizeStockBarcodeFromExcel(barcode),
-        sku: pickRowVal(row, EXCEL_ALIASES.sku) ? String(pickRowVal(row, EXCEL_ALIASES.sku)).trim().slice(0, 128) : null,
+        sku: skuStr || null,
         style_code: pickRowVal(row, EXCEL_ALIASES.style_code)
             ? String(pickRowVal(row, EXCEL_ALIASES.style_code)).trim().slice(0, 128)
             : null,
