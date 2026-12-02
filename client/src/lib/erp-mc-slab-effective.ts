@@ -29,18 +29,13 @@ export function skipCatalogMcPcDiscount(line: ErpBillLine): boolean {
   return line.manualCategory === 'gift' || line.manualCategory === 'shipping'
 }
 
-/** Absolute catalogue MCRate (Excel/design), never the already-discounted W/F column. */
+/** Base catalogue MC (design “MC” column) — not slab-specific MC SPOT/ADV columns. */
 export function erpCatalogMcPerUnit(line: ErpBillLine): number {
   const cat = Number(line.mc_rate_catalog ?? 0)
   if (Number.isFinite(cat) && cat > 0) return cat
-  const mc = Number(line.mc_rate ?? 0) || 0
-  const r = Number(line.mc_rate_slab_r ?? 0) || 0
-  const r1 = Number(line.mc_rate_slab_r1 ?? 0) || 0
-  const w = Number(line.mc_rate_slab_w ?? 0) || 0
-  const f = Number(line.mc_rate_slab_f ?? 0) || 0
-  const candidates = [mc, r, r1, w, f].filter((n) => n > 0)
-  if (!candidates.length) return 0
-  return Math.max(...candidates)
+  const mc = Number(line.mc_rate ?? 0)
+  if (Number.isFinite(mc) && mc > 0) return mc
+  return 0
 }
 
 export function inferMcRateCatalogPatch(line: ErpBillLine): Partial<ErpBillLine> | null {

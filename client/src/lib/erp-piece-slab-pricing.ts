@@ -140,10 +140,20 @@ export function applyBillingSlabToLine(line: ErpBillLine, slab: ErpRateSlab): Er
   let next = applyPieceSlabToLine(line, slab)
   if (line.manualEntry) return next
   const slabMc = pieceSlabMcRate(line, slab)
-  if (slabMc != null && Number.isFinite(slabMc)) {
-    next = { ...next, mc_rate: slabMc }
+  const clearMcDisplay = {
+    displayMcRatePerUnit: null,
+    displayMcInr: null,
+    displayMcBeforeDiscount: null,
+    displayMcDiscountPct: null,
   }
-  return next
+  if (slabMc != null && Number.isFinite(slabMc)) {
+    return { ...next, ...clearMcDisplay, mc_rate: slabMc }
+  }
+  const base = Number(line.mc_rate_catalog ?? 0)
+  if (base > 0) {
+    return { ...next, ...clearMcDisplay, mc_rate: base }
+  }
+  return { ...next, ...clearMcDisplay }
 }
 
 export function computeErpPieceSlabBreakdown(

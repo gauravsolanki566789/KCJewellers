@@ -4,7 +4,35 @@ export type DesignMasterExcelRow = {
   style_code: string
   sku: string
   product_name: string
+  metal_type?: string
 }
+
+const SAMPLE_ROWS: DesignMasterExcelRow[] = [
+  {
+    sku: 'SHS',
+    style_code: 'Casting',
+    product_name: 'STONE HARAM SET',
+    metal_type: 'SILVER',
+  },
+  {
+    sku: 'SRNG',
+    style_code: 'Casting',
+    product_name: 'STONE RING GENTS',
+    metal_type: 'SILVER',
+  },
+  {
+    sku: 'PC SHS',
+    style_code: 'Paper Casting',
+    product_name: 'PAPER CASTING STONE HARAM SET',
+    metal_type: 'SILVER',
+  },
+  {
+    sku: 'EFPCS',
+    style_code: 'Electro Form',
+    product_name: 'ELECTRO FORM PAPER CASTING SET',
+    metal_type: 'SILVER',
+  },
+]
 
 function normalizeHeaderKey(raw: string): string {
   return String(raw || '')
@@ -28,6 +56,7 @@ function pickCell(row: Record<string, unknown>, keys: string[]): string {
 const STYLE_KEYS = ['style code', 'style', 'style_code', 'style name']
 const SKU_KEYS = ['sku', 'sku code', 'item code', 'itemcode']
 const PRODUCT_KEYS = ['product name', 'product_name', 'productname', 'name', 'product', 'design group']
+const METAL_KEYS = ['metal', 'metal type', 'metal_type', 'jewellery metal']
 
 export function parseDesignMasterExcelRows(
   rawRows: Record<string, unknown>[],
@@ -38,6 +67,7 @@ export function parseDesignMasterExcelRows(
     const style_code = pickCell(row, STYLE_KEYS).slice(0, 128)
     const sku = pickCell(row, SKU_KEYS).slice(0, 128)
     const product_name = pickCell(row, PRODUCT_KEYS).slice(0, 255)
+    const metal_type = pickCell(row, METAL_KEYS).slice(0, 64)
     const styleLooksHeader =
       normalizeHeaderKey(style_code) === 'style code' || normalizeHeaderKey(style_code) === 'style'
     const skuLooksHeader = normalizeHeaderKey(sku) === 'sku'
@@ -49,7 +79,7 @@ export function parseDesignMasterExcelRows(
       skipped += 1
       continue
     }
-    out.push({ style_code, sku, product_name })
+    out.push({ style_code, sku, product_name, metal_type: metal_type || undefined })
   }
   return { rows: out, skipped }
 }
@@ -63,4 +93,18 @@ export async function readDesignMasterExcelFile(file: File): Promise<DesignMaste
   const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
   const { rows } = parseDesignMasterExcelRows(raw)
   return rows
+}
+
+export async function downloadDesignMasterSampleExcel(): Promise<void> {
+  const XLSX = await import('xlsx')
+  const sheetRows = SAMPLE_ROWS.map((r) => ({
+    SKU: r.sku,
+    'Style Code': r.style_code,
+    Product_name: r.product_name,
+    METAL: r.metal_type || 'SILVER',
+  }))
+  const ws = XLSX.utils.json_to_sheet(sheetRows)
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Style SKU map')
+  XLSX.writeFile(wb, 'design-master-style-sku-sample.xlsx')
 }

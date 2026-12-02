@@ -973,8 +973,9 @@ function normalizeImportRow(raw) {
     const style_code = String(raw.style_code || raw.style || '').trim().slice(0, 128);
     const sku = String(raw.sku || '').trim().slice(0, 128);
     const product_name = String(raw.product_name || raw.product || raw.name || '').trim().slice(0, 255);
+    const metal_type = String(raw.metal_type || raw.metal || '').trim().slice(0, 64) || null;
     if (!style_code || !sku) return null;
-    return { style_code, sku, product_name };
+    return { style_code, sku, product_name, metal_type };
 }
 
 /**
@@ -986,6 +987,14 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
     const defaultMetalType = opts.default_metal_type
         ? String(opts.default_metal_type).trim().slice(0, 64)
         : null;
+    const normalizeMetal = (raw, styleMetal) => {
+        const m = String(raw || styleMetal || defaultMetalType || '').trim().slice(0, 64);
+        if (!m) return null;
+        const low = m.toLowerCase();
+        if (low.includes('gold')) return 'Gold';
+        if (low.includes('silver')) return 'Silver';
+        return m.charAt(0).toUpperCase() + m.slice(1);
+    };
     let stylesCreated = 0;
     let skusCreated = 0;
     let skusUpdated = 0;
@@ -998,7 +1007,8 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
             skipped += 1;
             continue;
         }
-        const { style_code: styleCode, sku, product_name: productName } = row;
+        const { style_code: styleCode, sku, product_name: productName, metal_type: rowMetal } = row;
+        let styleMetal = normalizeMetal(rowMetal, null);
 
         let styleRows = await query(
             `SELECT id FROM reseller_erp_design_styles
@@ -1010,10 +1020,18 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
             const ins = await query(
                 `INSERT INTO reseller_erp_design_styles (reseller_user_id, style_code, style_name, metal_type)
                  VALUES ($1, $2, $2, $3) RETURNING id`,
-                [resellerUserId, styleCode, defaultMetalType],
+                [resellerUserId, styleCode, styleMetal],
             );
             styleId = ins[0].id;
             stylesCreated += 1;
+        } else if (styleMetal) {
+            await query(
+                `UPDATE reseller_erp_design_styles SET
+                    metal_type = COALESCE(metal_type, $1),
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = $2 AND reseller_user_id = $3`,
+                [styleMetal, styleId, resellerUserId],
+            );
         }
 
         const productNamesJson = productName ? JSON.stringify([{ name: productName }]) : null;
@@ -1028,9 +1046,9 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
         if (!existingSku.length) {
             const ins = await query(
                 `INSERT INTO reseller_erp_design_skus (
-                    reseller_user_id, style_id, sku, product_name, product_names
-                 ) VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id`,
-                [resellerUserId, styleId, sku, productName || null, productNamesJson],
+                    reseller_user_id, style_id, sku, product_name, product_names, metal_type
+                 ) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING id`,
+                [resellerUserId, styleId, sku, productName || null, productNamesJson, styleMetal],
             );
             designSkuId = ins[0].id;
             skusCreated += 1;
@@ -1546,6 +1564,26 @@ function registerDesignMasterRoutes(app, deps) {
         } catch (e) {
             console.error('design master seed:', e);
             res.status(500).json({ error: e.message || 'Failed to import from stock' });
+        }
+    });
+
+    app.post('/api/reseller/erp/design-master/bulk-lookup', checkAuth, erpGate, requireJson, async (req, res) => {
+        try {
+            const pairs = Array.isArray(req.body.pairs) ? req.body.pairs : [];
+            const out = {};
+            for (const p of pairs.slice(0, 200)) {
+                const style = String(p.style_code || p.style || '').trim();
+                const sku = String(p.sku || '').trim();
+                if (!style || !sku) continue;
+                const d = await lookupDesignDefaults(query, req.user.id, style, sku);
+                if (!d) continue;
+                const key = `${normKey(style)}|${normKey(sku)}`;
+                out[key] = d;
+            }
+            res.json({ defaults: out });
+        } catch (e) {
+            console.error('design master bulk-lookup:', e);
+            res.status(500).json({ error: e.message || 'Failed to bulk lookup design defaults' });
         }
     });
 

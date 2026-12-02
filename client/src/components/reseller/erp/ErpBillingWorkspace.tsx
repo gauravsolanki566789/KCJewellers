@@ -8,7 +8,11 @@ import { useAuth } from '@/hooks/useAuth'
 import { useErpOperator } from '@/context/ErpOperatorContext'
 import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
 import { billingSlabOptions, isSlabRelatedFieldKey, slabLabel, slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
-import { overlayCustomerSlabsOnLine, type CustomerSlabRow } from '@/lib/erp-customer-slab'
+import { matchCustomerSlab, type CustomerSlabRow } from '@/lib/erp-customer-slab'
+import {
+  mergeDesignMasterIntoBillLine,
+  type DesignMasterDefaults,
+} from '@/lib/erp-design-master-line'
 import { type WholesaleUserFields } from '@/lib/customer-tier'
 import {
   applyInvoiceItemMrpMode,
@@ -315,6 +319,13 @@ function parseNumericCellValue(v: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+function lineDesignLookupKey(line: Pick<ErpBillLine, 'style_code' | 'sku'>): string | null {
+  const style = String(line.style_code || '').trim().toUpperCase()
+  const sku = String(line.sku || '').trim().toUpperCase()
+  if (!style || !sku) return null
+  return `${style}|${sku}`
+}
+
 function productToLine(p: ErpProductHit, code: string, slab: ErpRateSlab = 'R'): ErpBillLine {
   const wt = p.net_weight ?? p.gross_weight ?? null
   const metal = (p.metal_type || 'silver').toLowerCase()
@@ -420,6 +431,7 @@ export function ErpBillingWorkspace() {
   const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const slabSelectOptions = useMemo(() => billingSlabOptions(shopSlabSettings), [shopSlabSettings])
   const [customerSlabs, setCustomerSlabs] = useState<CustomerSlabRow[]>([])
+  const [designDefaultsMap, setDesignDefaultsMap] = useState<Record<string, DesignMasterDefaults>>({})
 
   const [customers, setCustomers] = useState<ErpCustomer[]>([])
   const [customerQ, setCustomerQ] = useState('')
@@ -1301,11 +1313,6 @@ export function ErpBillingWorkspace() {
       .then((res) => {
         const rows = res.data.rows || []
         setCustomerSlabs(rows)
-        setLines((prev) =>
-          prev.map((line) =>
-            recalcLine(applyBillingSlabToLine(overlayCustomerSlabsOnLine(line, rows), rateSlab)),
-          ),
-        )
       })
       .catch(() => setCustomerSlabs([]))
     requestAnimationFrame(() => scanRef.current?.focus())
@@ -1572,7 +1579,12 @@ export function ErpBillingWorkspace() {
       if (res.data.availability?.label) line.availability = res.data.availability.label
       const mrpNames = mrpInvoiceItemNames(gstInvoiceItems)
       line = applyInvoiceItemMrpMode(line, mrpNames)
-      line = overlayCustomerSlabsOnLine(line, customerSlabs)
+      const designKey = lineDesignLookupKey(line)
+      line = mergeDesignMasterIntoBillLine(
+        line,
+        designKey ? designDefaultsMap[designKey] ?? null : null,
+        matchCustomerSlab(line, customerSlabs),
+      )
       line = applyBillingSlabToLine(line, rateSlab)
       if (metalLedgerOn) {
         line = { ...line, rateLocked: true, ratePerGram: null }
@@ -1607,7 +1619,12 @@ export function ErpBillingWorkspace() {
           let line = productToLine(local.product, code, rateSlab)
           const mrpNames = mrpInvoiceItemNames(gstInvoiceItems)
           line = applyInvoiceItemMrpMode(line, mrpNames)
-          line = overlayCustomerSlabsOnLine(line, customerSlabs)
+          const designKey = lineDesignLookupKey(line)
+          line = mergeDesignMasterIntoBillLine(
+            line,
+            designKey ? designDefaultsMap[designKey] ?? null : null,
+            matchCustomerSlab(line, customerSlabs),
+          )
           line = applyBillingSlabToLine(line, rateSlab)
           line = recalcLine(line)
           setLines((prev) => [...prev, line])
@@ -2072,11 +2089,43 @@ export function ErpBillingWorkspace() {
   const ratesUnfixed = useMemo(() => billLinesRatesUnfixed(lines), [lines])
   const metalLedgerLiteFooter = metalLedgerOn && ratesUnfixed
 
+  const designLookupKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const l of lines) {
+      const k = lineDesignLookupKey(l)
+      if (k) keys.add(k)
+    }
+    return [...keys].sort().join('\n')
+  }, [lines])
+
   useEffect(() => {
-    if (!customerSlabs.length || !lines.length) return
+    if (!designLookupKeys) {
+      setDesignDefaultsMap({})
+      return
+    }
+    const pairs = designLookupKeys.split('\n').map((row) => {
+      const [style_code, sku] = row.split('|')
+      return { style_code, sku }
+    })
+    void axios
+      .post<{ defaults: Record<string, DesignMasterDefaults> }>(
+        '/api/reseller/erp/design-master/bulk-lookup',
+        { pairs },
+      )
+      .then((res) => setDesignDefaultsMap(res.data.defaults || {}))
+      .catch(() => setDesignDefaultsMap({}))
+  }, [designLookupKeys])
+
+  useEffect(() => {
+    if (!lines.length) return
     setLines((prev) =>
       prev.map((l) => {
-        let next = overlayCustomerSlabsOnLine(l, customerSlabs)
+        const key = lineDesignLookupKey(l)
+        let next = mergeDesignMasterIntoBillLine(
+          l,
+          key ? designDefaultsMap[key] ?? null : null,
+          matchCustomerSlab(l, customerSlabs),
+        )
         next = applyBillingSlabToLine(next, rateSlab)
         if (metalLedgerOn && isLineRateUnfixed(l)) {
           next = { ...next, rateLocked: true, ratePerGram: null }
@@ -2084,7 +2133,7 @@ export function ErpBillingWorkspace() {
         return recalcLine(next)
       }),
     )
-  }, [customerSlabs, customerId, rateSlab, metalLedgerOn, recalcLine])
+  }, [customerSlabs, customerId, rateSlab, metalLedgerOn, designDefaultsMap, recalcLine])
 
   const totals = useMemo(() => {
     let taxable = 0

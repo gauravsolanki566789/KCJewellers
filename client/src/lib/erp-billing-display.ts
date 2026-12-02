@@ -99,12 +99,14 @@ export function billingMcDisplay(
     if (slabMc != null && Number.isFinite(Number(slabMc)) && Number(slabMc) > 0) {
       return exactMcRateDisplay(Number(slabMc))
     }
+    return ''
   }
   if (
     line.displayMcRatePerUnit != null &&
     Number(line.displayMcRatePerUnit) > 0 &&
     slab !== 'R' &&
     slab !== 'Q' &&
+    !lineHasPieceSlabFields(line) &&
     !isGoldSlabRMcPricing(line, slab, goldSlabRShowMc)
   ) {
     const n = Number(line.displayMcRatePerUnit)

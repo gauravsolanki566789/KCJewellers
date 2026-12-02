@@ -1,0 +1,130 @@
+import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
+import { normalizeMcTypeInput } from '@/lib/erp-mc-type-field'
+import {
+  normalizeMetalSlabPctForUiStorage,
+} from '@/lib/erp-metal-slab-field'
+import type { CustomerSlabRow } from '@/lib/erp-customer-slab'
+
+export type DesignMasterDefaults = Record<string, unknown>
+
+function numFrom(d: DesignMasterDefaults, k: string): number | null {
+  const v = d[k]
+  if (v == null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+/** Customer slab field wins only when set; else design master; else keep line. */
+function pickField(
+  customer: CustomerSlabRow | null,
+  customerKey: keyof CustomerSlabRow,
+  design: DesignMasterDefaults,
+  designKey: string,
+  line: ErpBillLine,
+  lineKey: keyof ErpBillLine,
+): number | null | undefined {
+  const cv = customer?.[customerKey]
+  if (cv != null && Number.isFinite(Number(cv))) return Number(cv)
+  const dv = numFrom(design, designKey)
+  if (dv != null) return dv
+  const lv = line[lineKey]
+  if (lv != null && Number.isFinite(Number(lv))) return Number(lv)
+  return lv as number | null | undefined
+}
+
+export function mergeDesignMasterIntoBillLine(
+  line: ErpBillLine,
+  defaults: DesignMasterDefaults | null,
+  customerRow: CustomerSlabRow | null,
+): ErpBillLine {
+  if (!defaults) return line
+  const catalogMc = numFrom(defaults, 'mc_rate') ?? line.mc_rate_catalog ?? line.mc_rate
+  const productName =
+    String(defaults.product_name || '').trim() ||
+    (Array.isArray(defaults.product_names) &&
+    defaults.product_names.length === 1 &&
+    typeof defaults.product_names[0] === 'object' &&
+    defaults.product_names[0] != null
+      ? String((defaults.product_names[0] as { name?: string }).name || '').trim()
+      : '') ||
+    line.name
+  return {
+    ...line,
+    name: productName || line.name,
+    purity: (numFrom(defaults, 'purity') ?? line.purity) as number | null | undefined,
+    metal_type: String(defaults.metal_type || line.metal_type || 'silver'),
+    wastage_pct: pickField(
+      customerRow,
+      'wastage_pct',
+      defaults,
+      'wastage_pct',
+      line,
+      'wastage_pct',
+    ) as number | null | undefined,
+    mc_rate: pickField(customerRow, 'mc_rate', defaults, 'mc_rate', line, 'mc_rate') as number | null | undefined,
+    mc_rate_catalog: catalogMc ?? line.mc_rate_catalog,
+    mc_type: normalizeMcTypeInput(defaults.mc_type) ?? line.mc_type,
+    mc_rate_slab_r: pickField(
+      customerRow,
+      'mc_rate_slab_r',
+      defaults,
+      'mc_rate_slab_r',
+      line,
+      'mc_rate_slab_r',
+    ) as number | null | undefined,
+    mc_rate_slab_r1: pickField(
+      customerRow,
+      'mc_rate_slab_r1',
+      defaults,
+      'mc_rate_slab_r1',
+      line,
+      'mc_rate_slab_r1',
+    ) as number | null | undefined,
+    mc_rate_slab_w: pickField(
+      customerRow,
+      'mc_rate_slab_w',
+      defaults,
+      'mc_rate_slab_w',
+      line,
+      'mc_rate_slab_w',
+    ) as number | null | undefined,
+    mc_rate_slab_f: pickField(
+      customerRow,
+      'mc_rate_slab_f',
+      defaults,
+      'mc_rate_slab_f',
+      line,
+      'mc_rate_slab_f',
+    ) as number | null | undefined,
+    metal_slab_r_pct:
+      normalizeMetalSlabPctForUiStorage(
+        pickField(customerRow, 'metal_slab_r_pct', defaults, 'metal_slab_r_pct', line, 'metal_slab_r_pct') as
+          | number
+          | null,
+      ) ?? line.metal_slab_r_pct,
+    metal_slab_r1_pct:
+      normalizeMetalSlabPctForUiStorage(
+        pickField(customerRow, 'metal_slab_r1_pct', defaults, 'metal_slab_r1_pct', line, 'metal_slab_r1_pct') as
+          | number
+          | null,
+      ) ?? line.metal_slab_r1_pct,
+    metal_slab_w_pct:
+      normalizeMetalSlabPctForUiStorage(
+        pickField(customerRow, 'metal_slab_w_pct', defaults, 'metal_slab_w_pct', line, 'metal_slab_w_pct') as
+          | number
+          | null,
+      ) ?? line.metal_slab_w_pct,
+    metal_slab_f_pct:
+      normalizeMetalSlabPctForUiStorage(
+        pickField(customerRow, 'metal_slab_f_pct', defaults, 'metal_slab_f_pct', line, 'metal_slab_f_pct') as
+          | number
+          | null,
+      ) ?? line.metal_slab_f_pct,
+    invoice_item_name: (defaults.invoice_item_name as string) || line.invoice_item_name,
+    hsn_code: (defaults.hsn_code as string) || line.hsn_code,
+    displayMcRatePerUnit: null,
+    displayMcInr: null,
+    displayMcBeforeDiscount: null,
+    displayMcDiscountPct: null,
+  }
+}

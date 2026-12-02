@@ -35,7 +35,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
-import { readDesignMasterExcelFile } from '@/lib/design-master-excel-import'
+import { downloadDesignMasterSampleExcel, readDesignMasterExcelFile } from '@/lib/design-master-excel-import'
 import { appConfirm } from '@/lib/app-notice'
 import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
 import { slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
@@ -604,18 +604,16 @@ export function ErpDesignMasterWorkspace() {
             <Layers className="size-4 text-emerald-700" />
             Design master
           </p>
-          <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-            Set default MC, wastage & metal slabs per Style + SKU. Stock uploads and new rows autofill from here.
-            Saving updates all in-stock pieces with that SKU.
-            {metalLedgerOn ? (
-              <>
-                {' '}
-                With ledger in metal, upload Excel (<strong>Style Code</strong>, <strong>SKU</strong>,{' '}
-                <strong>Product name</strong>) so PV stock, estimates, and billing use that product name when only one
-                name is set per SKU.
-              </>
-            ) : null}
-          </p>
+          {metalLedgerOn ? (
+            <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+              Excel columns: <strong>SKU</strong>, <strong>Style Code</strong>, <strong>Product name</strong>,{' '}
+              <strong>METAL</strong> (e.g. SILVER or GOLD).
+            </p>
+          ) : (
+            <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+              Set default MC, wastage &amp; metal slabs per Style + SKU.
+            </p>
+          )}
         </div>
         <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
           {metalLedgerOn ? (
@@ -631,6 +629,15 @@ export function ErpDesignMasterWorkspace() {
                   if (f) void importSkuMapExcel(f)
                 }}
               />
+              <button
+                type="button"
+                className={erpBtnGhost}
+                disabled={excelBusy}
+                onClick={() => void downloadDesignMasterSampleExcel()}
+              >
+                <Download className="size-4" />
+                Sample Excel
+              </button>
               <button
                 type="button"
                 className={erpBtnPrimary}
