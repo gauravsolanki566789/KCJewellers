@@ -190,50 +190,20 @@ function buildPdfColumns(
 
   const visible = candidates.filter((col) => {
     if (col.key === 'purity' && showPurityColumn) return true
-    if (ratesUnfixed && rateUnfixAlways.has(col.key)) return true
-    if (col.key === 'rate' && hasMetalRate) return true
+    if (ratesUnfixed && rateUnfixAlways.has(col.key)) return false
+    if (col.key === 'rate' && hasMetalRate && !ratesUnfixed) return true
     return lines.some((line) => {
       const val = cell(line, col.key, rateSlab, ratesUnfixed, slabSettings)
       return !isEmptyPdfCell(val, col.key)
     })
   })
 
-  /** Row # uses 3%. Prefer wider barcode / SKU / product so long tags wrap inside the cell. */
+  /** Row # uses 3%; remaining columns share width equally so nothing overflows its cell. */
   const indexColPct = 3
   const widthBudget = 100 - indexColPct
-  const WEIGHT: Record<string, number> = {
-    barcode: 20,
-    sku: 14,
-    style: 9,
-    name: 14,
-    size: 4,
-    gross: 5.5,
-    bagWt: 4.5,
-    netOrig: 5.5,
-    slabPct: 4.5,
-    wast: 3.5,
-    wt: 5,
-    purity: 5,
-    rate: 6,
-    mc: 5,
-    mcR: 4.5,
-    pcs: 3.5,
-    mcValue: 6,
-    mct: 5.5,
-    bags: 4,
-    box: 4,
-    stone: 4,
-    metal: 6,
-    fixed: 4.5,
-    amt: 10,
-  }
   if (visible.length === 0) return visible
-  const weights = visible.map((c) => WEIGHT[c.key] ?? 5)
-  const sum = weights.reduce((a, b) => a + b, 0) || 1
-  return visible.map((col, i) => ({
-    ...col,
-    w: `${((weights[i]! / sum) * widthBudget).toFixed(2)}%`,
-  }))
+  const each = (widthBudget / visible.length).toFixed(2)
+  return visible.map((col) => ({ ...col, w: `${each}%` }))
 }
 
 /** Estimate line table: show SKU/metal/MC type in caps; keep currency lines as-is. */

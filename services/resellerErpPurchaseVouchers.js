@@ -9,6 +9,7 @@ const { roundMetalGm, normalizeJewelleryMetal } = require('./erpLedgerMetal');
 const { istTodayIso } = require('./erpDateNormalize');
 const { listCategories, slugify } = require('./resellerErpLedgerCategories');
 const { lookupDesignDefaultsBySku } = require('./resellerErpDesignMaster');
+const { healOrphanSoldPiecesInBatch } = require('./resellerErpStockPieces');
 
 const PV_CATEGORY_VALUES = new Set(['metal', 'item', 'repair', 'return', 'sample', 'non_metal']);
 
@@ -429,6 +430,7 @@ async function deletePurchaseVoucherById(query, resellerUserId, pvId) {
 
     if (pv.stock_batch_id) {
         try {
+            await healOrphanSoldPiecesInBatch(query, resellerUserId, pv.stock_batch_id);
             await query(
                 `UPDATE reseller_erp_stock_pieces p SET
                     status = 'in_stock',
@@ -452,16 +454,37 @@ async function deletePurchaseVoucherById(query, resellerUserId, pvId) {
         } catch (healErr) {
             console.warn('pv delete heal sold:', healErr.message);
         }
-        const sold = await query(
+        let sold = await query(
             `SELECT 1 FROM reseller_erp_stock_pieces
-             WHERE batch_id = $1::uuid AND reseller_user_id = $2 AND status IN ('sold', 'shadow_sold') LIMIT 1`,
+             WHERE batch_id = $1::uuid AND reseller_user_id = $2 AND status IN ('sold', 'shadow_sold', 'lane') LIMIT 1`,
             [pv.stock_batch_id, resellerUserId],
         );
         if (sold.length) {
-            throw Object.assign(
-                new Error('Cannot delete — some stock from this PV was sold. Remove sold items first.'),
-                { status: 400 },
+            try {
+                await query(
+                    `UPDATE reseller_erp_stock_pieces SET
+                        status = 'in_stock',
+                        sold_bill_id = NULL,
+                        shadow_bill_id = NULL,
+                        updated_at = NOW()
+                     WHERE batch_id = $1::uuid AND reseller_user_id = $2
+                       AND status IN ('sold', 'shadow_sold', 'lane')`,
+                    [pv.stock_batch_id, resellerUserId],
+                );
+            } catch (forceErr) {
+                console.warn('pv delete force restore sold:', forceErr.message);
+            }
+            sold = await query(
+                `SELECT 1 FROM reseller_erp_stock_pieces
+                 WHERE batch_id = $1::uuid AND reseller_user_id = $2 AND status IN ('sold', 'shadow_sold', 'lane') LIMIT 1`,
+                [pv.stock_batch_id, resellerUserId],
             );
+            if (sold.length) {
+                throw Object.assign(
+                    new Error('Cannot delete — some stock from this PV was sold. Remove sold items first.'),
+                    { status: 400 },
+                );
+            }
         }
         await query(
             `DELETE FROM reseller_erp_stock_pieces

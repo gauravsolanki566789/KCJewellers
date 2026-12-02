@@ -754,7 +754,20 @@ function parseCustomerShippingFields(body) {
     };
 }
 
-function billRatesUnfixedFromPayload(session, lines) {
+function metalBillSaleAllowsUnfixedRates(session, body) {
+    const s = session && typeof session === 'object' ? session : {};
+    if (s.metal_bill === true || s.metalBill === true || s.metal_ledger_mode === 'metal') return true;
+    const b = body && typeof body === 'object' ? body : {};
+    if (b.metal_bill === true || b.metalBill === true) return true;
+    const nested = b.session && typeof b.session === 'object' ? b.session : {};
+    if (nested.metal_bill === true || nested.metalBill === true || nested.metal_ledger_mode === 'metal') {
+        return true;
+    }
+    return false;
+}
+
+function billRatesUnfixedFromPayload(session, lines, body) {
+    if (metalBillSaleAllowsUnfixedRates(session, body)) return false;
     if (session && session.ratesUnfixed === true) return true;
     if (Array.isArray(lines) && lines.length > 0) {
         return lines.every((l) => l && l.rateLocked === true);
@@ -1827,7 +1840,7 @@ function registerResellerErpRoutes(app, deps) {
                 ['completed', 'paid', 'final'].includes(status) &&
                 shouldRouteSaleToShadowLedger(sessionObj, req.session?.shadowUnlocked === true)
             ) {
-                if (billRatesUnfixedFromPayload(sessionObj, lines)) {
+                if (billRatesUnfixedFromPayload(sessionObj, lines, req.body)) {
                     return res.status(400).json({
                         error: 'Cannot save a completed sales bill while rates are unfixed. Fix rates first, or save as an estimate.',
                     });
@@ -1871,7 +1884,7 @@ function registerResellerErpRoutes(app, deps) {
             if (
                 billType === 'sale' &&
                 ['completed', 'paid', 'final'].includes(status) &&
-                billRatesUnfixedFromPayload(sessionObj, lines)
+                billRatesUnfixedFromPayload(sessionObj, lines, req.body)
             ) {
                 return res.status(400).json({
                     error: 'Cannot save a completed sales bill while rates are unfixed. Fix rates first, or save as an estimate.',
@@ -2165,7 +2178,7 @@ function registerResellerErpRoutes(app, deps) {
             if (
                 stLower &&
                 ['completed', 'paid', 'final'].includes(stLower) &&
-                billRatesUnfixedFromPayload(sessionObj, lines)
+                billRatesUnfixedFromPayload(sessionObj, lines, req.body)
             ) {
                 const billTypeRow = await query(
                     `SELECT bill_type FROM reseller_erp_bills WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,

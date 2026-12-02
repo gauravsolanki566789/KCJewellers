@@ -513,11 +513,6 @@ export function ErpSaveBillConfirmDialog({
               {!(metalLedgerOn && ratesUnfixed) ? <option value="amount">Amount bill</option> : null}
               <option value="metal">Metal bill</option>
             </select>
-            {ratesUnfixed ? (
-              <span className="mt-1 block text-[10px] text-amber-800">
-                Rates not fixed — only Metal bill until you tap Rate fix.
-              </span>
-            ) : null}
           </label>
         ) : null}
 
@@ -569,11 +564,6 @@ export function ErpSaveBillConfirmDialog({
                   {!(metalLedgerOn && ratesUnfixed) ? <option value="amount">Amount bill</option> : null}
                   <option value="metal">Metal bill</option>
                 </select>
-                {ratesUnfixed ? (
-                  <span className="mt-1 block text-[10px] text-amber-800">
-                    Rates not fixed — only Metal bill until you tap Rate fix.
-                  </span>
-                ) : null}
               </label>
             ) : null}
             <label className="block text-xs font-semibold text-[var(--color-jewelry-black,#1a1814)]/70">

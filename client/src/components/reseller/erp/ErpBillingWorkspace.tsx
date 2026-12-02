@@ -45,6 +45,7 @@ import { cachedGet } from '@/lib/api-get-cache'
 import {
   applyRatesUnfixed,
   billLinesRatesUnfixed,
+  isLineRateUnfixed,
   buildErpBillSession,
   type ErpBillSession,
 } from '@/lib/erp-bill-session'
@@ -795,9 +796,14 @@ export function ErpBillingWorkspace() {
       } else if (silverMetal && slab === 'R' && silverOffset > 0) {
         next.ratePerGram = resolveErpSilverMetalRatePerG(slab, s, wholesaleSilver, silverOffset)
       } else if (!line.rateLocked) {
-        const r = bd.rate_per_gram
-        next.ratePerGram =
-          r != null && Number.isFinite(r) ? Math.round(r * 100) / 100 : null
+        const pinned = Number(line.ratePerGram)
+        if (pinned > 0) {
+          next.ratePerGram = Math.round(pinned * 100) / 100
+        } else {
+          const r = bd.rate_per_gram
+          next.ratePerGram =
+            r != null && Number.isFinite(r) ? Math.round(r * 100) / 100 : null
+        }
       }
       if (shouldUseWeightSilverNotMrp(line)) {
         next.mrpMode = false
@@ -834,17 +840,20 @@ export function ErpBillingWorkspace() {
       list.map((line) => {
         const withGift = applyGiftMrpForSlabChange(line, nextSlab, slabSettings)
         const slabAligned = applyBillingSlabToLine(withGift, nextSlab)
-        const cleared: ErpBillLine = line.rateLocked
-          ? slabAligned
-          : {
-              ...slabAligned,
-              rateLocked: false,
-              ratePerGram: null,
-              displayMcInr: null,
-              displayWastagePct: null,
-              displayMcBeforeDiscount: null,
-              displayMcDiscountPct: null,
-            }
+        const keepFixedRates = Number(line.ratePerGram) > 0 && !line.rateLocked
+        const cleared: ErpBillLine = keepFixedRates
+          ? { ...slabAligned, rateLocked: false, ratePerGram: line.ratePerGram }
+          : line.rateLocked
+            ? slabAligned
+            : {
+                ...slabAligned,
+                rateLocked: false,
+                ratePerGram: null,
+                displayMcInr: null,
+                displayWastagePct: null,
+                displayMcBeforeDiscount: null,
+                displayMcDiscountPct: null,
+              }
         return recalcLine(cleared, {
           slab: nextSlab,
           rates: ratesOverride,
@@ -1881,7 +1890,9 @@ export function ErpBillingWorkspace() {
           setRateSlab(next)
           setLines((prev) => {
             if (!prev.length) return prev
-            const held = prev.map(applyMetalLedgerRateHold)
+            const held = prev.map((line) =>
+              isLineRateUnfixed(line) ? applyMetalLedgerRateHold(line) : line,
+            )
             return transitionLinesForSlab(held, next, rates, pg.gold, pg.silver)
           })
         })
@@ -2037,7 +2048,9 @@ export function ErpBillingWorkspace() {
   }
 
   const rateUnfix = () => {
-    setLines((prev) => prev.map((l) => ({ ...l, ratePerGram: null, rateLocked: true })))
+    setLines((prev) =>
+      prev.map((l) => recalcLine({ ...l, ratePerGram: null, rateLocked: true })),
+    )
   }
 
   const rateFix = () => {
@@ -2065,7 +2078,7 @@ export function ErpBillingWorkspace() {
       prev.map((l) => {
         let next = overlayCustomerSlabsOnLine(l, customerSlabs)
         next = applyBillingSlabToLine(next, rateSlab)
-        if (metalLedgerOn && !(Number(l.ratePerGram) > 0)) {
+        if (metalLedgerOn && isLineRateUnfixed(l)) {
           next = { ...next, rateLocked: true, ratePerGram: null }
         }
         return recalcLine(next)
@@ -3636,13 +3649,23 @@ export function ErpBillingWorkspace() {
             ) : null}
             {lines.length > 0 ? (
               metalLedgerOn ? (
-                <button
-                  type="button"
-                  className="mt-3 w-full rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-2 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100/80"
-                  onClick={rateFix}
-                >
-                  Rate fix
-                </button>
+                ratesUnfixed ? (
+                  <button
+                    type="button"
+                    className="mt-3 w-full rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-2 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100/80"
+                    onClick={rateFix}
+                  >
+                    Rate fix
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="mt-3 w-full rounded-lg border border-[var(--color-slate-700,#e8e4df)] px-2 py-2 text-[10px] font-semibold text-[var(--color-jewelry-black,#1a1814)]/70 hover:bg-[var(--color-slate-900,#faf8f4)]"
+                    onClick={rateUnfix}
+                  >
+                    Rate unfix
+                  </button>
+                )
               ) : (
                 <button
                   type="button"
