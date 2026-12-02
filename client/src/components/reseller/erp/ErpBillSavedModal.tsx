@@ -25,6 +25,8 @@ import {
 import type { ErpBill } from '@/components/reseller/erp/erp-ui'
 import { erpBtnGhost, erpBtnPrimary, erpInputCls } from '@/components/reseller/erp/erp-ui'
 import { formatErpInr, resellerErpModulePath } from '@/lib/reseller-erp-modules'
+import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import { formatMetalLedgerBillListTotal } from '@/lib/erp-metal-ledger-display'
 import {
   nextScbBillNumberFromList,
   suggestManualBillNumberFromList,
@@ -80,6 +82,7 @@ export function ErpBillSavedModal({
   const [waSending, setWaSending] = useState(false)
   const [waMsg, setWaMsg] = useState<string | null>(null)
   const [thermalBusy, setThermalBusy] = useState(false)
+  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
 
   useEffect(() => {
     if (open) {
@@ -226,7 +229,8 @@ export function ErpBillSavedModal({
           </DialogTitle>
           <DialogDescription className="text-[var(--color-jewelry-black,#1a1814)]/65">
             <span className="font-semibold text-emerald-800">{bill.bill_number}</span> ·{' '}
-            {bill.customer_name || 'Walk-in'} · {formatErpInr(bill.total_inr)}
+            {bill.customer_name || 'Walk-in'} ·{' '}
+            {formatMetalLedgerBillListTotal(bill, { metalLedgerShop: metalLedgerOn })}
           </DialogDescription>
         </DialogHeader>
 

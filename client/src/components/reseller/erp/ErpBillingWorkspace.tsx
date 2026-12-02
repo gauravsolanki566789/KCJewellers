@@ -805,11 +805,17 @@ export function ErpBillingWorkspace() {
       if (line.manualCategory === 'gift' && !isWeightBasedSilverGiftLine(line)) {
         next.ratePerGram = null
         next.metal_type = null
-      } else if (silverMetal && slab === 'R' && silverOffset > 0) {
+      } else if (
+        silverMetal &&
+        slab === 'R' &&
+        silverOffset > 0 &&
+        !(metalLedgerOn && isLineRateUnfixed(line))
+      ) {
         next.ratePerGram = resolveErpSilverMetalRatePerG(slab, s, wholesaleSilver, silverOffset)
       } else if (!line.rateLocked) {
         const pinned = Number(line.ratePerGram)
-        if (pinned > 0) {
+        const lineFixed = pinned > 0 && !(metalLedgerOn && isLineRateUnfixed(line))
+        if (lineFixed) {
           next.ratePerGram = Math.round(pinned * 100) / 100
         } else {
           const r = bd.rate_per_gram
@@ -820,7 +826,7 @@ export function ErpBillingWorkspace() {
       if (shouldUseWeightSilverNotMrp(line)) {
         next.mrpMode = false
       }
-      if (metalLedgerOn && line.rateLocked && !(Number(line.ratePerGram) > 0)) {
+      if (metalLedgerOn && isLineRateUnfixed(line)) {
         const mcOnly = Math.round(bd.mc || 0)
         next.ratePerGram = null
         next.lineTotalInr = mcOnly > 0 ? mcOnly : null
@@ -2127,7 +2133,7 @@ export function ErpBillingWorkspace() {
           matchCustomerSlab(l, customerSlabs),
         )
         next = applyBillingSlabToLine(next, rateSlab)
-        if (metalLedgerOn && isLineRateUnfixed(l)) {
+        if (metalLedgerOn && isLineRateUnfixed(next)) {
           next = { ...next, rateLocked: true, ratePerGram: null }
         }
         return recalcLine(next)
@@ -2248,6 +2254,15 @@ export function ErpBillingWorkspace() {
   const previewLane = previewLedgerLane(paymentMethod, collectedAmountInr, shadowUnlocked)
   const effectiveGstEnabled = gstEnabled
 
+  const metalLedgerLiteTotals = useMemo(() => {
+    if (!metalLedgerOn || !ratesUnfixed) return null
+    return computeMetalBillSummary({
+      lines,
+      slab: rateSlab,
+      gstOn: effectiveGstEnabled,
+    })
+  }, [metalLedgerOn, ratesUnfixed, lines, rateSlab, effectiveGstEnabled])
+
   const jainavMetalOwedGm = useMemo(
     () => (isOfficialGstBill ? 0 : sumJainavMetalOwedGm(lines, rateSlab)),
     [isOfficialGstBill, lines, rateSlab],
@@ -2314,7 +2329,23 @@ export function ErpBillingWorkspace() {
           gstOn: effectiveGstEnabled,
         })
       : null
-    const billTotalInr = metalSummary ? metalSummary.roundedTotal : resolveBillTotal(billType)
+    const unfixedMetalEstimate =
+      metalLedgerOn &&
+      ratesUnfixed &&
+      billType === 'estimate' &&
+      !metalBill
+    const unfixedMetalSummary = unfixedMetalEstimate
+      ? computeMetalBillSummary({
+          lines,
+          slab: rateSlab,
+          gstOn: effectiveGstEnabled,
+        })
+      : null
+    const billTotalInr = metalSummary
+      ? metalSummary.roundedTotal
+      : unfixedMetalSummary
+        ? unfixedMetalSummary.roundedTotal
+        : resolveBillTotal(billType)
     const linkedCustomerId = extra?.customerId !== undefined ? extra.customerId : customerId
     return {
     bill_type: billType,
@@ -2352,7 +2383,11 @@ export function ErpBillingWorkspace() {
         mcDiscountInr: discountSummary.mcDiscountInr,
         cashDiscountInr: parsedExplicitCashDiscount,
         totalDiscountInr: discountSummary.totalDiscountInr,
-        netTotalInr: metalSummary ? metalSummary.roundedTotal : totals.net,
+        netTotalInr: metalSummary
+          ? metalSummary.roundedTotal
+          : unfixedMetalSummary
+            ? unfixedMetalSummary.roundedTotal
+            : totals.net,
         goldSlabRShowMc,
         gstEnabled: effectiveGstEnabled,
         metalLedgerShop: metalLedgerOn,
@@ -2373,18 +2408,28 @@ export function ErpBillingWorkspace() {
             }
           : {}),
       }),
-      ...(metalBill && metalSummary
+      ...((metalBill && metalSummary) || unfixedMetalSummary
         ? {
-            metal_bill: true,
-            metal_ledger_mode: 'metal' as const,
-            metalLedgerWeightGm: metalSummary.weightGm,
-            metalBillMcInr: metalSummary.mcInr,
-            metalBillGstInr: metalSummary.gstInr,
-            metalBillNetInr: metalSummary.roundedTotal,
-            metalBillItemName: jobWork.name,
-            metalBillHsn: jobWork.hsn,
-            jainavMetalOwedGm: metalSummary.weightGm,
-            jainavMcOwedInr: metalSummary.roundedTotal,
+            metalLedgerWeightGm: (metalSummary || unfixedMetalSummary)!.weightGm,
+            ...(unfixedMetalSummary && !metalBill
+              ? {
+                  metalLedgerMcInr: unfixedMetalSummary.mcInr,
+                  metalLedgerGstInr: unfixedMetalSummary.gstInr,
+                }
+              : {}),
+            ...(metalBill && metalSummary
+              ? {
+                  metal_bill: true,
+                  metal_ledger_mode: 'metal' as const,
+                  metalBillMcInr: metalSummary.mcInr,
+                  metalBillGstInr: metalSummary.gstInr,
+                  metalBillNetInr: metalSummary.roundedTotal,
+                  metalBillItemName: jobWork.name,
+                  metalBillHsn: jobWork.hsn,
+                  jainavMetalOwedGm: metalSummary.weightGm,
+                  jainavMcOwedInr: metalSummary.roundedTotal,
+                }
+              : {}),
           }
         : {}),
       ...(combinedSourceEstimateIds.length > 0
@@ -4444,11 +4489,31 @@ export function ErpBillingWorkspace() {
                 <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Total weight</p>
                 <p className="font-semibold tabular-nums text-blue-700">{totals.weight.toFixed(3)}g</p>
               </div>
-              {metalLedgerLiteFooter ? (
-                <div className="col-span-2 sm:col-span-1">
-                  <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">MC amount</p>
-                  <p className="font-semibold tabular-nums text-emerald-800">{formatErpInr(totals.mcSum)}</p>
-                </div>
+              {metalLedgerLiteFooter && metalLedgerLiteTotals ? (
+                <>
+                  <div className="col-span-2 sm:col-span-1">
+                    <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">MC amount</p>
+                    <p className="font-semibold tabular-nums text-emerald-800">
+                      {formatErpInr(metalLedgerLiteTotals.mcInr)}
+                    </p>
+                  </div>
+                  {effectiveGstEnabled ? (
+                    <div>
+                      <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">
+                        GST ({metalLedgerLiteTotals.gstPct}%)
+                      </p>
+                      <p className="font-semibold tabular-nums text-blue-700">
+                        {formatErpInr(metalLedgerLiteTotals.gstInr)}
+                      </p>
+                    </div>
+                  ) : null}
+                  <div className="col-span-2 sm:col-span-1">
+                    <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Net total</p>
+                    <p className="rounded-xl bg-emerald-600 px-3 py-1.5 text-center text-sm font-bold tabular-nums text-white">
+                      {formatErpInr(metalLedgerLiteTotals.roundedTotal)}
+                    </p>
+                  </div>
+                </>
               ) : (
                 <>
               <div>

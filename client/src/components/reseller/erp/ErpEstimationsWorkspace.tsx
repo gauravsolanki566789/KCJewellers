@@ -25,6 +25,8 @@ import {
 import { erpDateFilterToIso, formatErpDateDdMmYyyy, isoToDdMmYyyyInput, erpDefaultHistoryFromIso } from '@/lib/erp-date-format'
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
 import { summarizeBillsMetalTotals } from '@/lib/erp-bill-metal-totals'
+import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import { formatMetalLedgerBillListTotal } from '@/lib/erp-metal-ledger-display'
 import { useAuth } from '@/hooks/useAuth'
 import { useErpOperator } from '@/context/ErpOperatorContext'
 import { type WholesaleUserFields } from '@/lib/customer-tier'
@@ -58,6 +60,7 @@ function sortEstimatesDesc(list: ErpBill[]): ErpBill[] {
 }
 
 export function ErpEstimationsWorkspace() {
+  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const { canDeleteRecords, canAccessModule } = useErpOperator()
   const canIssueApproval = canAccessModule('approval-issue')
   const auth = useAuth()
@@ -519,7 +522,10 @@ export function ErpEstimationsWorkspace() {
                   <td className="max-w-[140px] truncate px-3 py-2.5">{b.customer_name || '—'}</td>
                   <td className="px-3 py-2.5 tabular-nums">{b.lines?.length ?? 0}</td>
                   <td className="px-3 py-2.5 font-semibold tabular-nums text-[var(--kc-accent,#c41e3a)]">
-                    {formatErpInr(b.total_inr)}
+                    {formatMetalLedgerBillListTotal(b, {
+                      metalLedgerShop: metalLedgerOn,
+                      compactGrams: true,
+                    })}
                   </td>
                   <td className="max-w-[120px] truncate px-3 py-2.5 text-[var(--color-jewelry-black,#1a1814)]">
                     {narration || '—'}

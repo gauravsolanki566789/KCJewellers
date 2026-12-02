@@ -15,12 +15,15 @@ import { formatErpInr } from '@/lib/reseller-erp-modules'
 import { erpDateFilterToIso, erpDefaultHistoryFromIso, isoToDdMmYyyyInput } from '@/lib/erp-date-format'
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
 import { summarizeBillsMetalTotals } from '@/lib/erp-bill-metal-totals'
+import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import { formatMetalLedgerBillListTotal } from '@/lib/erp-metal-ledger-display'
 import { useAuth } from '@/hooks/useAuth'
 import { type WholesaleUserFields } from '@/lib/customer-tier'
 import { formatErpDateDdMmYyyy } from '@/lib/erp-date-format'
 import { ClipboardList, Eye, Loader2, Search } from 'lucide-react'
 
 export function ErpJainavEstimatesWorkspace() {
+  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const auth = useAuth()
   const brandLabel =
     (auth.user as WholesaleUserFields)?.business_name?.trim() || 'Our store'
@@ -179,7 +182,10 @@ export function ErpJainavEstimatesWorkspace() {
                     {b.customer_name || '—'}
                   </td>
                   <td className="px-2 py-2 text-right font-medium tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
-                    {formatErpInr(b.total_inr)}
+                    {formatMetalLedgerBillListTotal(b, {
+                      metalLedgerShop: metalLedgerOn,
+                      compactGrams: true,
+                    })}
                   </td>
                   <td className="px-2 py-2 text-xs text-[var(--color-jewelry-black,#1a1814)]/70">
                     {(b as ErpBill & { shadow_bill_number?: string }).shadow_bill_number || '—'}

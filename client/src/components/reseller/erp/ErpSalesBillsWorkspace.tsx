@@ -30,11 +30,14 @@ import {
 import { erpDateFilterToIso, formatErpDateDdMmYyyy, isoToDdMmYyyyInput, erpDefaultHistoryFromIso } from '@/lib/erp-date-format'
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
 import { summarizeBillsMetalTotals } from '@/lib/erp-bill-metal-totals'
+import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import { formatMetalLedgerBillListTotal } from '@/lib/erp-metal-ledger-display'
 import { Download, Eye, FileCheck, FileSpreadsheet, FileText, Loader2, Receipt, Trash2, Truck } from 'lucide-react'
 
 const STATUSES = ['draft', 'completed', 'paid', 'cancelled'] as const
 
 export function ErpSalesBillsWorkspace() {
+  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const { canDeleteRecords } = useErpOperator()
   const auth = useAuth()
   const brandLabel = useMemo(() => {
@@ -507,7 +510,7 @@ export function ErpSalesBillsWorkspace() {
                   <td className="max-w-[140px] truncate px-3 py-2.5">{b.customer_name || '—'}</td>
                   <td className="px-3 py-2.5 tabular-nums">{b.lines?.length ?? 0}</td>
                   <td className="px-3 py-2.5 font-semibold tabular-nums text-[var(--kc-accent,#c41e3a)]">
-                    {formatErpInr(b.total_inr)}
+                    {formatMetalLedgerBillListTotal(b, { metalLedgerShop: metalLedgerOn })}
                   </td>
                   <td className="px-3 py-2.5">
                     <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">

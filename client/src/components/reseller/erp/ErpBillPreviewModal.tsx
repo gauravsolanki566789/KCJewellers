@@ -20,6 +20,14 @@ import {
   previewLineRateDisplay,
   rawPhysicalNetGm,
 } from '@/lib/erp-invoice-settlement-display'
+import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import {
+  billUsesMetalLedgerLiteDisplay,
+  metalLedgerBillWeightGm,
+  metalLedgerMcForwardTotalInr,
+} from '@/lib/erp-metal-ledger-display'
+import { computeMetalBillSummary } from '@/lib/erp-metal-bill'
+import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 
 type Props = {
   bill: ErpBill | null
@@ -28,10 +36,28 @@ type Props = {
 }
 
 export function ErpBillPreviewModal({ bill, kind, onClose }: Props) {
+  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const displayLines = useMemo(
     () => (bill ? buildBillPreviewDisplayLines(bill) : []),
     [bill],
   )
+
+  const metalLedgerLite = useMemo(
+    () => (bill ? billUsesMetalLedgerLiteDisplay(bill, metalLedgerOn) : false),
+    [bill, metalLedgerOn],
+  )
+
+  const metalSummary = useMemo(() => {
+    if (!bill || !metalLedgerLite) return null
+    const session = bill.session as ErpBillSession | undefined
+    const slab = (session?.rateSlab as ErpRateSlab) || 'R'
+    const gstOn = session?.gstEnabled !== false
+    return computeMetalBillSummary({
+      lines: bill.lines ?? [],
+      slab,
+      gstOn,
+    })
+  }, [bill, metalLedgerLite])
 
   if (!bill) return null
 
@@ -40,11 +66,16 @@ export function ErpBillPreviewModal({ bill, kind, onClose }: Props) {
     ? billLinesRatesUnfixed(bill.lines ?? [])
     : !!session?.ratesUnfixed
   const advancePaid = Math.max(0, Number(session?.advancePaidInr) || 0)
-  const netTotal = Number(bill.total_inr) || 0
+  const gstOn = session?.gstEnabled !== false
+  const netTotal = metalLedgerLite
+    ? metalLedgerMcForwardTotalInr(bill, gstOn)
+    : Number(bill.total_inr) || 0
   const balanceDue = advancePaid > 0 ? Math.max(0, netTotal - advancePaid) : 0
   const effectiveStatus = resolveBillEstimateStatus(bill)
-  let weight = 0
-  for (const l of displayLines) weight += rawPhysicalNetGm(l)
+  const weight = metalLedgerLite
+    ? metalLedgerBillWeightGm(bill, bill.lines ?? [])
+    : displayLines.reduce((acc, l) => acc + rawPhysicalNetGm(l), 0)
+  const hideLineAmounts = metalLedgerLite && ratesUnfixed
 
   const title =
     kind === 'estimate'
@@ -108,14 +139,17 @@ export function ErpBillPreviewModal({ bill, kind, onClose }: Props) {
                 <th className="px-2 py-2">Barcode</th>
                 <th className="px-2 py-2">Product</th>
                 <th className="px-2 py-2">Wt</th>
-                <th className="px-2 py-2">Rate</th>
-                <th className="px-2 py-2">Amount</th>
+                {!hideLineAmounts ? <th className="px-2 py-2">Rate</th> : null}
+                {!hideLineAmounts ? <th className="px-2 py-2">Amount</th> : null}
               </tr>
             </thead>
             <tbody>
               {displayLines.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-8 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
+                  <td
+                    colSpan={hideLineAmounts ? 4 : 6}
+                    className="px-3 py-8 text-center text-[var(--color-jewelry-black,#1a1814)]/45"
+                  >
                     No line items.
                   </td>
                 </tr>
@@ -133,10 +167,14 @@ export function ErpBillPreviewModal({ bill, kind, onClose }: Props) {
                         {previewDisplayLabel(line) || line.name}
                       </td>
                       <td className="px-2 py-2 tabular-nums">{rawWt > 0 ? rawWt : '—'}</td>
-                      <td className="px-2 py-2 tabular-nums">{previewLineRateDisplay(line)}</td>
-                      <td className="px-2 py-2 font-semibold tabular-nums text-emerald-700">
-                        {formatErpInr(line.lineTotalInr ?? 0)}
-                      </td>
+                      {!hideLineAmounts ? (
+                        <td className="px-2 py-2 tabular-nums">{previewLineRateDisplay(line)}</td>
+                      ) : null}
+                      {!hideLineAmounts ? (
+                        <td className="px-2 py-2 font-semibold tabular-nums text-emerald-700">
+                          {formatErpInr(line.lineTotalInr ?? 0)}
+                        </td>
+                      ) : null}
                     </tr>
                   )
                 })
@@ -160,6 +198,19 @@ export function ErpBillPreviewModal({ bill, kind, onClose }: Props) {
               <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
                 To pay <strong className="ml-1 tabular-nums">{formatErpInr(balanceDue)}</strong>
               </span>
+            </>
+          ) : null}
+          {metalLedgerLite && metalSummary ? (
+            <>
+              <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
+                MC <strong className="ml-1 tabular-nums">{formatErpInr(metalSummary.mcInr)}</strong>
+              </span>
+              {gstOn ? (
+                <span className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-blue-900">
+                  GST ({metalSummary.gstPct}%){' '}
+                  <strong className="ml-1 tabular-nums">{formatErpInr(metalSummary.gstInr)}</strong>
+                </span>
+              ) : null}
             </>
           ) : null}
           <span className="rounded-lg border-2 border-[var(--kc-accent,#c41e3a)]/30 bg-[var(--kc-accent,#c41e3a)]/[0.06] px-3 py-2 font-bold text-[var(--kc-accent,#c41e3a)]">

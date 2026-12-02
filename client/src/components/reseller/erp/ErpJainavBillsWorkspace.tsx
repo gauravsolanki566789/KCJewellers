@@ -19,9 +19,12 @@ import { downloadBillDetailExcel } from '@/lib/erp-bill-excel-export'
 import { erpDateFilterToIso, formatErpDateDdMmYyyy, isoToDdMmYyyyInput, erpDefaultHistoryFromIso } from '@/lib/erp-date-format'
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
 import { summarizeBillsMetalTotals } from '@/lib/erp-bill-metal-totals'
+import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import { formatMetalLedgerBillListTotal } from '@/lib/erp-metal-ledger-display'
 import { Download, Eye, FileSpreadsheet, Loader2, Receipt, Trash2 } from 'lucide-react'
 
 export function ErpJainavBillsWorkspace() {
+  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const { canDeleteRecords } = useErpOperator()
   const auth = useAuth()
 
@@ -304,7 +307,7 @@ export function ErpJainavBillsWorkspace() {
                   <td className="px-3 py-2.5 text-[#1a1814]">{b.customer_name || 'Walk-in'}</td>
                   <td className="px-3 py-2.5 text-right tabular-nums text-[#1a1814]">{b.lines?.length ?? 0}</td>
                   <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[#1a1814]">
-                    {formatErpInr(b.total_inr)}
+                    {formatMetalLedgerBillListTotal(b, { metalLedgerShop: metalLedgerOn })}
                   </td>
                   <td className="px-3 py-2.5">
                     <div className="flex flex-wrap gap-1.5">
