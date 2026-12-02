@@ -2057,12 +2057,28 @@ export function ErpBillingWorkspace() {
   }
 
   const ratesUnfixed = useMemo(() => billLinesRatesUnfixed(lines), [lines])
+  const metalLedgerLiteFooter = metalLedgerOn && ratesUnfixed
+
+  useEffect(() => {
+    if (!customerSlabs.length || !lines.length) return
+    setLines((prev) =>
+      prev.map((l) => {
+        let next = overlayCustomerSlabsOnLine(l, customerSlabs)
+        next = applyBillingSlabToLine(next, rateSlab)
+        if (metalLedgerOn && !(Number(l.ratePerGram) > 0)) {
+          next = { ...next, rateLocked: true, ratePerGram: null }
+        }
+        return recalcLine(next)
+      }),
+    )
+  }, [customerSlabs, customerId, rateSlab, metalLedgerOn, recalcLine])
 
   const totals = useMemo(() => {
     let taxable = 0
     let gst = 0
     let net = 0
     let count = 0
+    let mcSum = 0
     for (const l of lines) {
       count += erpLineBillPieceCount(l)
       const bd = computeLineBreakdown(
@@ -2080,9 +2096,10 @@ export function ErpBillingWorkspace() {
       taxable += bd.taxable
       gst += (bd.cgst || 0) + (bd.sgst || 0)
       net += bd.total
+      mcSum += Math.round(bd.mc || 0)
     }
     const weight = pdfFooterTotalWeightGm(lines, ratesUnfixed, rateSlab)
-    return { subtotal: taxable, gst, net, weight, count }
+    return { subtotal: taxable, gst, net, weight, count, mcSum }
   }, [
     lines,
     displayRates,
@@ -2276,6 +2293,7 @@ export function ErpBillingWorkspace() {
         netTotalInr: metalSummary ? metalSummary.roundedTotal : totals.net,
         goldSlabRShowMc,
         gstEnabled: effectiveGstEnabled,
+        metalLedgerShop: metalLedgerOn,
         operatorDisplayName: operator?.displayName || operator?.username || '',
         estimateNarration: estimateNarration.trim() || null,
         ...(billType === 'sale' && !isOfficialGstBill
@@ -3481,19 +3499,10 @@ export function ErpBillingWorkspace() {
             Save bill is disabled for your ERP login. You can still use <strong>Generate quote</strong> for estimates.
           </p>
         ) : null}
-        {ratesUnfixed ? (
+        {ratesUnfixed && !metalLedgerOn ? (
           <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-            {metalLedgerOn ? (
-              <>
-                Rates not fixed — <strong>Metal bill</strong> or estimates work without a rate. Tap{' '}
-                <strong>Rate fix</strong> before an <strong>Amount bill</strong>.
-              </>
-            ) : (
-              <>
-                Rates are unfixed — sales bill save is disabled. Use <strong>Generate quote</strong> to save as a
-                rate-unfix estimate.
-              </>
-            )}
+            Rates are unfixed — sales bill save is disabled. Use <strong>Generate quote</strong> to save as a rate-unfix
+            estimate.
           </p>
         ) : null}
       </div>
@@ -4361,8 +4370,15 @@ export function ErpBillingWorkspace() {
               </div>
               <div>
                 <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Total weight</p>
-                <p className="font-semibold tabular-nums text-blue-700">{totals.weight.toFixed(2)}g</p>
+                <p className="font-semibold tabular-nums text-blue-700">{totals.weight.toFixed(3)}g</p>
               </div>
+              {metalLedgerLiteFooter ? (
+                <div className="col-span-2 sm:col-span-1">
+                  <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">MC amount</p>
+                  <p className="font-semibold tabular-nums text-emerald-800">{formatErpInr(totals.mcSum)}</p>
+                </div>
+              ) : (
+                <>
               <div>
                 <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Subtotal</p>
                 <p className="font-semibold tabular-nums">{formatErpInr(totals.subtotal)}</p>
@@ -4378,7 +4394,9 @@ export function ErpBillingWorkspace() {
                   <p className="font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]/45">Off</p>
                 </div>
               )}
-              {parsedAdvance > 0 || advancePaidInr.trim() ? (
+                </>
+              )}
+              {!metalLedgerLiteFooter && (parsedAdvance > 0 || advancePaidInr.trim()) ? (
                 <>
                   <div>
                     <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Advance paid</p>
@@ -4400,7 +4418,7 @@ export function ErpBillingWorkspace() {
                   </p>
                 </div>
               ) : null}
-              {discountSummary.totalDiscountInr !== 0 ? (
+              {!metalLedgerOn && discountSummary.totalDiscountInr !== 0 ? (
                 <div>
                   <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Discount</p>
                   <p className="font-semibold tabular-nums text-emerald-700">
@@ -4427,18 +4445,20 @@ export function ErpBillingWorkspace() {
                   ) : null}
                 </div>
               ) : null}
-              {parsedCollected != null ? (
+              {!metalLedgerLiteFooter && parsedCollected != null ? (
                 <div>
                   <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Collected</p>
                   <p className="font-semibold tabular-nums">{formatErpInr(parsedCollected)}</p>
                 </div>
               ) : null}
-              <div className="col-span-2 sm:col-span-1">
-                <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Net total</p>
-                <p className="rounded-xl bg-emerald-600 px-3 py-1.5 text-center text-sm font-bold tabular-nums text-white">
-                  {formatErpInr(displayNetTotalInr)}
-                </p>
-              </div>
+              {!metalLedgerLiteFooter ? (
+                <div className="col-span-2 sm:col-span-1">
+                  <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Net total</p>
+                  <p className="rounded-xl bg-emerald-600 px-3 py-1.5 text-center text-sm font-bold tabular-nums text-white">
+                    {formatErpInr(displayNetTotalInr)}
+                  </p>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

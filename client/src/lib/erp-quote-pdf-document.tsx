@@ -792,7 +792,14 @@ export function ErpQuotePdfDocument({
             { label: 'Items', value: String(totals.count) },
             { label: 'Total weight', value: `${totals.weight.toFixed(2)}g` },
             ...(ratesUnfixed
-              ? []
+              ? totals.mcTotal != null && totals.mcTotal > 0
+                ? [
+                    {
+                      label: 'MC amount',
+                      value: `Rs.${Math.round(totals.mcTotal).toLocaleString('en-IN')}`,
+                    },
+                  ]
+                : []
               : [
                   { label: 'Subtotal', value: moneyOrBlank(false, totals.subtotal) },
                   ...(totals.gst > 0

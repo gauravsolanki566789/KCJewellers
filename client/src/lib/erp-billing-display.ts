@@ -94,6 +94,12 @@ export function billingMcDisplay(
   if (isGoldSlabRMcPricing(line, slab, goldSlabRShowMc) && line.displayMcInr != null && line.displayMcInr > 0) {
     return Math.round(line.displayMcInr)
   }
+  if (slab !== 'R' && slab !== 'Q' && lineHasPieceSlabFields(line) && !line.manualEntry) {
+    const slabMc = pieceSlabMcRate(line, slab)
+    if (slabMc != null && Number.isFinite(Number(slabMc)) && Number(slabMc) > 0) {
+      return exactMcRateDisplay(Number(slabMc))
+    }
+  }
   if (
     line.displayMcRatePerUnit != null &&
     Number(line.displayMcRatePerUnit) > 0 &&
@@ -103,10 +109,6 @@ export function billingMcDisplay(
   ) {
     const n = Number(line.displayMcRatePerUnit)
     return exactMcRateDisplay(n)
-  }
-  if (slab !== 'R' && slab !== 'Q' && lineHasPieceSlabFields(line) && !line.manualEntry) {
-    const slabMc = pieceSlabMcRate(line, slab)
-    if (slabMc != null && Number.isFinite(Number(slabMc))) return exactMcRateDisplay(Number(slabMc))
   }
   return line.mc_rate ?? ''
 }

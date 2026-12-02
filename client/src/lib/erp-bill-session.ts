@@ -77,6 +77,8 @@ export type ErpBillSession = {
   metalBillNetInr?: number
   metalBillItemName?: string
   metalBillHsn?: string
+  /** Reseller shop has Ledger in metal enabled. */
+  metal_ledger_shop?: boolean
 }
 
 export function erpBillGstEnabled(
@@ -127,6 +129,7 @@ export function buildErpBillSession(input: {
   jainavSettlement?: Record<string, unknown> | null
   jainavMetalOwedGm?: number | null
   jainavMcOwedInr?: number | null
+  metalLedgerShop?: boolean
 }): ErpBillSession {
   const ratesUnfixed = billLinesRatesUnfixed(input.lines)
   const advance = Math.max(0, Number(input.advancePaidInr) || 0)
@@ -196,6 +199,7 @@ export function buildErpBillSession(input: {
       input.jainavMcOwedInr != null && Number(input.jainavMcOwedInr) > 0
         ? Math.round(Number(input.jainavMcOwedInr))
         : undefined,
+    metal_ledger_shop: input.metalLedgerShop ? true : undefined,
   }
 }
 

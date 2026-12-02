@@ -38,6 +38,7 @@ export type ErpQuoteTotals = {
   subtotal: number
   gst: number
   net: number
+  mcTotal?: number
   advancePaid?: number
   balanceDue?: number
   collectedAmount?: number
@@ -138,6 +139,7 @@ export function computeErpQuoteTotals(bill: ErpBill, slabSettingsRaw?: unknown):
   let net = 0
   let weight = 0
   let count = 0
+  let mcTotal = 0
 
   const slab = (session.rateSlab || 'R') as ErpRateSlab
   const gstOn = erpBillGstEnabled(bill)
@@ -163,6 +165,7 @@ export function computeErpQuoteTotals(bill: ErpBill, slabSettingsRaw?: unknown):
       subtotal += bd.taxable
       gst += (bd.cgst || 0) + (bd.sgst || 0)
       net += bd.total
+      mcTotal += Math.round(bd.mc || 0)
     }
     weight = pdfFooterTotalWeightGm(lines, ratesUnfixed, slab)
   } else {
@@ -260,6 +263,7 @@ export function computeErpQuoteTotals(bill: ErpBill, slabSettingsRaw?: unknown):
     subtotal,
     gst,
     net,
+    mcTotal: mcTotal > 0 ? mcTotal : undefined,
     advancePaid: advance > 0 ? advance : undefined,
     balanceDue,
     collectedAmount,

@@ -24,6 +24,17 @@ function norm(v: unknown): string {
   return String(v || '').trim().toUpperCase()
 }
 
+/** Stock labels sometimes truncate SKU (e.g. STONE HALF S vs STONE HALF SET). */
+function skuMatches(stockSku: string, slabSku: string): boolean {
+  const a = norm(stockSku)
+  const b = norm(slabSku)
+  if (!a || !b) return false
+  if (a === b) return true
+  if (a.length >= 6 && b.startsWith(a)) return true
+  if (b.length >= 6 && a.startsWith(b)) return true
+  return false
+}
+
 function metalKey(v: unknown): string {
   const s = String(v || '').toLowerCase()
   if (s.includes('gold')) return 'GOLD'
@@ -44,7 +55,7 @@ export function matchCustomerSlab(
     rows.find(
       (r) =>
         norm(r.style_code) === style &&
-        norm(r.sku) === sku &&
+        skuMatches(sku, r.sku) &&
         (!r.metal_type || metalKey(r.metal_type) === metal || metalKey(r.metal_type) === ''),
     ) || null
   )

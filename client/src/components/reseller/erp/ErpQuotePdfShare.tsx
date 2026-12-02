@@ -82,6 +82,7 @@ export async function shareErpQuotePdf(params: {
   const kcThemeId = normalizeKcThemeId(params.kcThemeId ?? null)
   const totals = computeErpQuoteTotals(billForPdf, params.slabSettingsRaw)
   const ratesUnfixed = billRatesUnfixed(billForPdf)
+  const sessionMeta = (billForPdf.session || {}) as { metal_ledger_shop?: boolean }
   const resolvedMobile = await resolveBillCustomerMobile(params.bill, params.mobile)
   let showEstimatePdfPhotos = false
   let showPurityInPdf = false
@@ -99,6 +100,7 @@ export async function shareErpQuotePdf(params: {
   } catch {
     /* default off */
   }
+  if (sessionMeta.metal_ledger_shop) hideTotalDiscountOnEstimatePdf = true
 
   const blob = await pdf(
     <ErpQuotePdfDocument
