@@ -40,8 +40,12 @@ function pickProductNameFromDesignDefaults(defaults) {
     if (direct) return direct;
     const names = defaults.product_names;
     if (Array.isArray(names) && names.length === 1) {
-        const one = String(names[0] || '').trim();
-        if (one) return one;
+        const one = names[0];
+        const label =
+            typeof one === 'object' && one
+                ? String(one.name || one.product_name || '').trim()
+                : String(one || '').trim();
+        if (label) return label;
     }
     return null;
 }

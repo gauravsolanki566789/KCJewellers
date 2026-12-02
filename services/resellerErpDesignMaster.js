@@ -673,13 +673,27 @@ async function lookupDesignDefaults(query, resellerUserId, styleCode, sku) {
     return mapped;
 }
 
+function resolveDesignSkuProductName(defaults) {
+    if (!defaults) return null;
+    const direct = String(defaults.product_name || '').trim();
+    if (direct) return direct.slice(0, 255);
+    const names = parseProductNames(defaults.product_names);
+    if (names.length === 1) {
+        const n = String(names[0]?.name || '').trim();
+        if (n) return n.slice(0, 255);
+    }
+    return null;
+}
+
 function applyDesignDefaultsToPiece(piece, defaults) {
     if (!piece || !defaults) return piece;
     const fill = (key, val) => {
         if (val == null || val === '') return;
         if (piece[key] == null || piece[key] === '') piece[key] = val;
     };
-    fill('product_name', defaults.product_name);
+    const productName = resolveDesignSkuProductName(defaults);
+    if (productName) fill('product_name', productName);
+    else fill('product_name', defaults.product_name);
     fill('purity', defaults.purity);
     fill('metal_type', defaults.metal_type);
     fill('wastage_pct', defaults.wastage_pct);
@@ -777,8 +791,13 @@ async function propagateDesignSkuToStock(query, resellerUserId, designSkuId) {
     );
     if (!rows.length) return 0;
     const d = rows[0];
+    const canonicalProductName = resolveDesignSkuProductName(mapDesignSku(d));
     const res = await query(
         `UPDATE reseller_erp_stock_pieces SET
+            product_name = CASE
+                WHEN $17::text IS NOT NULL AND trim($17::text) <> '' THEN $17::text
+                ELSE product_name
+            END,
             wastage_pct = COALESCE($1, wastage_pct),
             mc_rate = COALESCE($2, mc_rate),
             mc_rate_slab_r = COALESCE($3, mc_rate_slab_r),
@@ -793,7 +812,7 @@ async function propagateDesignSkuToStock(query, resellerUserId, designSkuId) {
             purity = COALESCE($12, purity),
             metal_type = COALESCE($13, metal_type),
             updated_at = NOW()
-         WHERE reseller_user_id = $14 AND status = 'in_stock'
+         WHERE reseller_user_id = $14
            AND upper(trim(style_code)) = upper(trim($15))
            AND upper(trim(sku)) = upper(trim($16))`,
         [
@@ -813,6 +832,7 @@ async function propagateDesignSkuToStock(query, resellerUserId, designSkuId) {
             resellerUserId,
             d.style_code,
             d.sku,
+            canonicalProductName,
         ],
     );
     return res.length || res.rowCount || 0;
@@ -945,6 +965,106 @@ async function seedDesignMasterFromStock(query, resellerUserId, opts = {}) {
         skusCreated,
         skusUpdated,
         skipped,
+    };
+}
+
+function normalizeImportRow(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const style_code = String(raw.style_code || raw.style || '').trim().slice(0, 128);
+    const sku = String(raw.sku || '').trim().slice(0, 128);
+    const product_name = String(raw.product_name || raw.product || raw.name || '').trim().slice(0, 255);
+    if (!style_code || !sku) return null;
+    return { style_code, sku, product_name };
+}
+
+/**
+ * Bulk upsert style + SKU + product name from Excel (metal-ledger shops).
+ * Sets product_names to a single catalogue entry when product_name is provided.
+ */
+async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {}) {
+    const overwriteProductName = !!opts.overwrite_product_name;
+    const defaultMetalType = opts.default_metal_type
+        ? String(opts.default_metal_type).trim().slice(0, 64)
+        : null;
+    let stylesCreated = 0;
+    let skusCreated = 0;
+    let skusUpdated = 0;
+    let stockPiecesUpdated = 0;
+    let skipped = 0;
+
+    for (const raw of rawRows || []) {
+        const row = normalizeImportRow(raw);
+        if (!row) {
+            skipped += 1;
+            continue;
+        }
+        const { style_code: styleCode, sku, product_name: productName } = row;
+
+        let styleRows = await query(
+            `SELECT id FROM reseller_erp_design_styles
+             WHERE reseller_user_id = $1 AND upper(trim(style_code)) = upper(trim($2))`,
+            [resellerUserId, styleCode],
+        );
+        let styleId = styleRows[0]?.id;
+        if (!styleId) {
+            const ins = await query(
+                `INSERT INTO reseller_erp_design_styles (reseller_user_id, style_code, style_name, metal_type)
+                 VALUES ($1, $2, $2, $3) RETURNING id`,
+                [resellerUserId, styleCode, defaultMetalType],
+            );
+            styleId = ins[0].id;
+            stylesCreated += 1;
+        }
+
+        const productNamesJson = productName ? JSON.stringify([{ name: productName }]) : null;
+
+        const existingSku = await query(
+            `SELECT id, product_name FROM reseller_erp_design_skus
+             WHERE reseller_user_id = $1 AND style_id = $2 AND upper(trim(sku)) = upper(trim($3))`,
+            [resellerUserId, styleId, sku],
+        );
+
+        let designSkuId;
+        if (!existingSku.length) {
+            const ins = await query(
+                `INSERT INTO reseller_erp_design_skus (
+                    reseller_user_id, style_id, sku, product_name, product_names
+                 ) VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id`,
+                [resellerUserId, styleId, sku, productName || null, productNamesJson],
+            );
+            designSkuId = ins[0].id;
+            skusCreated += 1;
+        } else {
+            designSkuId = existingSku[0].id;
+            await query(
+                `UPDATE reseller_erp_design_skus SET
+                    product_name = CASE
+                        WHEN $4::boolean AND $1::text IS NOT NULL AND trim($1::text) <> '' THEN $1::text
+                        WHEN NOT $4::boolean AND $1::text IS NOT NULL AND trim($1::text) <> '' THEN
+                            COALESCE(NULLIF(trim(product_name), ''), $1::text)
+                        ELSE product_name
+                    END,
+                    product_names = CASE
+                        WHEN $4::boolean AND $2::jsonb IS NOT NULL THEN $2::jsonb
+                        WHEN NOT $4::boolean AND $2::jsonb IS NOT NULL THEN COALESCE(product_names, $2::jsonb)
+                        ELSE product_names
+                    END,
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE id = $3`,
+                [productName || null, productNamesJson, designSkuId, overwriteProductName],
+            );
+            skusUpdated += 1;
+        }
+        stockPiecesUpdated += await propagateDesignSkuToStock(query, resellerUserId, designSkuId);
+    }
+
+    return {
+        stylesCreated,
+        skusCreated,
+        skusUpdated,
+        stockPiecesUpdated,
+        skipped,
+        rowCount: (rawRows || []).length,
     };
 }
 
@@ -1428,6 +1548,33 @@ function registerDesignMasterRoutes(app, deps) {
             res.status(500).json({ error: e.message || 'Failed to import from stock' });
         }
     });
+
+    app.post('/api/reseller/erp/design-master/import-sku-map', checkAuth, erpGate, requireJson, async (req, res) => {
+        try {
+            const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSettings');
+            if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
+                return res.status(403).json({
+                    error: 'Style / SKU / product Excel import is available when Ledger in metal is enabled for your shop.',
+                    code: 'METAL_LEDGER_REQUIRED',
+                });
+            }
+            const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
+            if (!rows.length) {
+                return res.status(400).json({ error: 'No rows to import. Upload an Excel with Style, SKU, and Product name columns.' });
+            }
+            if (rows.length > 5000) {
+                return res.status(400).json({ error: 'Too many rows (max 5000 per upload).' });
+            }
+            const result = await importDesignMasterSkuMap(query, req.user.id, rows, {
+                overwrite_product_name: !!req.body.overwrite_product_name,
+                default_metal_type: req.body.default_metal_type,
+            });
+            res.json({ success: true, ...result });
+        } catch (e) {
+            console.error('design master import-sku-map:', e);
+            res.status(500).json({ error: e.message || 'Failed to import Excel map' });
+        }
+    });
 }
 
 module.exports = {
@@ -1438,6 +1585,7 @@ module.exports = {
     upsertDesignSkuCostsFromExcel,
     propagateDesignSkuToStock,
     seedDesignMasterFromStock,
+    importDesignMasterSkuMap,
     registerDesignMasterRoutes,
     loadDesignMasterTreeForOffline,
     loadAllBillingCatalogsForOffline,

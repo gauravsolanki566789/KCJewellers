@@ -20,7 +20,22 @@ import {
   useErpFlash,
 } from '@/components/reseller/erp/erp-ui'
 import { fetchGstInvoiceItems, type GstInvoiceItem } from '@/components/reseller/erp/ErpGstInvoiceItemsPanel'
-import { ChevronDown, ChevronRight, Layers, Loader2, Pencil, Plus, Save, Download, Trash2, X, Check } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  Layers,
+  Loader2,
+  Pencil,
+  Plus,
+  Save,
+  Download,
+  Trash2,
+  X,
+  Check,
+  Upload,
+} from 'lucide-react'
+import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import { readDesignMasterExcelFile } from '@/lib/design-master-excel-import'
 import { appConfirm } from '@/lib/app-notice'
 import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
 import { slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
@@ -103,6 +118,7 @@ const COST_FIELDS: { key: string; label: string; hint: string }[] = [
 ]
 
 export function ErpDesignMasterWorkspace() {
+  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const { canDeleteRecords } = useErpOperator()
   const { settings: shopSlabSettings } = useErpSlabSettings()
   const numFieldRows = NUM_FIELDS.map((f) => ({
@@ -127,6 +143,9 @@ export function ErpDesignMasterWorkspace() {
   const [expandedMetalGroups, setExpandedMetalGroups] = useState<Record<string, boolean>>({})
   const [newSku, setNewSku] = useState('')
   const [seedBusy, setSeedBusy] = useState(false)
+  const [excelBusy, setExcelBusy] = useState(false)
+  const [excelOverwrite, setExcelOverwrite] = useState(true)
+  const excelInputRef = useRef<HTMLInputElement>(null)
   const [invoiceItems, setInvoiceItems] = useState<GstInvoiceItem[]>([])
   const [styleInvoiceDraft, setStyleInvoiceDraft] = useState({ name: '', hsn: '' })
   const [sizeVariants, setSizeVariants] = useState<SizeVariant[]>([])
@@ -469,6 +488,42 @@ export function ErpDesignMasterWorkspace() {
     }
   }
 
+  const importSkuMapExcel = async (file: File) => {
+    setExcelBusy(true)
+    setMsg('')
+    try {
+      const rows = await readDesignMasterExcelFile(file)
+      if (!rows.length) {
+        setMsg(
+          'No data rows found. Use columns: Style Code (style), SKU, Product name — like your Project & Category sheet.',
+        )
+        return
+      }
+      const res = await axios.post<{
+        stylesCreated: number
+        skusCreated: number
+        skusUpdated: number
+        stockPiecesUpdated: number
+        skipped: number
+        rowCount: number
+      }>('/api/reseller/erp/design-master/import-sku-map', {
+        rows,
+        overwrite_product_name: excelOverwrite,
+        default_metal_type: newStyleMetalType,
+      })
+      setMsg(
+        `Excel: ${rows.length} row(s) — ${res.data.stylesCreated} new styles, ${res.data.skusCreated} new SKUs, ${res.data.skusUpdated} updated, ${res.data.stockPiecesUpdated} stock row(s) synced.` +
+          (res.data.skipped ? ` (${res.data.skipped} skipped)` : ''),
+      )
+      await reload()
+    } catch (e) {
+      setMsg(erpErr(e))
+    } finally {
+      setExcelBusy(false)
+      if (excelInputRef.current) excelInputRef.current.value = ''
+    }
+  }
+
   const seedFromStock = async (overwrite = false) => {
     const label = overwrite
       ? 'Replace all design defaults with values from your current stock?'
@@ -552,12 +607,53 @@ export function ErpDesignMasterWorkspace() {
           <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
             Set default MC, wastage & metal slabs per Style + SKU. Stock uploads and new rows autofill from here.
             Saving updates all in-stock pieces with that SKU.
+            {metalLedgerOn ? (
+              <>
+                {' '}
+                With ledger in metal, upload Excel (<strong>Style Code</strong>, <strong>SKU</strong>,{' '}
+                <strong>Product name</strong>) so PV stock, estimates, and billing use that product name when only one
+                name is set per SKU.
+              </>
+            ) : null}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+          {metalLedgerOn ? (
+            <>
+              <input
+                ref={excelInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className="sr-only"
+                aria-label="Upload style SKU product Excel"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) void importSkuMapExcel(f)
+                }}
+              />
+              <button
+                type="button"
+                className={erpBtnPrimary}
+                disabled={excelBusy}
+                onClick={() => excelInputRef.current?.click()}
+              >
+                {excelBusy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+                Upload Style / SKU map
+              </button>
+              <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)] px-2.5 text-[11px] font-medium text-[var(--color-jewelry-black,#1a1814)]">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[var(--kc-accent,#c41e3a)]"
+                  checked={excelOverwrite}
+                  onChange={(e) => setExcelOverwrite(e.target.checked)}
+                />
+                Replace product names
+              </label>
+            </>
+          ) : null}
           <button
             type="button"
-            className={erpBtnPrimary}
+            className={metalLedgerOn ? erpBtnGhost : erpBtnPrimary}
             disabled={seedBusy}
             onClick={() => void seedFromStock(false)}
           >
