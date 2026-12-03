@@ -1,6 +1,7 @@
 import type { ErpBill, ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import { isEstimateBilled } from '@/lib/erp-estimate-status'
 import { parseRateSlabFromNotes } from '@/lib/erp-billing-pricing'
+import { isRunningTagLineBarcode } from '@/lib/erp-running-tag-barcode'
 
 export type EstimateDuplicateBarcode = {
   barcode: string
@@ -12,7 +13,10 @@ function lineBarcode(line: ErpBillLine): string {
   return String(line.barcode || line.code || '').trim()
 }
 
-export function findDuplicateBarcodesAcrossEstimates(bills: ErpBill[]): EstimateDuplicateBarcode[] {
+export function findDuplicateBarcodesAcrossEstimates(
+  bills: ErpBill[],
+  excludeBarcodeKeys?: Set<string>,
+): EstimateDuplicateBarcode[] {
   const byBarcode = new Map<string, { product: string; estimates: Set<string> }>()
   for (const bill of bills) {
     const quoteNo = bill.bill_number || `Estimate ${bill.id}`
@@ -20,6 +24,7 @@ export function findDuplicateBarcodesAcrossEstimates(bills: ErpBill[]): Estimate
       const bc = lineBarcode(line)
       if (!bc) continue
       const key = bc.toLowerCase()
+      if (excludeBarcodeKeys?.size && isRunningTagLineBarcode(bc, excludeBarcodeKeys)) continue
       const row = byBarcode.get(key) || {
         product: line.name || line.sku || bc,
         estimates: new Set<string>(),
@@ -38,7 +43,10 @@ export function findDuplicateBarcodesAcrossEstimates(bills: ErpBill[]): Estimate
     }))
 }
 
-export function validateEstimatesForCombinedBilling(bills: ErpBill[]): {
+export function validateEstimatesForCombinedBilling(
+  bills: ErpBill[],
+  excludeBarcodeKeys?: Set<string>,
+): {
   ok: boolean
   error?: string
   duplicates?: EstimateDuplicateBarcode[]
@@ -78,7 +86,7 @@ export function validateEstimatesForCombinedBilling(bills: ErpBill[]): {
       error: 'All selected estimations must use the same rate slab (R / W / F).',
     }
   }
-  const duplicates = findDuplicateBarcodesAcrossEstimates(bills)
+  const duplicates = findDuplicateBarcodesAcrossEstimates(bills, excludeBarcodeKeys)
   if (duplicates.length) {
     return { ok: false, error: 'Duplicate barcodes across estimations.', duplicates }
   }

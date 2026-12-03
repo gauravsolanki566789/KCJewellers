@@ -92,6 +92,19 @@ async function loadRunningTagBarcodeSet(query, resellerUserId) {
     return set;
 }
 
+/** True when a bill / scan barcode is a reseller running tag (9-digit or tag~weight intake key). */
+function lineBarcodeLooksLikeRunningTag(barcode, tagSet) {
+    const k = String(barcode || '')
+        .trim()
+        .toLowerCase();
+    if (!k || !tagSet || !tagSet.size) return false;
+    if (tagSet.has(k)) return true;
+    for (const tag of tagSet) {
+        if (k.startsWith(`${tag}~`)) return true;
+    }
+    return false;
+}
+
 async function loadRunningTagByBarcode(query, resellerUserId, barcode) {
     const bc = String(barcode || '').trim();
     if (!bc) return null;
@@ -223,6 +236,37 @@ async function sumRunningTagIntakeGm(query, resellerUserId, barcode, mode) {
     return roundGm(rows[0]?.gm);
 }
 
+const RUNNING_TAG_BALANCE_EPS_GM = 0.05;
+
+/**
+ * PV intake rows tied to a running tag stay `in_stock` until the tag balance is fully consumed
+ * (sales + open approvals), then flip to `sold`.
+ */
+async function finalizeRunningTagIntakeWhenDepleted(query, resellerUserId, tagBarcode, soldBillId = null) {
+    const bc = String(tagBarcode || '').trim();
+    if (!bc) return 0;
+    const gstSoldGm = await gstSoldGmForRunningTag(query, resellerUserId, bc);
+    const approvalOutGm = await approvalOutGmForRunningTag(query, resellerUserId, bc);
+    const intakeBookGm = await sumRunningTagIntakeGm(query, resellerUserId, bc, 'book');
+    const balance = roundGm(intakeBookGm - gstSoldGm - approvalOutGm);
+    if (balance > RUNNING_TAG_BALANCE_EPS_GM) return 0;
+    const billId = Number.isFinite(Number(soldBillId)) && Number(soldBillId) > 0 ? Number(soldBillId) : null;
+    const rows = await query(
+        `UPDATE reseller_erp_stock_pieces SET
+            status = 'sold',
+            sold_bill_id = COALESCE($3, sold_bill_id),
+            shadow_bill_id = NULL,
+            rfid_tag = NULL,
+            updated_at = NOW()
+         WHERE reseller_user_id = $1
+           AND status IN ('in_stock', 'reserved')
+           AND ${RUNNING_TAG_PIECE_MATCH}
+         RETURNING id`,
+        [resellerUserId, bc, billId],
+    );
+    return rows.length;
+}
+
 async function recomputeRunningTagBalances(query, resellerUserId, opts = {}) {
     const tags = await query(
         `SELECT * FROM reseller_erp_running_tags WHERE reseller_user_id = $1`,
@@ -260,6 +304,11 @@ async function recomputeRunningTagBalances(query, resellerUserId, opts = {}) {
             [storedGm, tag.id],
         );
         out.push(mapTag({ ...(updated[0] || tag), balance_gm: displayGm }));
+        try {
+            await finalizeRunningTagIntakeWhenDepleted(query, resellerUserId, barcode);
+        } catch (e) {
+            console.warn('erp running tag finalize intake:', e.message);
+        }
     }
     return out;
 }
@@ -489,6 +538,8 @@ module.exports = {
     registerResellerErpRunningTagRoutes,
     loadRunningTagBarcodeSet,
     loadRunningTagByBarcode,
+    lineBarcodeLooksLikeRunningTag,
+    finalizeRunningTagIntakeWhenDepleted,
     recomputeRunningTagBalances,
     findCompletedSaleForBarcode,
     findAnySaleForBarcode,

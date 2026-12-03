@@ -1009,7 +1009,7 @@ export default function CatalogPageClient() {
     const el = document.querySelector(`[data-product-id="${CSS.escape(scrollToBarcode)}"]`)
     if (el) {
       requestAnimationFrame(() => {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.scrollIntoView({ behavior: 'auto', block: 'center' })
       })
       setScrollToBarcode(null)
     } else {
@@ -1068,6 +1068,7 @@ export default function CatalogPageClient() {
     [displayProducts, gridShowCount],
   )
   const hasMoreGridProducts = displayProducts.length > gridShowCount
+  const gridLoadMoreRef = useRef<HTMLDivElement>(null)
 
   const sidebarNavRef = useRef<HTMLElement | null>(null)
   /** Scroll target when metal / style / SKU changes — "Catalogue" row (not page top). */
@@ -1190,6 +1191,22 @@ export default function CatalogPageClient() {
     () => `${catalogProductSurfaceKey}:${activeDesignGroup}`,
     [catalogProductSurfaceKey, activeDesignGroup],
   )
+
+  useEffect(() => {
+    if (!hasMoreGridProducts || typeof IntersectionObserver === 'undefined') return
+    const el = gridLoadMoreRef.current
+    if (!el) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setGridShowCount((c) => Math.min(c + CATALOG_PRODUCTS_PAGE_SIZE, displayProducts.length))
+        }
+      },
+      { rootMargin: '480px 0px', threshold: 0.01 },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasMoreGridProducts, displayProducts.length, catalogGridSurfaceKey])
 
   /** When user switches metal / style / SKU, scroll to the Catalogue section (not page top). */
   const prevCatalogSurfaceKeyRef = useRef<string | null>(null)
@@ -2134,7 +2151,10 @@ export default function CatalogPageClient() {
               </div>
             )}
 
-            <div key={catalogGridSurfaceKey} className="kc-catalog-surface-enter">
+            <div
+              key={catalogGridSurfaceKey}
+              className="kc-catalog-surface-enter min-h-[40vh]"
+            >
               <div className="mb-3 hidden items-center justify-between gap-4 md:flex">
                 <p className="truncate text-xs font-medium uppercase tracking-wider text-slate-500">
                   {breadcrumb || 'Select a collection'}
@@ -2185,8 +2205,8 @@ export default function CatalogPageClient() {
                           } as Product
                         }
                         rates={rates}
-                        priority={i < 2}
-                        imageFetchPriority={i < 3 ? "high" : "low"}
+                        priority={i < 6}
+                        imageFetchPriority={i < 8 ? "high" : "low"}
                         subcategorySlug={activeSku?.slug}
                         onBeforeNavigate={(barcode) => saveCatalogState(barcode)}
                         catalogBuilderActive={catalogBuilderMode && canUseCatalogBuilder}
@@ -2196,8 +2216,11 @@ export default function CatalogPageClient() {
                   })}
                 </div>
               )}
-              {hasMoreGridProducts && (
-                <div className="mt-8 flex flex-col items-center gap-2">
+              {hasMoreGridProducts ? (
+                <div
+                  ref={gridLoadMoreRef}
+                  className="mt-8 flex min-h-[3rem] flex-col items-center gap-2"
+                >
                   <button
                     type="button"
                     onClick={() =>
@@ -2205,15 +2228,15 @@ export default function CatalogPageClient() {
                         Math.min(c + CATALOG_PRODUCTS_PAGE_SIZE, products.length),
                       )
                     }
-                    className="rounded-full border border-slate-700/50 bg-white/70 px-5 py-2.5 text-sm font-medium tracking-wide text-slate-300 transition-colors hover:border-slate-600 hover:bg-white hover:text-slate-100 active:scale-[0.98]"
+                    className="rounded-full border border-slate-300/80 bg-white px-5 py-2.5 text-sm font-medium tracking-wide text-slate-800 shadow-sm transition-colors hover:border-slate-400 hover:bg-slate-50 active:scale-[0.98]"
                   >
                     Show more jewellery
-                    <span className="ml-1.5 tabular-nums text-slate-400">
+                    <span className="ml-1.5 tabular-nums text-slate-600">
                       ({products.length - gridShowCount} left)
                     </span>
                   </button>
                 </div>
-              )}
+              ) : null}
             </div>
           </section>
         </div>

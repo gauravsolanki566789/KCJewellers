@@ -59,6 +59,7 @@ import {
   mergeEstimateLines,
   validateEstimatesForCombinedBilling,
 } from '@/lib/erp-combine-estimates'
+import { collectRunningTagBarcodeKeys, isRunningTagLineBarcode } from '@/lib/erp-running-tag-barcode'
 import {
   hasValidGstin,
   previewLedgerLane,
@@ -449,6 +450,10 @@ export function ErpBillingWorkspace() {
     jewellery: { barcode: string } | null
     articles: { barcode: string } | null
   }>({ jewellery: null, articles: null })
+  const runningTagBarcodeKeys = useMemo(
+    () => collectRunningTagBarcodeKeys(runningTags),
+    [runningTags],
+  )
   const [displayRates, setDisplayRates] = useState<unknown>([])
   const [goldPerG, setGoldPerG] = useState(0)
   const [silverPerG, setSilverPerG] = useState(0)
@@ -1125,7 +1130,7 @@ export function ErpBillingWorkspace() {
         bills.push(res.data.bill)
       }
       if (gen !== billLoadGen.current || suppressEditLoadRef.current) return
-      const validation = validateEstimatesForCombinedBilling(bills)
+      const validation = validateEstimatesForCombinedBilling(bills, runningTagBarcodeKeys)
       if (!validation.ok) {
         alert(validation.error || 'Cannot combine these estimations.')
         router.replace(resellerErpModulePath('estimations'))
@@ -1173,7 +1178,7 @@ export function ErpBillingWorkspace() {
       )
       setLines(recalcedLines)
     },
-    [router, recalcLine, goldSlabRShowMc, defaultPlaceOfSupply],
+    [router, recalcLine, goldSlabRShowMc, defaultPlaceOfSupply, runningTagBarcodeKeys],
   )
 
   useEffect(() => {
@@ -1564,9 +1569,9 @@ export function ErpBillingWorkspace() {
       return
     }
 
-    const dupIdx = lines.findIndex(
-      (l) => (l.barcode || '').trim().toLowerCase() === code.toLowerCase(),
-    )
+    const dupIdx = isRunningTagLineBarcode(code, runningTagBarcodeKeys)
+      ? -1
+      : lines.findIndex((l) => (l.barcode || '').trim().toLowerCase() === code.toLowerCase())
     if (dupIdx >= 0) {
       scrollToDuplicateRow(dupIdx, code)
       setDuplicateScanMsg(`This barcode is already in the list (${code}).`)

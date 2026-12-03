@@ -22,6 +22,7 @@ import {
   formatDuplicateBarcodeMessage,
   validateEstimatesForCombinedBilling,
 } from '@/lib/erp-combine-estimates'
+import { collectRunningTagBarcodeKeys } from '@/lib/erp-running-tag-barcode'
 import { erpDateFilterToIso, formatErpDateDdMmYyyy, isoToDdMmYyyyInput, erpDefaultHistoryFromIso } from '@/lib/erp-date-format'
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
 import { summarizeBillsMetalTotals } from '@/lib/erp-bill-metal-totals'
@@ -268,7 +269,16 @@ export function ErpEstimationsWorkspace() {
         const res = await axios.get<{ bill: ErpBill }>(`/api/reseller/erp/bills/${row.id}`)
         fullBills.push(res.data.bill)
       }
-      const validation = validateEstimatesForCombinedBilling(fullBills)
+      let runningTagExclude = new Set<string>()
+      try {
+        const rt = await axios.get<{ tags?: { jewellery?: { barcode?: string }; articles?: { barcode?: string } } }>(
+          '/api/reseller/erp/running-tags',
+        )
+        runningTagExclude = collectRunningTagBarcodeKeys(rt.data.tags ?? {})
+      } catch {
+        /* optional */
+      }
+      const validation = validateEstimatesForCombinedBilling(fullBills, runningTagExclude)
       if (!validation.ok) {
         if (validation.duplicates?.length) {
           alert(formatDuplicateBarcodeMessage(validation.duplicates))

@@ -143,6 +143,7 @@ async function loadPvDesignForBatch(query, resellerUserId, batchId) {
 
 const {
     loadRunningTagBarcodeSet,
+    lineBarcodeLooksLikeRunningTag,
     findAnySaleForBarcode,
     findSaleForRunningTagUpload,
     recomputeRunningTagBalances,
@@ -1149,7 +1150,8 @@ async function markRunningTagIntakeShadowSold(query, resellerUserId, tagBarcode,
     if (!rt) return [];
     const wt = roundGm(weightGm);
     const intakeBc = wt > 0 ? runningTagIntakeBarcode(rt, wt) : null;
-    const barcodes = [...new Set([intakeBc, rt].filter(Boolean))];
+    /** Match intake row by exact tag~weight only — partial bills must not clear the whole PV lump. */
+    const barcodes = [...new Set([intakeBc].filter(Boolean))];
     const shadowId = Number.isFinite(Number(shadowBillId)) && Number(shadowBillId) > 0 ? Number(shadowBillId) : null;
     const rows = await query(
         `UPDATE reseller_erp_stock_pieces SET
@@ -1177,7 +1179,7 @@ async function markRunningTagIntakeOfficialSold(query, resellerUserId, tagBarcod
     if (!rt) return [];
     const wt = roundGm(weightGm);
     const intakeBc = wt > 0 ? runningTagIntakeBarcode(rt, wt) : null;
-    const barcodes = [...new Set([intakeBc, rt].filter(Boolean))];
+    const barcodes = [...new Set([intakeBc].filter(Boolean))];
     const billId = Number.isFinite(Number(soldBillId)) && Number(soldBillId) > 0 ? Number(soldBillId) : null;
     const rows = await query(
         `UPDATE reseller_erp_stock_pieces SET
@@ -1865,7 +1867,15 @@ async function findSoldBarcodeConflicts(query, resellerUserId, barcodes, exclude
 
 /** Barcodes already on an open estimate or approval (still in_stock until sold). */
 async function findOpenEstimateBarcodeConflicts(query, resellerUserId, barcodes, excludeBillId = null) {
-    const normalized = normalizeBarcodeList(barcodes);
+    let normalized = normalizeBarcodeList(barcodes);
+    try {
+        const tagSet = await loadRunningTagBarcodeSet(query, resellerUserId);
+        if (tagSet && tagSet.size) {
+            normalized = normalized.filter((bc) => !lineBarcodeLooksLikeRunningTag(bc, tagSet));
+        }
+    } catch {
+        /* running tags optional */
+    }
     if (!normalized.length) return [];
     const excludeIds = (Array.isArray(excludeBillId) ? excludeBillId : [excludeBillId])
         .map((n) => parseInt(String(n), 10))
@@ -1896,10 +1906,17 @@ async function findOpenEstimateBarcodeConflicts(query, resellerUserId, barcodes,
     );
     const seen = new Set();
     const conflicts = [];
+    let runningTagSet = new Set();
+    try {
+        runningTagSet = await loadRunningTagBarcodeSet(query, resellerUserId);
+    } catch {
+        runningTagSet = new Set();
+    }
     for (const row of rows) {
         const bc = String(row.barcode || '').trim();
         const key = bc.toLowerCase();
         if (!key || seen.has(key)) continue;
+        if (lineBarcodeLooksLikeRunningTag(bc, runningTagSet)) continue;
         seen.add(key);
         const kind = String(row.bill_type || '').toLowerCase() === 'approval' ? 'approval' : 'estimate';
         conflicts.push({
