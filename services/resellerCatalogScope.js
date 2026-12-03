@@ -3,6 +3,7 @@
  * Chain Pendant Gold (CBT) ≠ Chain Pendant Silver (PREMIUM / EXCLUSIVE / ROSE GOLD).
  */
 const { classifyCatalogMetalFamily, productMatchesCatalogMetal } = require('./catalogMetalFamily');
+const { styleSlugFromCode } = require('./upsertWebProductFromSyncItem');
 
 const CATALOG_METAL_KEYS = ['gold', 'silver', 'diamond', 'gifting'];
 
@@ -260,6 +261,109 @@ async function resolveCanonicalWebCategoryId(query, categoryId) {
     return idMap.get(id) ?? id;
 }
 
+/**
+ * Storefront scope = explicit B2B allows ∪ every style/SKU touched by Kumudu sync or reseller uploads.
+ */
+async function resolveResellerStorefrontCatalogScope(
+    query,
+    resellerUserId,
+    allowedCategoryIds,
+    allowedCategoryMetals,
+) {
+    let ids = Array.isArray(allowedCategoryIds)
+        ? allowedCategoryIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+    const union = new Set(ids);
+    const uid = parseInt(String(resellerUserId), 10);
+    if (Number.isFinite(uid) && uid > 0) {
+        try {
+            const directCats = await query(
+                `
+                SELECT DISTINCT web_category_id AS id
+                FROM reseller_kumudu_sync_records
+                WHERE reseller_user_id = $1 AND web_category_id IS NOT NULL
+                `,
+                [uid],
+            );
+            for (const row of directCats) {
+                const id = parseInt(String(row.id), 10);
+                if (Number.isFinite(id) && id > 0) union.add(id);
+            }
+            const synced = await query(
+                `
+                SELECT DISTINCT ws.category_id AS id
+                FROM reseller_kumudu_sync_records r
+                INNER JOIN web_products wp ON wp.id = r.web_product_id
+                INNER JOIN web_subcategories ws ON ws.id = wp.subcategory_id
+                WHERE r.reseller_user_id = $1
+                  AND r.web_product_id IS NOT NULL
+                  AND (wp.is_active IS NULL OR wp.is_active = true)
+                `,
+                [uid],
+            );
+            for (const row of synced) {
+                const id = parseInt(String(row.id), 10);
+                if (Number.isFinite(id) && id > 0) union.add(id);
+            }
+            const styleRows = await query(
+                `
+                SELECT DISTINCT TRIM(style_code) AS style_code
+                FROM reseller_kumudu_sync_records
+                WHERE reseller_user_id = $1 AND NULLIF(TRIM(style_code), '') IS NOT NULL
+                `,
+                [uid],
+            );
+            const slugList = [
+                ...new Set(
+                    styleRows
+                        .map((r) => styleSlugFromCode(r.style_code))
+                        .filter(Boolean),
+                ),
+            ];
+            if (slugList.length) {
+                const bySlug = await query(
+                    `SELECT id FROM web_categories WHERE LOWER(TRIM(slug)) = ANY($1::text[])`,
+                    [slugList.map((s) => String(s).toLowerCase().trim())],
+                );
+                for (const row of bySlug) {
+                    const id = parseInt(String(row.id), 10);
+                    if (Number.isFinite(id) && id > 0) union.add(id);
+                }
+            }
+        } catch {
+            /* reseller_kumudu_sync_records may be missing on old DBs */
+        }
+        try {
+            const submitted = await query(
+                `
+                SELECT DISTINCT ws.category_id AS id
+                FROM web_products wp
+                INNER JOIN web_subcategories ws ON ws.id = wp.subcategory_id
+                WHERE wp.submitted_by_user_id = $1
+                  AND (wp.is_active IS NULL OR wp.is_active = true)
+                `,
+                [uid],
+            );
+            for (const row of submitted) {
+                const id = parseInt(String(row.id), 10);
+                if (Number.isFinite(id) && id > 0) union.add(id);
+            }
+        } catch {
+            /* ignore */
+        }
+    }
+    const mergedIds = [...union].sort((a, b) => a - b);
+    const expanded = await expandResellerAllowedCategoryScope(query, mergedIds, allowedCategoryMetals);
+    const storedSorted = [...ids].sort((a, b) => a - b);
+    let needsHeal = !!expanded.needsHeal;
+    if (!needsHeal && mergedIds.length !== storedSorted.length) {
+        needsHeal = true;
+    } else if (!needsHeal) {
+        needsHeal = mergedIds.some((id, i) => id !== storedSorted[i]);
+    }
+    return { ...expanded, needsHeal, mergedIds };
+}
+
 async function maybeHealResellerAllowedCategoryScope(query, resellerUserId, expanded) {
     if (!resellerUserId || !expanded?.needsHeal) return;
     await query(
@@ -284,6 +388,7 @@ module.exports = {
     categoryHasMetalInScope,
     filterCatalogForResellerScope,
     expandResellerAllowedCategoryScope,
+    resolveResellerStorefrontCatalogScope,
     resolveCanonicalWebCategoryId,
     maybeHealResellerAllowedCategoryScope,
     remapAllowedCategoryMetals,

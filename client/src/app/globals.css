@@ -293,13 +293,8 @@ body {
   }
 
   .kc-catalog-surface-enter {
-    animation: kc-catalog-surface-fade-in 380ms ease-in-out both;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .kc-catalog-surface-enter {
-      animation: none;
-    }
+    /* Avoid opacity-0 frames while scrolling (catalogue grids remount on SKU change). */
+    animation: none;
   }
 
   /* Dual range slider thumbs — refined light theme */

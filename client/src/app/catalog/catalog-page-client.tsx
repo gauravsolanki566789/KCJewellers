@@ -1136,6 +1136,17 @@ export default function CatalogPageClient() {
     [selectedMetal, activeStyleId, activeSkuId],
   )
 
+  /** Changing collection resets weight/price so stale session sliders cannot hide every product. */
+  useEffect(() => {
+    if (!catalogHydrated) return
+    skipNextBoundsSync.current = false
+    setActiveDesignGroup('all')
+    setWeightLow(weightBounds[0])
+    setWeightHigh(weightBounds[1])
+    setPriceLow(priceBounds[0])
+    setPriceHigh(priceBounds[1])
+  }, [catalogProductSurfaceKey, catalogHydrated, weightBounds, priceBounds])
+
   /**
    * Key for the animated product block: subcategory (sku id) + optional design_group filter.
    * `design_group` aligns with the ERP/catalog field; `activeDesignGroup` is 'all' or that key.
@@ -1164,7 +1175,7 @@ export default function CatalogPageClient() {
     const scrollY = window.scrollY
 
     // Only scroll up when the user was browsing below the Catalogue header (e.g. product grid).
-    if (scrollY > targetTop + 20) {
+    if (scrollY > targetTop + 120) {
       window.scrollTo({ top: targetTop, left: 0, behavior: 'auto' })
     }
   }, [catalogProductSurfaceKey, catalogHydrated, scrollToBarcode])
@@ -2096,14 +2107,30 @@ export default function CatalogPageClient() {
               </div>
 
               {products.length === 0 ? (
-                <div className="rounded-xl bg-slate-900/50 border border-slate-800 p-16 text-center">
-                  <p className="text-slate-500">
-                    {filteredCategories.length === 0
-                      ? showRetailBrowse && selectedShopFor !== 'all'
-                        ? 'Nothing here for this shop-for filter on this metal tab. Try All types, another tab, or switch Shop for to All.'
-                        : `No ${METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal} products in the catalogue`
-                      : 'No products in this collection'}
+                <div className="rounded-xl border border-slate-700/40 bg-white/80 p-10 text-center sm:p-16">
+                  <p className="text-sm text-slate-600">
+                    {rawProducts.length > 0 && hasActiveFilters
+                      ? 'No pieces match your weight or price filters in this SKU.'
+                      : filteredCategories.length === 0
+                        ? showRetailBrowse && selectedShopFor !== 'all'
+                          ? 'Nothing here for this shop-for filter on this metal tab. Try All types, another tab, or switch Shop for to All.'
+                          : `No ${METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal} products in the catalogue`
+                        : 'No products in this collection'}
                   </p>
+                  {rawProducts.length > 0 && hasActiveFilters ? (
+                    <button
+                      type="button"
+                      className="mt-4 rounded-full border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-700 hover:bg-amber-500/15"
+                      onClick={() => {
+                        setWeightLow(weightBounds[0])
+                        setWeightHigh(weightBounds[1])
+                        setPriceLow(priceBounds[0])
+                        setPriceHigh(priceBounds[1])
+                      }}
+                    >
+                      Clear weight &amp; price filters
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <div className="grid grid-cols-2 items-start gap-2 sm:gap-2.5 md:grid-cols-3 md:gap-4 lg:grid-cols-3 xl:grid-cols-4 xl:gap-5">

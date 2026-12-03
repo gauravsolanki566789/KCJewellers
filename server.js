@@ -177,6 +177,7 @@ const {
     parseAllowedCategoryMetals,
     filterCatalogForResellerScope,
     expandResellerAllowedCategoryScope,
+    resolveResellerStorefrontCatalogScope,
     maybeHealResellerAllowedCategoryScope,
 } = require('./services/resellerCatalogScope');
 
@@ -1523,8 +1524,9 @@ app.get('/api/public/reseller-branding', async (req, res) => {
             : null;
         let allowed_category_metals = parseAllowedCategoryMetals(rows[0].allowed_category_metals);
         if (allowed_category_ids?.length) {
-            const expanded = await expandResellerAllowedCategoryScope(
+            const expanded = await resolveResellerStorefrontCatalogScope(
                 query,
+                rows[0].id,
                 allowed_category_ids,
                 allowed_category_metals,
             );
@@ -7361,8 +7363,9 @@ app.get('/api/catalog', async (req, res) => {
             catalogResellerId = reseller?.id || null;
             const allowed = reseller?.allowed_category_ids;
             if (Array.isArray(allowed) && allowed.length > 0) {
-                const expanded = await expandResellerAllowedCategoryScope(
+                const expanded = await resolveResellerStorefrontCatalogScope(
                     query,
+                    reseller.id,
                     allowed,
                     reseller?.allowed_category_metals,
                 );
