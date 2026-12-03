@@ -335,7 +335,7 @@ export default function Navbar() {
                     className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors ${
                       active
                         ? 'text-amber-600 ring-1 ring-amber-500/25 bg-amber-500/8'
-                        : 'text-slate-500 hover:text-slate-700'
+                        : 'text-slate-600 hover:text-slate-100'
                     }`}
                   >
                     {label}
@@ -349,7 +349,7 @@ export default function Navbar() {
                   className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors ${
                     navIsActive(pathname, CATALOG_PATH)
                       ? 'text-amber-600 ring-1 ring-amber-500/25 bg-amber-500/8'
-                      : 'text-slate-500 hover:text-slate-700'
+                      : 'text-slate-600 hover:text-slate-100'
                   }`}
                 >
                   Shop

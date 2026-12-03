@@ -43,9 +43,19 @@ function normCatalogKey(s) {
 }
 
 function subMergeKey(sub) {
+    const name = normCatalogKey(sub?.name);
+    if (name) return `name:${name}`;
     const slug = normCatalogKey(sub?.slug);
     if (slug) return `slug:${slug}`;
-    return `name:${normCatalogKey(sub?.name)}`;
+    return `id:${sub?.id}`;
+}
+
+function styleMergeGroupKey(cat) {
+    const name = styleNameKey(cat);
+    if (name) return `name:${name}`;
+    const slug = styleSlugKey(cat);
+    if (slug) return `slug:${slug}`;
+    return `id:${cat?.id}`;
 }
 
 function mergeProductsForCatalog(products) {
@@ -80,8 +90,7 @@ function mergeProductsForCatalog(products) {
 function mergeCatalogStyleBranches(categories) {
     const groups = new Map();
     for (const cat of categories || []) {
-        const slug = normCatalogKey(cat?.slug);
-        const key = slug ? `slug:${slug}` : `name:${normCatalogKey(cat?.name)}`;
+        const key = styleMergeGroupKey(cat);
         const list = groups.get(key) || [];
         list.push(cat);
         groups.set(key, list);
@@ -156,6 +165,45 @@ function expandResellerStyleSiblings(allCategories, seedCategories) {
         const s = styleSlugKey(cat);
         return (n && nameSet.has(n)) || (s && slugSet.has(s));
     });
+}
+
+/**
+ * After reseller filter, replace each allowed style with the merged KC + Kumudu branch
+ * from the full published tree (JP sidebar must match kcjewellers.co.in SKU lines).
+ */
+function enrichResellerFilteredCatalogFromFullTree(fullTree, filteredTree) {
+    const byName = new Map();
+    for (const c of fullTree || []) {
+        const k = styleNameKey(c);
+        if (!k) continue;
+        const list = byName.get(k) || [];
+        list.push(c);
+        byName.set(k, list);
+    }
+    const seen = new Set();
+    const out = [];
+    for (const cat of filteredTree || []) {
+        const k = styleNameKey(cat);
+        const peers = k ? byName.get(k) : null;
+        let row = cat;
+        if (peers?.length) {
+            const merged = mergeCatalogStyleBranches(peers);
+            row =
+                merged.find((m) => styleNameKey(m) === k) ||
+                merged.sort(
+                    (a, b) =>
+                        (b.subcategories?.length || 0) - (a.subcategories?.length || 0) ||
+                        (b.subcategories?.reduce((n, s) => n + (s.products?.length || 0), 0) || 0) -
+                            (a.subcategories?.reduce((n, s) => n + (s.products?.length || 0), 0) || 0),
+                )[0] ||
+                cat;
+        }
+        const dedupe = k || `id:${row.id}`;
+        if (seen.has(dedupe)) continue;
+        seen.add(dedupe);
+        out.push(row);
+    }
+    return out;
 }
 
 /**
@@ -237,7 +285,17 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
 
     const seed = categories.filter((cat) => categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet));
     const pool = expandResellerStyleSiblings(categories, seed);
-    const allowedCats = mergeCatalogStyleBranches(pool.length ? pool : seed);
+    let allowedCats = mergeCatalogStyleBranches(pool.length ? pool : seed);
+    if (categoryIdsOnly) {
+        allowedCats = enrichResellerFilteredCatalogFromFullTree(categories, allowedCats);
+        for (const cat of categories) {
+            if (!categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet)) continue;
+            const n = styleNameKey(cat);
+            if (!n || allowedCats.some((c) => styleNameKey(c) === n)) continue;
+            allowedCats.push(cat);
+        }
+        allowedCats = enrichResellerFilteredCatalogFromFullTree(categories, allowedCats);
+    }
 
     return allowedCats
         .map((cat) => {
@@ -539,4 +597,6 @@ module.exports = {
     maybeHealResellerAllowedCategoryScope,
     remapAllowedCategoryMetals,
     unionPublishedStylePeers,
+    enrichResellerFilteredCatalogFromFullTree,
+    mergeCatalogStyleBranches,
 };

@@ -2021,11 +2021,11 @@ export default function CatalogPageClient() {
                                     className={`min-w-0 flex-1 text-left px-2 py-1.5 rounded-md text-sm transition-colors ${
                                       isSubActive
                                         ? 'bg-amber-500/10 text-amber-600 font-semibold'
-                                        : 'text-slate-600 hover:text-[var(--color-jewelry-black,#1a1814)] hover:bg-slate-800/15'
+                                        : 'text-slate-600 hover:text-slate-100 hover:bg-slate-800/15'
                                     }`}
                                   >
                                     {sub.name}
-                                    <span className="ml-1.5 text-xs opacity-50">
+                                    <span className="ml-1.5 text-xs font-medium tabular-nums text-slate-500">
                                       {sub.products.length}
                                     </span>
                                   </button>
