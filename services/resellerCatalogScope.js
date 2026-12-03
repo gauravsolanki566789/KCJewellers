@@ -504,6 +504,20 @@ async function resolveResellerStorefrontCatalogScope(
                 const id = parseInt(String(row.id), 10);
                 if (Number.isFinite(id) && id > 0) union.add(id);
             }
+            const subLinked = await query(
+                `
+                SELECT DISTINCT ws.category_id AS id
+                FROM reseller_kumudu_sync_records r
+                INNER JOIN web_subcategories ws ON ws.id = r.web_subcategory_id
+                WHERE r.reseller_user_id = $1
+                  AND r.web_subcategory_id IS NOT NULL
+                `,
+                [uid],
+            );
+            for (const row of subLinked) {
+                const id = parseInt(String(row.id), 10);
+                if (Number.isFinite(id) && id > 0) union.add(id);
+            }
             const styleRows = await query(
                 `
                 SELECT DISTINCT TRIM(style_code) AS style_code
@@ -621,6 +635,75 @@ async function finalizeResellerStorefrontCatalogTree(query, fullTree, filteredTr
     return out;
 }
 
+/**
+ * JP storefront must show every product touched by Kumudu — merge from full KC tree if filter dropped them.
+ */
+async function augmentResellerCatalogWithKumuduProducts(query, resellerUserId, fullTree, filteredTree) {
+    const uid = parseInt(String(resellerUserId), 10);
+    if (!Number.isFinite(uid) || uid <= 0) return filteredTree;
+    let rows = [];
+    try {
+        rows = await query(
+            `
+            SELECT DISTINCT r.web_product_id AS product_id,
+                   COALESCE(r.web_subcategory_id, wp.subcategory_id) AS subcategory_id,
+                   COALESCE(r.web_category_id, ws.category_id) AS category_id
+            FROM reseller_kumudu_sync_records r
+            LEFT JOIN web_products wp ON wp.id = r.web_product_id
+            LEFT JOIN web_subcategories ws ON ws.id = COALESCE(r.web_subcategory_id, wp.subcategory_id)
+            WHERE r.reseller_user_id = $1
+              AND r.web_product_id IS NOT NULL
+              AND (wp.is_active IS NULL OR wp.is_active = true)
+            `,
+            [uid],
+        );
+    } catch {
+        return filteredTree;
+    }
+    const productById = new Map();
+    const catById = new Map();
+    for (const cat of fullTree || []) {
+        catById.set(cat.id, cat);
+        for (const sub of cat.subcategories || []) {
+            for (const p of sub.products || []) {
+                if (p?.id != null) productById.set(p.id, { ...p, subcategory_id: sub.id });
+            }
+        }
+    }
+    const extrasBySub = new Map();
+    const neededCatIds = new Set();
+    for (const row of rows) {
+        const pid = parseInt(String(row.product_id), 10);
+        const sid = parseInt(String(row.subcategory_id), 10);
+        const cid = parseInt(String(row.category_id), 10);
+        if (Number.isFinite(cid) && cid > 0) neededCatIds.add(cid);
+        const p = productById.get(pid);
+        if (!p || !Number.isFinite(sid)) continue;
+        const list = extrasBySub.get(sid) || [];
+        if (!list.some((x) => x.id === p.id)) list.push(p);
+        extrasBySub.set(sid, list);
+    }
+    let tree = [...(filteredTree || [])];
+    const presentNames = new Set(tree.map((c) => styleNameKey(c)).filter(Boolean));
+    for (const cid of neededCatIds) {
+        const src = catById.get(cid);
+        if (!src) continue;
+        const k = styleNameKey(src);
+        if (!k || presentNames.has(k)) continue;
+        tree.push(src);
+        presentNames.add(k);
+    }
+    tree = enrichResellerFilteredCatalogFromFullTree(fullTree, tree);
+    return tree.map((cat) => ({
+        ...cat,
+        subcategories: (cat.subcategories || []).map((sub) => {
+            const extra = extrasBySub.get(sub.id) || [];
+            if (!extra.length) return sub;
+            return { ...sub, products: mergeProductsForCatalog([...(sub.products || []), ...extra]) };
+        }),
+    }));
+}
+
 async function maybeHealResellerAllowedCategoryScope(query, resellerUserId, expanded) {
     if (!resellerUserId || !expanded?.needsHeal) return;
     const idMap = expanded.idMap || new Map();
@@ -659,5 +742,6 @@ module.exports = {
     enrichResellerFilteredCatalogFromFullTree,
     mergeCatalogStyleBranches,
     finalizeResellerStorefrontCatalogTree,
+    augmentResellerCatalogWithKumuduProducts,
     styleNameKey,
 };

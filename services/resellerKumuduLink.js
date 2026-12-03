@@ -13,6 +13,7 @@ const {
     parseAllowedCategoryMetals,
     expandResellerAllowedCategoryScope,
     resolveCanonicalWebCategoryId,
+    unionPublishedStylePeers,
 } = require('./resellerCatalogScope');
 const { parseCatalogMetalsArray, CATALOG_METAL_KEYS } = require('./catalogMetalFamily');
 const { productImageFileExists } = require('./productImagePaths');
@@ -2164,22 +2165,28 @@ async function grantCategoryToReseller(query, resellerUserId, catId, metalType) 
     );
     if (!rows[0]) return;
     const rawIds = rows[0].allowed_category_ids;
-    const ids = Array.isArray(rawIds)
+    let nextIds = Array.isArray(rawIds)
         ? rawIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
-        : null;
+        : [];
     let metals = parseAllowedCategoryMetals(rows[0].allowed_category_metals);
-    let changed = canonCatId !== catId;
-    let nextIds = ids;
-    if (ids) {
-        const expanded = await expandResellerAllowedCategoryScope(query, ids, metals);
-        nextIds = expanded.ids;
-        metals = expanded.metals;
-        if (expanded.needsHeal) changed = true;
-        if (!nextIds.includes(canonCatId)) {
-            nextIds = [...nextIds, canonCatId];
-            changed = true;
-        }
+    let changed = false;
+
+    const grantUnion = new Set(nextIds);
+    for (const id of [canonCatId, catId]) {
+        const n = parseInt(String(id), 10);
+        if (Number.isFinite(n) && n > 0) grantUnion.add(n);
     }
+    await unionPublishedStylePeers(query, grantUnion);
+    const expanded = await expandResellerAllowedCategoryScope(query, [...grantUnion], metals);
+    metals = expanded.metals;
+    const mergedIds = [...new Set([...(expanded.ids || []), ...grantUnion])].filter(
+        (n) => Number.isFinite(n) && n > 0,
+    );
+    if (mergedIds.length !== nextIds.length || mergedIds.some((id) => !nextIds.includes(id))) {
+        changed = true;
+    }
+    nextIds = mergedIds.sort((a, b) => a - b);
+
     const family = metalType ? classifyCatalogMetalFamily(metalType) : '';
     if (family && CATALOG_METAL_OK.has(family)) {
         const key = String(canonCatId);
@@ -2191,23 +2198,20 @@ async function grantCategoryToReseller(query, resellerUserId, catId, metalType) 
         await appendWebCategoryCatalogMetal(query, canonCatId, family);
     }
     if (!changed) return;
-    if (nextIds) {
-        await query(
-            `UPDATE users
-             SET allowed_category_ids = $2::int[],
-                 allowed_category_metals = $3::jsonb,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE id = $1`,
-            [resellerUserId, nextIds.map((id) => parseInt(String(id), 10)), JSON.stringify(metals)],
-        );
-    } else {
-        await query(
-            `UPDATE users
-             SET allowed_category_metals = $2::jsonb,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE id = $1`,
-            [resellerUserId, JSON.stringify(metals)],
-        );
+    await query(
+        `UPDATE users
+         SET allowed_category_ids = $2::int[],
+             allowed_category_metals = $3::jsonb,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [resellerUserId, nextIds, JSON.stringify(metals)],
+    );
+}
+
+async function grantCategoriesToReseller(query, resellerUserId, catIds, metalType) {
+    const list = [...new Set((catIds || []).map((n) => parseInt(String(n), 10)).filter((n) => n > 0))];
+    for (const id of list) {
+        await grantCategoryToReseller(query, resellerUserId, id, metalType);
     }
 }
 
@@ -2864,6 +2868,12 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
             visCat,
             mapped.metal_type || existing.metal_type,
         );
+        await grantCategoriesToReseller(
+            deps.query,
+            resellerUserId,
+            [visCat, existing.category_id, ensuredPlacement?.catId, placement?.category_id],
+            mapped.metal_type || existing.metal_type,
+        );
         const linkedShared =
             existing.submitted_by_user_id == null ||
             Number(existing.submitted_by_user_id) !== Number(resellerUserId);
@@ -2965,6 +2975,12 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
             await ensureSharedCatalogPublishedForProduct(
                 deps.query,
                 visCat,
+                mapped.metal_type || sharedRow.metal_type,
+            );
+            await grantCategoriesToReseller(
+                deps.query,
+                resellerUserId,
+                [visCat, sharedRow.category_id, ensuredPlacement?.catId, mapped._placement?.category_id],
                 mapped.metal_type || sharedRow.metal_type,
             );
             return {

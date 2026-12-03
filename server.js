@@ -183,6 +183,7 @@ const {
     unionPublishedStylePeers,
     mergeCatalogStyleBranches,
     finalizeResellerStorefrontCatalogTree,
+    augmentResellerCatalogWithKumuduProducts,
 } = require('./services/resellerCatalogScope');
 
 // Multer config for ERP sync: save images to public/uploads/web_products/ with barcode as filename
@@ -7414,6 +7415,12 @@ app.get('/api/catalog', async (req, res) => {
                     },
                 );
                 filtered = await finalizeResellerStorefrontCatalogTree(query, categories, filtered);
+                filtered = await augmentResellerCatalogWithKumuduProducts(
+                    query,
+                    catalogResellerId,
+                    categories,
+                    filtered,
+                );
                 scheduleReplaySkippedKumuduEvents(
                     {
                         query,
