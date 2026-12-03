@@ -1230,18 +1230,22 @@ async function findProductSyncRecord(query, resellerUserId, syncId) {
     return rows[0] || null;
 }
 
-async function loadResellerWebProductRow(query, resellerUserId, productId) {
+async function loadWebProductRowById(query, productId) {
     if (!productId) return null;
     const rows = await query(
         `SELECT wp.*, ws.name AS subcategory_name, wc.name AS style_name, ws.category_id
          FROM web_products wp
          LEFT JOIN web_subcategories ws ON ws.id = wp.subcategory_id
          LEFT JOIN web_categories wc ON wc.id = ws.category_id
-         WHERE wp.id = $1 AND wp.submitted_by_user_id = $2
+         WHERE wp.id = $1
          LIMIT 1`,
-        [productId, resellerUserId],
+        [productId],
     );
     return rows[0] || null;
+}
+
+async function loadResellerWebProductRow(query, resellerUserId, productId) {
+    return loadWebProductRowById(query, productId);
 }
 
 async function findProductForKumuduEdit(query, resellerUserId, record, mapped, familyId = null) {
@@ -1287,6 +1291,10 @@ async function findProductForKumuduEdit(query, resellerUserId, record, mapped, f
             { allowSubcategoryOnlyMatch: false, matchCatalogueIdentity: true },
         );
         if (hit) return { row: hit, product_sync_id: prodSync || null, syncRow: null };
+    }
+    const shared = await findSharedCatalogProduct(query, lookupMapped);
+    if (shared) {
+        return { row: shared, product_sync_id: prodSync || null, syncRow: null };
     }
     return null;
 }
@@ -2458,6 +2466,37 @@ async function patchExistingProduct(query, row, mapped, { uploadsDir, apiBase })
     return { updated: true, id: row.id, sku: row.sku };
 }
 
+/** Shared KC / ERP catalogue row by barcode or SKU (any owner — Kumudu links, does not fork). */
+async function findSharedCatalogProduct(query, mapped) {
+    const barcode = String(mapped.barcode || '').trim();
+    const barcodeSlug = barcode ? slugPart(barcode) : '';
+    const needles = new Set();
+    if (barcode) needles.add(barcode);
+    if (barcodeSlug) needles.add(barcodeSlug);
+    const composite = identityForCreate(mapped);
+    if (composite) needles.add(composite);
+    for (const needle of needles) {
+        const rows = await query(
+            `SELECT wp.*, ws.name AS subcategory_name, wc.name AS style_name, ws.category_id
+             FROM web_products wp
+             LEFT JOIN web_subcategories ws ON ws.id = wp.subcategory_id
+             LEFT JOIN web_categories wc ON wc.id = ws.category_id
+             WHERE (
+                   LOWER(TRIM(wp.sku)) = LOWER($1)
+                OR LOWER(REPLACE(TRIM(wp.sku), '_', '-')) = LOWER(REPLACE($1, '_', '-'))
+                OR LOWER(TRIM(COALESCE(wp.barcode, ''))) = LOWER($1)
+                OR LOWER(REPLACE(TRIM(COALESCE(wp.barcode, '')), '_', '-')) = LOWER(REPLACE($1, '_', '-'))
+               )
+               AND (wp.is_active IS NULL OR wp.is_active = true)
+             ORDER BY wp.updated_at DESC NULLS LAST
+             LIMIT 1`,
+            [needle],
+        );
+        if (rows[0]) return rows[0];
+    }
+    return null;
+}
+
 function identityForCreate(mapped) {
     const barcode = String(mapped.barcode || '').trim();
     if (barcode) return barcode;
@@ -2485,6 +2524,21 @@ async function createProductFromMapped(upsertDeps, resellerUserId, mapped) {
         [barcode],
     );
     if (taken[0] && Number(taken[0].submitted_by_user_id) !== Number(resellerUserId)) {
+        const owner = taken[0].submitted_by_user_id;
+        const isShared =
+            owner == null || Number(owner) !== Number(resellerUserId);
+        if (isShared) {
+            return {
+                created: false,
+                linkedShared: true,
+                id: taken[0].id,
+                sku: taken[0].sku,
+                prodSku: taken[0].sku,
+                style_code: mapped.style_code,
+                catId: mapped._placement?.category_id ?? null,
+                subId: mapped._placement?.subcategory_id ?? null,
+            };
+        }
         return {
             created: false,
             error: `SKU ${barcode} already exists on another catalogue — skipped so that shop is not overwritten`,
@@ -2705,13 +2759,13 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
                 return { action: 'skipped', error: 'Unknown product_sync_id', mapped, _record: record };
             }
             const rows = await deps.query(
-                `SELECT wp.*, ws.name AS subcategory_name, wc.name AS style_name
+                `SELECT wp.*, ws.name AS subcategory_name, wc.name AS style_name, ws.category_id
                  FROM web_products wp
                  LEFT JOIN web_subcategories ws ON ws.id = wp.subcategory_id
                  LEFT JOIN web_categories wc ON wc.id = ws.category_id
-                 WHERE wp.id = $1 AND wp.submitted_by_user_id = $2
+                 WHERE wp.id = $1
                  LIMIT 1`,
-                [pr.web_product_id, resellerUserId],
+                [pr.web_product_id],
             );
             const row = rows[0];
             if (!row) {
@@ -2746,7 +2800,10 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
             : endpoint === 'catalogue_creation'
               ? { allowSubcategoryOnlyMatch: true }
               : {};
-    const existing = await findExistingProduct(deps.query, resellerUserId, mapped, productLookupOpts);
+    let existing = await findExistingProduct(deps.query, resellerUserId, mapped, productLookupOpts);
+    if (!existing && (endpoint === 'product_creation' || endpoint === 'product_edit' || endpoint === 'stock')) {
+        existing = await findSharedCatalogProduct(deps.query, mapped);
+    }
     if (existing) {
         let ensuredPlacement = null;
         if (mapped.style_code || mapped.sku) {
@@ -2799,15 +2856,20 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
             visCat,
             mapped.metal_type || existing.metal_type,
         );
+        const linkedShared =
+            existing.submitted_by_user_id == null ||
+            Number(existing.submitted_by_user_id) !== Number(resellerUserId);
+        const visCat2 = ensuredPlacement?.catId ?? placement?.category_id ?? existing.category_id;
         return {
-            action: 'updated',
+            action: linkedShared ? 'linked_shared' : 'updated',
             ...patch,
             sku: newStem || patch.sku,
             prodSku: newStem || patch.sku,
-            catId: visCat,
+            catId: visCat2,
             subId: ensuredPlacement?.subId ?? placement?.subcategory_id ?? existing.subcategory_id,
             placement,
             mapped,
+            id: existing.id,
         };
     }
 
@@ -2855,6 +2917,60 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
     const createdCat = created.catId ?? mapped._placement?.category_id ?? placement?.category_id ?? null;
     if (created.catId) {
         await grantCategoryToReseller(deps.query, resellerUserId, created.catId, mapped.metal_type);
+    }
+    if (!created.created && created.linkedShared && created.id) {
+        const sharedRow = await loadWebProductRowById(deps.query, created.id);
+        if (sharedRow) {
+            let ensuredPlacement = null;
+            if (mapped.style_code || mapped.sku) {
+                ensuredPlacement = await ensureStyleAndSku(deps.query, {
+                    style_code: mapped.style_code || sharedRow.style_name,
+                    sku: mapped.sku || sharedRow.subcategory_name,
+                    metal_type: mapped.metal_type || sharedRow.metal_type,
+                });
+                if (ensuredPlacement.catId) {
+                    await grantCategoryToReseller(
+                        deps.query,
+                        resellerUserId,
+                        ensuredPlacement.catId,
+                        mapped.metal_type || sharedRow.metal_type,
+                    );
+                }
+                if (ensuredPlacement.subId && ensuredPlacement.subId !== sharedRow.subcategory_id) {
+                    await deps.query(
+                        `UPDATE web_products SET subcategory_id = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                        [sharedRow.id, ensuredPlacement.subId],
+                    );
+                }
+                mapped._placement = {
+                    ...(mapped._placement || {}),
+                    category_id: ensuredPlacement.catId,
+                    subcategory_id: ensuredPlacement.subId,
+                };
+            }
+            const patch = await patchExistingProduct(deps.query, sharedRow, mapped, {
+                uploadsDir: deps.uploadsWebProductsDir,
+                apiBase: deps.getPublicApiBaseUrl(),
+            });
+            const visCat =
+                ensuredPlacement?.catId ?? mapped._placement?.category_id ?? sharedRow.category_id;
+            await ensureSharedCatalogPublishedForProduct(
+                deps.query,
+                visCat,
+                mapped.metal_type || sharedRow.metal_type,
+            );
+            return {
+                action: 'linked_shared',
+                ...patch,
+                id: sharedRow.id,
+                sku: sharedRow.sku,
+                prodSku: sharedRow.sku,
+                catId: visCat,
+                subId: ensuredPlacement?.subId ?? sharedRow.subcategory_id,
+                mapped,
+                _record: record,
+            };
+        }
     }
     if (!created.created) {
         return { action: 'skipped', error: created.error, reason: created.error, ...created, mapped, _record: record };
