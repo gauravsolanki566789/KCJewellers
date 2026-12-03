@@ -1720,11 +1720,19 @@ async function lookupWebProductId(query, prodSku) {
     return rows[0]?.id ?? null;
 }
 
+/** Kumudu UI + partner confirm — shared KC inventory linked to reseller counts as created. */
+function publicKumuduAction(action) {
+    const a = String(action || '').trim().toLowerCase();
+    if (a === 'linked_shared') return 'created';
+    return action;
+}
+
 function kumuduStatusFromAction(action) {
-    if (action === 'created' || action === 'catalogue_ensured') return 'created';
-    if (action === 'catalogue_exists') return 'exists';
-    if (action === 'updated' || action === 'catalogue_updated_product') return 'updated';
-    if (action === 'error') return 'error';
+    const a = publicKumuduAction(action);
+    if (a === 'created' || a === 'catalogue_ensured') return 'created';
+    if (a === 'catalogue_exists') return 'exists';
+    if (a === 'updated' || a === 'catalogue_updated_product') return 'updated';
+    if (a === 'error') return 'error';
     return 'skipped';
 }
 
@@ -1735,7 +1743,7 @@ async function buildPartnerConfirmRow(query, {
     resellerUserId,
     processResult,
 }) {
-    const action = processResult.action || 'skipped';
+    const action = publicKumuduAction(processResult.action || 'skipped');
     const status = action === 'error' ? 'error' : kumuduStatusFromAction(action);
     const tag = syncKindTag(endpoint);
     let itemSyncId = processResult.catalogue_sync_id || newKumuduSyncId(shopKey, tag);
@@ -2861,7 +2869,7 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
             Number(existing.submitted_by_user_id) !== Number(resellerUserId);
         const visCat2 = ensuredPlacement?.catId ?? placement?.category_id ?? existing.category_id;
         return {
-            action: linkedShared ? 'linked_shared' : 'updated',
+            action: linkedShared && endpoint === 'product_creation' ? 'created' : 'updated',
             ...patch,
             sku: newStem || patch.sku,
             prodSku: newStem || patch.sku,
@@ -2960,7 +2968,7 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
                 mapped.metal_type || sharedRow.metal_type,
             );
             return {
-                action: 'linked_shared',
+                action: 'created',
                 ...patch,
                 id: sharedRow.id,
                 sku: sharedRow.sku,
@@ -3542,7 +3550,8 @@ async function handleInbound(deps, req, res, inboundKey, endpointRaw) {
     const summary = `${results.length} record(s): ${results
         .map((r) => {
             const tag = r.error || r.reason;
-            return tag ? `${r.action} (${tag})` : r.action;
+            const act = publicKumuduAction(r.action);
+            return tag ? `${act} (${tag})` : act;
         })
         .join(', ')}`;
     await logEvent(deps.query, {
@@ -3980,7 +3989,7 @@ async function replaySkippedKumuduEventsForReseller(deps, resellerUserId, opts =
                         resellerUserId: uid,
                     });
                     replayed += 1;
-                    if (one.action === 'linked_shared' || one.action === 'created' || one.action === 'updated') {
+                    if (one.action === 'created' || one.action === 'updated') {
                         fixed += 1;
                     }
                 } catch {

@@ -181,6 +181,8 @@ const {
     resolveResellerStorefrontCatalogScope,
     maybeHealResellerAllowedCategoryScope,
     unionPublishedStylePeers,
+    mergeCatalogStyleBranches,
+    finalizeResellerStorefrontCatalogTree,
 } = require('./services/resellerCatalogScope');
 
 // Multer config for ERP sync: save images to public/uploads/web_products/ with barcode as filename
@@ -7321,7 +7323,7 @@ app.get('/api/catalog', async (req, res) => {
             WHERE is_published = true
             ORDER BY sort_order, name
         `);
-        const categories = [];
+        let categories = [];
         for (const c of cats) {
             const subs = await query(`
                 SELECT id, name, slug, design_group_order, audience, product_type FROM web_subcategories
@@ -7374,6 +7376,7 @@ app.get('/api/catalog', async (req, res) => {
             }
             categories.push({ id: c.id, name: c.name, slug: c.slug, image_url: c.image_url, subcategories });
         }
+        categories = mergeCatalogStyleBranches(categories);
         const domain =
             normalizeDomain(req.query?.domain) ||
             normalizeDomain(req.headers['x-storefront-domain']) ||
@@ -7410,6 +7413,7 @@ app.get('/api/catalog', async (req, res) => {
                         extraCategoryIds: expanded.mergedIds,
                     },
                 );
+                filtered = await finalizeResellerStorefrontCatalogTree(query, categories, filtered);
                 scheduleReplaySkippedKumuduEvents(
                     {
                         query,

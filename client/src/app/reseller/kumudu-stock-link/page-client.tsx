@@ -1090,7 +1090,9 @@ export default function KumuduStockLinkPageClient() {
                     </button>
                   </div>
                   {ev.summary ? (
-                    <p className="mt-0.5 text-xs text-[var(--color-jewelry-black,#1a1814)]/60">{ev.summary}</p>
+                    <p className="mt-0.5 text-xs text-[var(--color-jewelry-black,#1a1814)]/60">
+                      {ev.summary.replace(/linked_shared/gi, 'created')}
+                    </p>
                   ) : null}
                   <p className="mt-0.5 text-[10px] text-[var(--color-jewelry-black,#1a1814)]/40">
                     {new Date(ev.created_at).toLocaleString()}

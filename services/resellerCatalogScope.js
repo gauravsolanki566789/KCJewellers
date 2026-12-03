@@ -39,7 +39,9 @@ function normCatalogKey(s) {
     return String(s || '')
         .trim()
         .toLowerCase()
-        .replace(/\s+/g, ' ');
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 function subMergeKey(sub) {
@@ -562,6 +564,63 @@ async function resolveResellerStorefrontCatalogScope(
     return { ...expanded, needsHeal, mergedIds };
 }
 
+async function finalizeResellerStorefrontCatalogTree(query, fullTree, filteredTree) {
+    let tree = enrichResellerFilteredCatalogFromFullTree(fullTree, filteredTree);
+    const out = [];
+    for (const cat of tree) {
+        const nameKey = styleNameKey(cat);
+        if (!nameKey) {
+            out.push(cat);
+            continue;
+        }
+        let peerRows = [];
+        try {
+            peerRows = await query(
+                `
+                SELECT wc.id, COUNT(ws.id)::int AS sub_count
+                FROM web_categories wc
+                LEFT JOIN web_subcategories ws ON ws.category_id = wc.id
+                WHERE COALESCE(wc.is_published, false) = true
+                  AND LOWER(
+                    TRIM(
+                      REGEXP_REPLACE(REGEXP_REPLACE(TRIM(wc.name), '[^a-zA-Z0-9]+', ' ', 'g'), '\\s+', ' ', 'g')
+                    )
+                  ) = $1
+                GROUP BY wc.id
+                ORDER BY sub_count DESC, wc.id ASC
+                `,
+                [nameKey],
+            );
+        } catch {
+            peerRows = [];
+        }
+        const peers = [];
+        const seenIds = new Set();
+        for (const row of peerRows) {
+            const id = parseInt(String(row.id), 10);
+            if (!Number.isFinite(id) || seenIds.has(id)) continue;
+            seenIds.add(id);
+            const hit = (fullTree || []).find((c) => c.id === id);
+            if (hit) peers.push(hit);
+        }
+        if (!peers.some((p) => p.id === cat.id)) peers.push(cat);
+        if (!peers.length) {
+            out.push(cat);
+            continue;
+        }
+        const merged = mergeCatalogStyleBranches(peers);
+        const best =
+            merged.sort(
+                (a, b) =>
+                    (b.subcategories?.length || 0) - (a.subcategories?.length || 0) ||
+                    (b.subcategories?.reduce((n, s) => n + (s.products?.length || 0), 0) || 0) -
+                        (a.subcategories?.reduce((n, s) => n + (s.products?.length || 0), 0) || 0),
+            )[0] || cat;
+        out.push(best);
+    }
+    return out;
+}
+
 async function maybeHealResellerAllowedCategoryScope(query, resellerUserId, expanded) {
     if (!resellerUserId || !expanded?.needsHeal) return;
     const idMap = expanded.idMap || new Map();
@@ -599,4 +658,6 @@ module.exports = {
     unionPublishedStylePeers,
     enrichResellerFilteredCatalogFromFullTree,
     mergeCatalogStyleBranches,
+    finalizeResellerStorefrontCatalogTree,
+    styleNameKey,
 };
