@@ -92,12 +92,18 @@ export const fetchCatalogJson = cache(async function fetchCatalogJson(
   storefrontDomain?: string | null,
 ): Promise<ApiCatalogCategory[]> {
   const api = getApiUrlForServer();
-  const q =
-    storefrontDomain?.trim()
-      ? `?domain=${encodeURIComponent(storefrontDomain.trim().toLowerCase())}`
-      : "";
+  const vanity = Boolean(storefrontDomain?.trim());
+  const q = vanity
+    ? `?domain=${encodeURIComponent(storefrontDomain!.trim().toLowerCase())}`
+    : "";
+  const fetchOpts: RequestInit = vanity
+    ? FETCH_OPTS
+    : {
+        headers: storefrontServerFetchHeaders(),
+        cache: "no-store",
+      };
   try {
-    const res = await fetch(`${api}/api/catalog${q}`, FETCH_OPTS);
+    const res = await fetch(`${api}/api/catalog${q}`, fetchOpts);
     if (!res.ok) return [];
     const data = (await res.json()) as { categories?: ApiCatalogCategory[] };
     return Array.isArray(data.categories) ? data.categories : [];

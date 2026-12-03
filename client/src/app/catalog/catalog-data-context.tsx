@@ -110,18 +110,24 @@ export function CatalogDataProvider({
 
   const categories = useMemo(() => {
     if (!tierReady) return rawCategories;
-    if (customerTier === CUSTOMER_TIER.RESELLER) {
+    /** Main KC host (kcjewellers.co.in): always show the full shared catalogue including Kumudu/reseller stock. */
+    if (!customDomainHost) return rawCategories;
+    const allowedIds =
+      hostAllowedCategoryIds?.length
+        ? hostAllowedCategoryIds
+        : customerTier === CUSTOMER_TIER.RESELLER
+          ? wholesaleUser?.allowed_category_ids ?? null
+          : null;
+    const allowedMetals =
+      hostAllowedCategoryMetals ??
+      (customerTier === CUSTOMER_TIER.RESELLER
+        ? wholesaleUser?.allowed_category_metals
+        : undefined);
+    if (allowedIds?.length) {
       return filterCatalogForResellerScope(
         rawCategories,
-        wholesaleUser?.allowed_category_ids ?? null,
-        wholesaleUser?.allowed_category_metals,
-      ) as CatalogTreeCategory[];
-    }
-    if (customDomainHost && hostAllowedCategoryIds?.length) {
-      return filterCatalogForResellerScope(
-        rawCategories,
-        hostAllowedCategoryIds,
-        hostAllowedCategoryMetals,
+        allowedIds,
+        allowedMetals,
       ) as CatalogTreeCategory[];
     }
     return rawCategories;
