@@ -96,12 +96,10 @@ export const fetchCatalogJson = cache(async function fetchCatalogJson(
   const q = vanity
     ? `?domain=${encodeURIComponent(storefrontDomain!.trim().toLowerCase())}`
     : "";
-  const fetchOpts: RequestInit = vanity
-    ? FETCH_OPTS
-    : {
-        headers: storefrontServerFetchHeaders(),
-        cache: "no-store",
-      };
+  const fetchOpts: RequestInit = {
+    headers: storefrontServerFetchHeaders(),
+    cache: "no-store",
+  };
   try {
     const res = await fetch(`${api}/api/catalog${q}`, fetchOpts);
     if (!res.ok) return [];

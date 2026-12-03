@@ -184,6 +184,8 @@ const {
     mergeCatalogStyleBranches,
     finalizeResellerStorefrontCatalogTree,
     augmentResellerCatalogWithKumuduProducts,
+    buildResellerStorefrontCatalogFromMainTree,
+    graftResellerCatalogProductsFromMainTree,
 } = require('./services/resellerCatalogScope');
 
 // Multer config for ERP sync: save images to public/uploads/web_products/ with barcode as filename
@@ -7403,7 +7405,7 @@ app.get('/api/catalog', async (req, res) => {
                             .filter((n) => Number.isFinite(n) && n > 0),
                     ),
                 ];
-                filtered = filterCatalogForResellerScope(
+                filtered = buildResellerStorefrontCatalogFromMainTree(
                     categories,
                     catalogAllowIds,
                     expanded.metals,
@@ -7415,6 +7417,7 @@ app.get('/api/catalog', async (req, res) => {
                     },
                 );
                 filtered = await finalizeResellerStorefrontCatalogTree(query, categories, filtered);
+                filtered = graftResellerCatalogProductsFromMainTree(categories, filtered);
                 filtered = await augmentResellerCatalogWithKumuduProducts(
                     query,
                     catalogResellerId,
@@ -7446,6 +7449,9 @@ app.get('/api/catalog', async (req, res) => {
                     }
                 }
             }
+        }
+        if (catalogResellerId) {
+            res.setHeader('Cache-Control', 'no-store, max-age=0');
         }
         res.json({ categories: filtered });
     } catch (error) {

@@ -44,8 +44,21 @@ function normCatalogKey(s) {
         .trim();
 }
 
+function normSubcategoryLabel(name) {
+    let n = normCatalogKey(name);
+    n = n.replace(/\s+\d+$/, '').trim();
+    return n;
+}
+
+function subCatalogKey(cat, sub) {
+    const style = styleNameKey(cat);
+    const subLabel = normSubcategoryLabel(sub?.name) || normCatalogKey(sub?.slug);
+    if (style && subLabel) return `${style}::${subLabel}`;
+    return subMergeKey(sub);
+}
+
 function subMergeKey(sub) {
-    const name = normCatalogKey(sub?.name);
+    const name = normSubcategoryLabel(sub?.name);
     if (name) return `name:${name}`;
     const slug = normCatalogKey(sub?.slug);
     if (slug) return `slug:${slug}`;
@@ -263,6 +276,101 @@ function categoryHasMetalInScope(categoryId, metalKey, allowedIds, allowedCatego
  *   client metal tabs filter products like on the main KC host. B2B tooling omits this flag.
  *   matchSlugs/matchNames resolve Kumudu fork category ids to the shared KC style row (same slug/name).
  */
+/**
+ * Storefront whitelist: same styles/subs/products as KC main tree, only allowed styles visible.
+ */
+function buildResellerStorefrontCatalogFromMainTree(
+    fullTree,
+    allowedCategoryIds,
+    allowedCategoryMetals,
+    opts = {},
+) {
+    const ids = Array.isArray(allowedCategoryIds)
+        ? allowedCategoryIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+    if (!ids.length) return fullTree;
+
+    const categoryIdsOnly = !!opts.categoryIdsOnly;
+    const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals);
+    const idSet = new Set(ids);
+    if (Array.isArray(opts.extraCategoryIds)) {
+        for (const raw of opts.extraCategoryIds) {
+            const n = parseInt(String(raw), 10);
+            if (Number.isFinite(n) && n > 0) idSet.add(n);
+        }
+    }
+    const slugSet = new Set(
+        (Array.isArray(opts.matchSlugs) ? opts.matchSlugs : []).map((s) => normCatalogKey(s)).filter(Boolean),
+    );
+    const nameSet = new Set(
+        (Array.isArray(opts.matchNames) ? opts.matchNames : []).map((s) => normCatalogKey(s)).filter(Boolean),
+    );
+
+    const seed = (fullTree || []).filter((cat) => categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet));
+    const pool = expandResellerStyleSiblings(fullTree, seed);
+    let allowedCats = mergeCatalogStyleBranches(pool.length ? pool : seed);
+    allowedCats = enrichResellerFilteredCatalogFromFullTree(fullTree, allowedCats);
+    allowedCats = graftResellerCatalogProductsFromMainTree(fullTree, allowedCats);
+
+    const seen = new Set();
+    const deduped = [];
+    for (const cat of allowedCats) {
+        const k = styleNameKey(cat) || `id:${cat.id}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        deduped.push(cat);
+    }
+
+    return deduped
+        .map((cat) => {
+            const metalSet = metalsAllowedForCategory(cat.id, metalsMap);
+            if (!metalSet || categoryIdsOnly) return cat;
+            const subcategories = (cat.subcategories || [])
+                .map((sub) => {
+                    const products = (sub.products || []).filter((p) =>
+                        productAllowedInCategoryMetalScope(p.metal_type, metalSet),
+                    );
+                    return { ...sub, products };
+                })
+                .filter((sub) => (sub.products?.length ?? 0) > 0);
+            return { ...cat, subcategories };
+        })
+        .filter((cat) => (cat.subcategories?.length ?? 0) > 0);
+}
+
+/** JP must show every product KC has for the same style + SKU line (different category forks). */
+function graftResellerCatalogProductsFromMainTree(mainTree, resellerTree) {
+    const subsByKey = new Map();
+    for (const cat of mainTree || []) {
+        for (const sub of cat.subcategories || []) {
+            const k = subCatalogKey(cat, sub);
+            const cur = subsByKey.get(k);
+            const n = sub.products?.length || 0;
+            const curN = cur?.products?.length || 0;
+            if (!cur || n > curN) {
+                subsByKey.set(k, sub);
+            }
+        }
+    }
+    return (resellerTree || []).map((cat) => ({
+        ...cat,
+        subcategories: (cat.subcategories || []).map((sub) => {
+            const k = subCatalogKey(cat, sub);
+            const rich = subsByKey.get(k);
+            if (!rich) return sub;
+            const products = mergeProductsForCatalog([...(sub.products || []), ...(rich.products || [])]);
+            const pick = (sub.products?.length || 0) >= (rich.products?.length || 0) ? sub : rich;
+            return {
+                ...pick,
+                id: sub.id,
+                slug: sub.slug || rich.slug,
+                name: sub.name || rich.name,
+                products,
+            };
+        }),
+    }));
+}
+
 function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCategoryMetals, opts = {}) {
     const ids = Array.isArray(allowedCategoryIds)
         ? allowedCategoryIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
@@ -297,6 +405,7 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
             allowedCats.push(cat);
         }
         allowedCats = enrichResellerFilteredCatalogFromFullTree(categories, allowedCats);
+        allowedCats = graftResellerCatalogProductsFromMainTree(categories, allowedCats);
     }
 
     return allowedCats
@@ -632,7 +741,7 @@ async function finalizeResellerStorefrontCatalogTree(query, fullTree, filteredTr
             )[0] || cat;
         out.push(best);
     }
-    return out;
+    return graftResellerCatalogProductsFromMainTree(fullTree, out);
 }
 
 /**
@@ -694,6 +803,7 @@ async function augmentResellerCatalogWithKumuduProducts(query, resellerUserId, f
         presentNames.add(k);
     }
     tree = enrichResellerFilteredCatalogFromFullTree(fullTree, tree);
+    tree = graftResellerCatalogProductsFromMainTree(fullTree, tree);
     return tree.map((cat) => ({
         ...cat,
         subcategories: (cat.subcategories || []).map((sub) => {
@@ -743,5 +853,7 @@ module.exports = {
     mergeCatalogStyleBranches,
     finalizeResellerStorefrontCatalogTree,
     augmentResellerCatalogWithKumuduProducts,
+    buildResellerStorefrontCatalogFromMainTree,
+    graftResellerCatalogProductsFromMainTree,
     styleNameKey,
 };
