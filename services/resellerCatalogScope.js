@@ -123,13 +123,75 @@ function mergeCatalogStyleBranches(categories) {
     return merged;
 }
 
+function styleNameKey(cat) {
+    return normCatalogKey(cat?.name);
+}
+
+function styleSlugKey(cat) {
+    return normCatalogKey(cat?.slug);
+}
+
 function categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet) {
     if (idSet.has(cat.id)) return true;
-    const slug = normCatalogKey(cat.slug);
-    const name = normCatalogKey(cat.name);
+    const slug = styleSlugKey(cat);
+    const name = styleNameKey(cat);
     if (slug && slugSet.has(slug)) return true;
     if (name && nameSet.has(name)) return true;
     return false;
+}
+
+/** Pull every published fork that shares the same style name/slug as an allowed row (KC full tree + Kumudu fork). */
+function expandResellerStyleSiblings(allCategories, seedCategories) {
+    const nameSet = new Set();
+    const slugSet = new Set();
+    for (const cat of seedCategories || []) {
+        const n = styleNameKey(cat);
+        const s = styleSlugKey(cat);
+        if (n) nameSet.add(n);
+        if (s) slugSet.add(s);
+    }
+    if (!nameSet.size && !slugSet.size) return seedCategories || [];
+    return (allCategories || []).filter((cat) => {
+        const n = styleNameKey(cat);
+        const s = styleSlugKey(cat);
+        return (n && nameSet.has(n)) || (s && slugSet.has(s));
+    });
+}
+
+/**
+ * Every published web_categories row that shares a name or slug with an granted id
+ * (admin UI + Kumudu often point at a thin fork while KC keeps the full style).
+ */
+async function unionPublishedStylePeers(query, idSet) {
+    const ids = [...(idSet || [])]
+        .map((n) => parseInt(String(n), 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    if (!ids.length) return;
+    const labels = await query(
+        `SELECT DISTINCT LOWER(TRIM(name)) AS name, LOWER(TRIM(slug)) AS slug
+         FROM web_categories
+         WHERE id = ANY($1::int[])`,
+        [ids],
+    );
+    const names = [...new Set(labels.map((r) => r.name).filter(Boolean))];
+    const slugs = [...new Set(labels.map((r) => r.slug).filter(Boolean))];
+    if (!names.length && !slugs.length) return;
+    const peers = await query(
+        `
+        SELECT id
+        FROM web_categories
+        WHERE COALESCE(is_published, false) = true
+          AND (
+            (CARDINALITY($1::text[]) > 0 AND LOWER(TRIM(name)) = ANY($1::text[]))
+            OR (CARDINALITY($2::text[]) > 0 AND LOWER(TRIM(slug)) = ANY($2::text[]))
+          )
+        `,
+        [names, slugs],
+    );
+    for (const row of peers) {
+        const id = parseInt(String(row.id), 10);
+        if (Number.isFinite(id) && id > 0) idSet.add(id);
+    }
 }
 
 function categoryHasMetalInScope(categoryId, metalKey, allowedIds, allowedCategoryMetals) {
@@ -160,6 +222,12 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
     const categoryIdsOnly = !!opts.categoryIdsOnly;
     const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals);
     const idSet = new Set(ids);
+    if (Array.isArray(opts.extraCategoryIds)) {
+        for (const raw of opts.extraCategoryIds) {
+            const n = parseInt(String(raw), 10);
+            if (Number.isFinite(n) && n > 0) idSet.add(n);
+        }
+    }
     const slugSet = new Set(
         (Array.isArray(opts.matchSlugs) ? opts.matchSlugs : []).map((s) => normCatalogKey(s)).filter(Boolean),
     );
@@ -167,9 +235,9 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
         (Array.isArray(opts.matchNames) ? opts.matchNames : []).map((s) => normCatalogKey(s)).filter(Boolean),
     );
 
-    const allowedCats = mergeCatalogStyleBranches(
-        categories.filter((cat) => categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet)),
-    );
+    const seed = categories.filter((cat) => categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet));
+    const pool = expandResellerStyleSiblings(categories, seed);
+    const allowedCats = mergeCatalogStyleBranches(pool.length ? pool : seed);
 
     return allowedCats
         .map((cat) => {
@@ -423,6 +491,7 @@ async function resolveResellerStorefrontCatalogScope(
             /* ignore */
         }
     }
+    await unionPublishedStylePeers(query, union);
     const mergedIds = [...union].sort((a, b) => a - b);
     const expanded = await expandResellerAllowedCategoryScope(query, mergedIds, allowedCategoryMetals);
     const storedSorted = [...ids].sort((a, b) => a - b);
@@ -469,4 +538,5 @@ module.exports = {
     resolveCanonicalWebCategoryId,
     maybeHealResellerAllowedCategoryScope,
     remapAllowedCategoryMetals,
+    unionPublishedStylePeers,
 };

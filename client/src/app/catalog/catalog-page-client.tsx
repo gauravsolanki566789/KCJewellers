@@ -687,6 +687,38 @@ export default function CatalogPageClient() {
     selectedProductType,
   ])
 
+  /**
+   * Reseller vanity hosts: sidebar lists every granted SKU line (like KC), even if the current
+   * metal tab has zero items yet — fixes AIR COLLECTION showing only Kumudu-synced subs.
+   */
+  const navCategories = useMemo(() => {
+    if (!customDomainHost) return filteredCategories
+    let tree = categories
+      .map((cat) => ({
+        ...cat,
+        subcategories: cat.subcategories.map((sub) => ({
+          ...sub,
+          products: sub.products.filter((p) => productMatchesMetal(p, selectedMetal)),
+        })),
+      }))
+      .filter((cat) => cat.subcategories.length > 0)
+    if (
+      showRetailBrowse &&
+      (selectedShopFor !== 'all' || selectedProductType !== 'all')
+    ) {
+      tree = filterCatalogTreeByRetail(tree, selectedShopFor, selectedProductType)
+    }
+    return tree
+  }, [
+    categories,
+    customDomainHost,
+    filteredCategories,
+    selectedMetal,
+    showRetailBrowse,
+    selectedShopFor,
+    selectedProductType,
+  ])
+
   /** User tapped a metal tab — update selection + URL (must not be overwritten by path metal). */
   const handleMetalTabClick = useCallback(
     (key: MetalKey) => {
@@ -828,8 +860,11 @@ export default function CatalogPageClient() {
   ])
 
   const activeStyle = useMemo(
-    () => filteredCategories.find((c) => c.id === activeStyleId) ?? null,
-    [filteredCategories, activeStyleId],
+    () =>
+      (customDomainHost ? categories : filteredCategories).find((c) => c.id === activeStyleId) ??
+      filteredCategories.find((c) => c.id === activeStyleId) ??
+      null,
+    [categories, customDomainHost, filteredCategories, activeStyleId],
   )
 
   const activeSku = useMemo(
@@ -1712,9 +1747,9 @@ export default function CatalogPageClient() {
               ref={mobileStyleStripRef}
               className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide kc-scroll-contain"
             >
-              {filteredCategories.length === 0 ? (
+              {navCategories.length === 0 ? (
                 <p className="text-slate-500 text-sm py-2">No {METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal} styles</p>
-              ) : filteredCategories.map((cat) => {
+              ) : navCategories.map((cat) => {
                 const styleScopeIds = collectFilteredIdsForStyle(filteredCategories, cat.id)
                 const sn = styleScopeIds.filter((id) => selectedProductIds.includes(id)).length
                 const allStyle = styleScopeIds.length > 0 && sn === styleScopeIds.length
@@ -1867,14 +1902,14 @@ export default function CatalogPageClient() {
                   <span className="text-[10px] font-medium uppercase text-slate-600">Select</span>
                 </div>
               )}
-              {filteredCategories.length === 0 ? (
+              {navCategories.length === 0 ? (
                 <p className="text-slate-500 text-sm px-2 py-4">
                   {showRetailBrowse && selectedShopFor !== 'all'
                     ? 'No collections match this shop-for filter. Try All, another type, or ask admin to tag SKUs in Retail tags.'
                     : `No ${METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal} styles`}
                 </p>
               ) : (
-                filteredCategories.map((cat) => {
+                navCategories.map((cat) => {
                   const isExpanded =
                     activeStyleId === cat.id &&
                     !(styleNavSubmenuCollapsed && cat.subcategories.length > 0)

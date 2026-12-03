@@ -3918,8 +3918,12 @@ function kumuduEventLikelyNeedsReplay(row) {
     const summary = String(row?.summary || '').toLowerCase();
     const result = row?.result && typeof row.result === 'object' ? row.result : {};
     const blob = `${summary} ${JSON.stringify(result)}`.toLowerCase();
+    if (blob.includes('linked_shared')) return false;
     if (blob.includes('already exists on another catalogue')) return true;
     if (summary.includes('skipped') && blob.includes('already exists')) return true;
+    if (summary.includes('skipped') && (blob.includes('no_image') || blob.includes('not in the catalogue'))) {
+        return true;
+    }
     return false;
 }
 
@@ -3939,7 +3943,7 @@ async function replaySkippedKumuduEventsForReseller(deps, resellerUserId, opts =
         return { skipped: true, reason: 'in_flight' };
     }
     kumuduReplayState.set(`${debKey}:running`, true);
-    const recordBudget = Math.min(Math.max(parseInt(String(opts.limit || 80), 10) || 80, 1), 150);
+    const recordBudget = Math.min(Math.max(parseInt(String(opts.limit || 120), 10) || 120, 1), 250);
     let replayed = 0;
     let fixed = 0;
     try {

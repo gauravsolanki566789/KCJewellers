@@ -180,6 +180,7 @@ const {
     expandResellerAllowedCategoryScope,
     resolveResellerStorefrontCatalogScope,
     maybeHealResellerAllowedCategoryScope,
+    unionPublishedStylePeers,
 } = require('./services/resellerCatalogScope');
 
 // Multer config for ERP sync: save images to public/uploads/web_products/ with barcode as filename
@@ -4928,7 +4929,16 @@ app.put('/api/admin/users/:id', isAdminStrict, async (req, res) => {
         if (allowed_category_ids !== undefined) {
             let ids = allowed_category_ids;
             if (!Array.isArray(ids)) ids = [];
-            const ints = [...new Set(ids.map((x) => parseInt(String(x), 10)).filter((n) => !Number.isNaN(n)))];
+            let ints = [...new Set(ids.map((x) => parseInt(String(x), 10)).filter((n) => !Number.isNaN(n)))];
+            if (ints.length) {
+                const peerUnion = new Set(ints);
+                await unionPublishedStylePeers(query, peerUnion);
+                const metalsDraft = parseAllowedCategoryMetals(req.body.allowed_category_metals);
+                const expanded = await expandResellerAllowedCategoryScope(query, [...peerUnion], metalsDraft);
+                ints = expanded.ids?.length
+                    ? [...new Set(expanded.ids)]
+                    : [...peerUnion].sort((a, b) => a - b);
+            }
             updates.push(`allowed_category_ids = $${paramIndex++}`);
             params.push(ints.length ? ints : null);
         }
@@ -7382,14 +7392,22 @@ app.get('/api/catalog', async (req, res) => {
                     reseller?.allowed_category_metals,
                 );
                 await maybeHealResellerAllowedCategoryScope(query, reseller.id, expanded);
+                const catalogAllowIds = [
+                    ...new Set(
+                        [...(expanded.ids || []), ...(expanded.mergedIds || [])]
+                            .map((n) => parseInt(String(n), 10))
+                            .filter((n) => Number.isFinite(n) && n > 0),
+                    ),
+                ];
                 filtered = filterCatalogForResellerScope(
                     categories,
-                    expanded.ids,
+                    catalogAllowIds,
                     expanded.metals,
                     {
                         categoryIdsOnly: true,
                         matchSlugs: expanded.matchSlugs,
                         matchNames: expanded.matchNames,
+                        extraCategoryIds: expanded.mergedIds,
                     },
                 );
                 scheduleReplaySkippedKumuduEvents(
