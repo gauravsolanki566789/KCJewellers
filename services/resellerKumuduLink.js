@@ -2408,7 +2408,9 @@ async function patchExistingProduct(query, row, mapped, { uploadsDir, apiBase })
     if (mapped.make_to_order_only != null) push('make_to_order_only', !!mapped.make_to_order_only);
 
     const active = parseStatusActive(mapped.status);
-    if (active != null) push('is_active', active);
+    if (active === false) push('is_active', false);
+    else if (active === true) push('is_active', true);
+    else push('is_active', true);
 
     const img = mapped.image_url
         ? resolveImageValue(mapped.image_url, row.sku, uploadsDir, apiBase, '')
@@ -2619,6 +2621,12 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
             });
         }
 
+        await ensureSharedCatalogPublishedForProduct(
+            deps.query,
+            mapped._placement?.category_id ?? existing.category_id,
+            mapped.metal_type || existing.metal_type,
+        );
+
         return {
             action: 'updated',
             ...patch,
@@ -2776,12 +2784,18 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
             );
         }
         const placement = mapped._placement || null;
+        const visCat = ensuredPlacement?.catId ?? placement?.category_id ?? existing.category_id;
+        await ensureSharedCatalogPublishedForProduct(
+            deps.query,
+            visCat,
+            mapped.metal_type || existing.metal_type,
+        );
         return {
             action: 'updated',
             ...patch,
             sku: newStem || patch.sku,
             prodSku: newStem || patch.sku,
-            catId: ensuredPlacement?.catId ?? placement?.category_id ?? existing.category_id,
+            catId: visCat,
             subId: ensuredPlacement?.subId ?? placement?.subcategory_id ?? existing.subcategory_id,
             placement,
             mapped,
@@ -2828,13 +2842,17 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
         resellerUserId,
         mapped,
     );
+    const placement = mapped._placement || null;
+    const createdCat = created.catId ?? mapped._placement?.category_id ?? placement?.category_id ?? null;
     if (created.catId) {
         await grantCategoryToReseller(deps.query, resellerUserId, created.catId, mapped.metal_type);
     }
     if (!created.created) {
         return { action: 'skipped', error: created.error, reason: created.error, ...created, mapped, _record: record };
     }
-    const placement = mapped._placement || null;
+    if (createdCat) {
+        await ensureSharedCatalogPublishedForProduct(deps.query, createdCat, mapped.metal_type);
+    }
     return {
         action: 'created',
         ...created,
@@ -2902,38 +2920,65 @@ function parseEventResultData(result) {
     return Array.isArray(data) ? data : [];
 }
 
-async function countResellerProductsInSub(query, resellerUserId, subId) {
+/** Shared catalogue rows — count all owners (main KC + every reseller). */
+async function countProductsInSubcategory(query, subId) {
     if (!subId) return 0;
     const rows = await query(
-        `SELECT COUNT(*)::int AS c FROM web_products
-         WHERE subcategory_id = $1 AND submitted_by_user_id = $2`,
-        [subId, resellerUserId],
+        `SELECT COUNT(*)::int AS c FROM web_products WHERE subcategory_id = $1`,
+        [subId],
     );
     return rows[0]?.c || 0;
 }
 
-async function maybeRemoveEmptySubcategory(query, resellerUserId, subId) {
+async function countProductsInCategory(query, catId) {
+    if (!catId) return 0;
+    const rows = await query(
+        `SELECT COUNT(*)::int AS c
+         FROM web_products wp
+         INNER JOIN web_subcategories ws ON ws.id = wp.subcategory_id
+         WHERE ws.category_id = $1`,
+        [catId],
+    );
+    return rows[0]?.c || 0;
+}
+
+/**
+ * Kumudu undo must not delete shared style/SKU nodes used by the main KC catalogue.
+ * web_products.subcategory_id is ON DELETE CASCADE — a mistaken delete wipes every shop.
+ */
+async function maybeRemoveEmptySubcategory(query, _resellerUserId, subId) {
     if (!subId) return false;
-    const n = await countResellerProductsInSub(query, resellerUserId, subId);
+    const n = await countProductsInSubcategory(query, subId);
     if (n > 0) return false;
     await query('DELETE FROM web_subcategories WHERE id = $1', [subId]);
     return true;
 }
 
-async function maybeRemoveEmptyCategory(query, resellerUserId, catId) {
+async function maybeRemoveEmptyCategory(query, _resellerUserId, catId) {
     if (!catId) return false;
     const subs = await query('SELECT id FROM web_subcategories WHERE category_id = $1', [catId]);
     if (subs.length) return false;
-    const prods = await query(
-        `SELECT 1 FROM web_products wp
-         INNER JOIN web_subcategories ws ON ws.id = wp.subcategory_id
-         WHERE ws.category_id = $1 AND wp.submitted_by_user_id = $2
-         LIMIT 1`,
-        [catId, resellerUserId],
-    );
-    if (prods.length) return false;
+    const nProd = await countProductsInCategory(query, catId);
+    if (nProd > 0) return false;
     await query('DELETE FROM web_categories WHERE id = $1', [catId]);
     return true;
+}
+
+/** Reseller Kumudu products live in the same published tree as kcjewellers.co.in — keep metals + publish in sync. */
+async function ensureSharedCatalogPublishedForProduct(query, catId, metalType) {
+    if (!catId) return;
+    try {
+        await query(
+            `UPDATE web_categories SET is_published = true, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+            [catId],
+        );
+    } catch {
+        /* ignore */
+    }
+    const family = metalType ? classifyCatalogMetalFamily(metalType) : '';
+    if (family && CATALOG_METAL_OK.has(family)) {
+        await appendWebCategoryCatalogMetal(query, catId, family);
+    }
 }
 
 async function purgeResellerWebProductByRef(query, uploadsDir, resellerUserId, { productId, productSku }) {
@@ -3021,13 +3066,8 @@ async function undoKumuduDataRow(query, uploadsDir, resellerUserId, endpoint, ro
             action === 'exists'
         ) {
             if (row.subcategory_id) {
-                const subName = String(row.sku_subcategory || '').trim();
-                const na = isPlaceholderCatalogueSku(subName);
-                const n = await countResellerProductsInSub(query, resellerUserId, row.subcategory_id);
-                if (n === 0 && (na || subName)) {
-                    if (await maybeRemoveEmptySubcategory(query, resellerUserId, row.subcategory_id)) {
-                        undone.subcategories += 1;
-                    }
+                if (await maybeRemoveEmptySubcategory(query, resellerUserId, row.subcategory_id)) {
+                    undone.subcategories += 1;
                 }
             }
             if (row.category_id) {
