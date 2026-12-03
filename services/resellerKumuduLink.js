@@ -426,6 +426,41 @@ function applyKumuduPricingAliases(record, mapped) {
     }
 }
 
+/** Fill common Kumudu JSON fields when mapping paths miss them (Shortcode-only payloads, media[], Purity). */
+function enrichKumuduInboundMapped(record, mapped, endpoint) {
+    if (endpoint !== 'product_creation' && endpoint !== 'product_edit' && endpoint !== 'stock') return mapped;
+  if (!String(mapped.product_name || '').trim()) {
+        const design = pickErpScalar(record, 'Design', 'design', 'name', 'Name');
+        if (design) mapped.product_name = design;
+    }
+    if (!String(mapped.sku || '').trim()) {
+        const sc = pickKumuduShortcode(record);
+        if (sc) mapped.sku = sc;
+    }
+    if (!String(mapped.barcode || '').trim()) {
+        const piece = pickKumuduPieceSku(record);
+        if (piece) mapped.barcode = piece;
+    }
+    if (!String(mapped.metal_type || '').trim()) {
+        const metalRaw = pickErpScalar(record, 'MetalName', 'metal', 'productTypeDetails.entityType');
+        const purityRaw = pickErpScalar(record, 'Purity', 'purity', 'entityquality');
+        const norm = normalizeMetalType(metalRaw || purityRaw || 'silver');
+        if (norm) mapped.metal_type = norm;
+    }
+    if (mapped.net_weight == null) {
+        const wt = pickErpScalar(record, 'AvgWt', 'weight', 'net_weight', 'weightGm');
+        const n = parseNumber(wt);
+        if (n != null) mapped.net_weight = n;
+    }
+    if (!String(mapped.purity || '').trim()) {
+        const purityRaw = pickErpScalar(record, 'Purity', 'purity');
+        if (purityRaw) mapped.purity = String(purityRaw).trim();
+    }
+    const img = inboundPrimaryImageRaw(record, mapped);
+    if (img) mapped.image_url = img;
+    return mapped;
+}
+
 function lookupMappedValue(kcKey, mapping, record, body, options = {}) {
     const strict = !!options.strict;
     const pathStr = normalizeKumuduMapPath(String(mapping.map?.[kcKey] || '').trim(), options.endpoint);
@@ -565,8 +600,17 @@ function catalogueProductSkuMatches(productSku, link) {
 
 function coerceField(kcKey, raw) {
     if (raw === undefined || raw === null) return undefined;
+    if (Array.isArray(raw)) {
+        if (kcKey === 'image_url') {
+            const url = pickDefaultMediaImageUrl({ media: raw });
+            return url ? coerceField(kcKey, url) : undefined;
+        }
+        const first = raw.find((v) => v != null && String(v).trim() !== '');
+        return first != null ? coerceField(kcKey, first) : undefined;
+    }
     if (typeof raw === 'object' && !Array.isArray(raw)) {
         if (raw.url) return coerceField(kcKey, raw.url);
+        if (raw.mediaUrl) return coerceField(kcKey, raw.mediaUrl);
         if (raw.value != null) return coerceField(kcKey, raw.value);
     }
     if (kcKey === 'quantity') return parseQty(raw);
@@ -1196,7 +1240,7 @@ async function loadResellerWebProductRow(query, resellerUserId, productId) {
     return rows[0] || null;
 }
 
-async function findProductForKumuduEdit(query, resellerUserId, record, mapped) {
+async function findProductForKumuduEdit(query, resellerUserId, record, mapped, familyId = null) {
     const prodSync = pickProductSyncId(record, mapped);
     if (prodSync) {
         const pr = await findProductSyncRecord(query, resellerUserId, prodSync);
@@ -1217,6 +1261,18 @@ async function findProductForKumuduEdit(query, resellerUserId, record, mapped) {
         if (hit) {
             return { row: hit, product_sync_id: prodSync || null, syncRow: null };
         }
+    }
+    const lookupMapped = { ...mapped };
+    applyKumuduProductBarcodeFallback(record, lookupMapped, familyId);
+    const composite = String(lookupMapped.barcode || '').trim() || identityForCreate(lookupMapped);
+    if (composite) {
+        const hit = await findExistingProduct(
+            query,
+            resellerUserId,
+            { ...lookupMapped, barcode: composite },
+            { allowSubcategoryOnlyMatch: false, matchCatalogueIdentity: true },
+        );
+        if (hit) return { row: hit, product_sync_id: prodSync || null, syncRow: null };
     }
     const design = pickErpScalar(record, 'Design', 'design', 'name', 'Name');
     if (design) {
@@ -1333,15 +1389,85 @@ async function registerCatalogueSyncIfMissing(query, {
     return syncId;
 }
 
+async function healCatalogueLinkWhenSyncIdKnown(query, resellerUserId, mapped, record, { catSyncId, kumuduRef }) {
+    const syncId = String(catSyncId || '').trim();
+    if (!syncId) return null;
+    const existing = await findCatalogueSyncRecord(query, resellerUserId, { syncId });
+    if (existing) return existing;
+    let styleHint =
+        String(mapped.style_code || '').trim() ||
+        pickErpScalar(record, 'Item', 'item', 'ITEM') ||
+        '';
+    const skuHint = String(mapped.sku || '').trim() || pickKumuduShortcode(record) || '';
+    if (!styleHint) {
+        const tail = syncId.replace(/^jp-cat-/i, '').trim();
+        const fuzzy = await query(
+            `SELECT sync_id, web_category_id, web_subcategory_id, style_code, sku_subcategory, kumudu_catalogue_ref
+             FROM reseller_kumudu_sync_records
+             WHERE reseller_user_id = $1 AND sync_kind = 'catalogue'
+               AND (
+                    sync_id = $2
+                 OR ($3::text <> '' AND sync_id ILIKE $4)
+               )
+             ORDER BY created_at DESC
+             LIMIT 1`,
+            [resellerUserId, syncId, tail, `%${tail}%`],
+        );
+        if (fuzzy[0]?.style_code) {
+            return fuzzy[0];
+        }
+    }
+    if (!styleHint) return null;
+    const ensured = await ensureStyleAndSku(
+        query,
+        { ...mapped, style_code: styleHint, sku: skuHint || mapped.sku || 'N/A' },
+        { publish: true },
+    );
+    if (!ensured.catId) return null;
+    const shopStem = syncId.includes('-') ? syncId.split('-')[0] : 'cat';
+    try {
+        await insertKumuduSyncRecord(query, {
+            resellerUserId,
+            shopKey: shopStem,
+            syncKind: 'catalogue',
+            syncId,
+            endpoint: 'product_creation',
+            action: 'catalogue_healed',
+            webCategoryId: ensured.catId,
+            webSubcategoryId: ensured.subId,
+            styleCode: ensured.styleCode,
+            skuSubcategory: ensured.skuCode,
+            kumuduCatalogueRef: kumuduRef || null,
+        });
+    } catch (e) {
+        console.warn('kumudu catalogue heal insert:', e.message);
+    }
+    return {
+        sync_id: syncId,
+        web_category_id: ensured.catId,
+        web_subcategory_id: ensured.subId,
+        style_code: ensured.styleCode,
+        sku_subcategory: ensured.skuCode,
+        kumudu_catalogue_ref: kumuduRef || null,
+    };
+}
+
 async function resolveCataloguePlacement(query, resellerUserId, mapped, record) {
     const kumuduRef = pickKumuduCatalogueRef(record, mapped);
     const catSyncId = pickCatalogueSyncId(record, mapped) || null;
-    const link = await findCatalogueSyncRecord(query, resellerUserId, {
+    let link = await findCatalogueSyncRecord(query, resellerUserId, {
         syncId: catSyncId,
         kumuduRef,
         styleCode: mapped.style_code,
         skuCode: mapped.sku,
     });
+    const clientCatalogueAnchor = Boolean(String(catSyncId || '').trim());
+    if (!link && clientCatalogueAnchor) {
+        link = await healCatalogueLinkWhenSyncIdKnown(query, resellerUserId, mapped, record, {
+            catSyncId,
+            kumuduRef,
+        });
+    }
     if (!link && (kumuduRef || catSyncId)) {
         return { ok: false, error: 'Unknown catalogue — use catalogue_creation first or fix catalogue_sync_id / Kumudu catalogue id' };
     }
@@ -1350,11 +1476,16 @@ async function resolveCataloguePlacement(query, resellerUserId, mapped, record) 
         Boolean(String(catSyncId || '').trim()) &&
         link.sync_id &&
         trimCmp(catSyncId) === trimCmp(link.sync_id);
+    const trustShortcodeSubcategory = clientCatalogueAnchor || linkedBySyncId;
     if (mapped.style_code && link.style_code && trimCmp(mapped.style_code) !== trimCmp(link.style_code)) {
-        return { ok: false, error: 'style_code does not match the linked catalogue' };
+        if (!trustShortcodeSubcategory) {
+            return { ok: false, error: 'style_code does not match the linked catalogue' };
+        }
+        mapped.style_code = link.style_code;
     }
     // catalogue_sync_id anchors style; product Shortcode may open a sibling subcategory (e.g. CURB CUT vs CURB CUTTING)
     if (
+        !trustShortcodeSubcategory &&
         !linkedBySyncId &&
         mapped.sku &&
         link.sku_subcategory &&
@@ -1377,7 +1508,7 @@ async function resolveCataloguePlacement(query, resellerUserId, mapped, record) 
         resolvedSku = productSku;
     }
     const useProductSub =
-        linkedBySyncId &&
+        (linkedBySyncId || trustShortcodeSubcategory) &&
         productSku &&
         !isPlaceholderCatalogueSku(productSku) &&
         trimCmp(productSku) !== trimCmp(link.sku_subcategory);
@@ -2372,6 +2503,9 @@ async function createProductFromMapped(upsertDeps, resellerUserId, mapped) {
 async function processRecord(deps, { endpoint, linkRow, record, body, resellerUserId }) {
     const { mapping, familyId, erpConfig, profile } = resolveMappingForRecord(linkRow, endpoint, record);
     const mapped = applyMapping(mapping, record, body, { strict: true, endpoint, familyId, profile, erpConfig });
+    if (endpoint === 'product_creation' || endpoint === 'product_edit' || endpoint === 'stock') {
+        enrichKumuduInboundMapped(record, mapped, endpoint);
+    }
     if (!Object.keys(mapped).length) {
         return { action: 'skipped', reason: 'no_mapped_values' };
     }
@@ -2390,14 +2524,15 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
 
     if (endpoint === 'product_edit') {
         applyKumuduPricingAliases(record, mapped);
-        const hit = await findProductForKumuduEdit(deps.query, resellerUserId, record, mapped);
+        const hit = await findProductForKumuduEdit(deps.query, resellerUserId, record, mapped, familyId);
         if (!hit?.row) {
-            return {
-                action: 'skipped',
-                error: 'Product not found — send product_sync_id or piece sku matching an existing product',
-                mapped,
-                _record: record,
-            };
+            return processRecord(deps, {
+                endpoint: 'product_creation',
+                linkRow,
+                record,
+                body,
+                resellerUserId,
+            });
         }
         const existing = hit.row;
         if (!mapped.style_code) mapped.style_code = existing.style_name;
@@ -2500,6 +2635,7 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
     }
 
     if (endpoint === 'product_creation') {
+        applyKumuduPricingAliases(record, mapped);
         applyKumuduProductBarcodeFallback(record, mapped, familyId);
     }
 
@@ -2657,16 +2793,21 @@ async function processRecord(deps, { endpoint, linkRow, record, body, resellerUs
     }
 
     if (endpoint === 'product_creation' && !inboundHasImage) {
-        return {
-            action: 'skipped',
-            reason: 'no_image_product_not_in_catalogue',
-            error: 'No image and this product is not in the catalogue — call accepted, product was not created',
-            style_code: mapped.style_code || null,
-            catId: mapped._placement?.category_id ?? null,
-            subId: mapped._placement?.subcategory_id ?? null,
-            mapped,
-            _record: record,
-        };
+        const catalogueAnchored =
+            Boolean(pickCatalogueSyncId(record, mapped)) ||
+            Boolean(mapped._placement?.catalogue_sync_id || mapped._placement?.link);
+        if (!catalogueAnchored) {
+            return {
+                action: 'skipped',
+                reason: 'no_image_product_not_in_catalogue',
+                error: 'No image and this product is not in the catalogue — call accepted, product was not created',
+                style_code: mapped.style_code || null,
+                catId: mapped._placement?.category_id ?? null,
+                subId: mapped._placement?.subcategory_id ?? null,
+                mapped,
+                _record: record,
+            };
+        }
     }
 
     if (mapped.style_code) {
@@ -3233,7 +3374,12 @@ async function handleInbound(deps, req, res, inboundKey, endpointRaw) {
 
     const errors = results.filter((r) => r.action === 'error');
     const status = errors.length ? 'error' : 'ok';
-    const summary = `${results.length} record(s): ${results.map((r) => r.action).join(', ')}`;
+    const summary = `${results.length} record(s): ${results
+        .map((r) => {
+            const tag = r.error || r.reason;
+            return tag ? `${r.action} (${tag})` : r.action;
+        })
+        .join(', ')}`;
     await logEvent(deps.query, {
         resellerUserId: link.reseller_user_id,
         endpoint,
