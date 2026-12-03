@@ -34,6 +34,35 @@ function productAllowedInCategoryMetalScope(metalType, metalSet) {
     return false;
 }
 
+function normCatalogKey(s) {
+    return String(s || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
+}
+
+function dedupeCategoriesByRichestSubs(categories) {
+    const byKey = new Map();
+    for (const cat of categories || []) {
+        const slug = normCatalogKey(cat.slug);
+        const key = slug || `name:${normCatalogKey(cat.name)}`;
+        const n = (cat.subcategories || []).length;
+        const prev = byKey.get(key);
+        const prevN = (prev?.subcategories || []).length;
+        if (!prev || n > prevN) byKey.set(key, cat);
+    }
+    return [...byKey.values()];
+}
+
+function categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet) {
+    if (idSet.has(cat.id)) return true;
+    const slug = normCatalogKey(cat.slug);
+    const name = normCatalogKey(cat.name);
+    if (slug && slugSet.has(slug)) return true;
+    if (name && nameSet.has(name)) return true;
+    return false;
+}
+
 function categoryHasMetalInScope(categoryId, metalKey, allowedIds, allowedCategoryMetals) {
     if (!allowedIds?.length) return true;
     const id = parseInt(String(categoryId), 10);
@@ -48,9 +77,10 @@ function categoryHasMetalInScope(categoryId, metalKey, allowedIds, allowedCatego
  * @param {object[]} categories
  * @param {number[]|null} allowedCategoryIds
  * @param {object|null} allowedCategoryMetals
- * @param {{ categoryIdsOnly?: boolean }} [opts]
+ * @param {{ categoryIdsOnly?: boolean, matchSlugs?: string[], matchNames?: string[] }} [opts]
  *   When categoryIdsOnly is true (storefront /api/catalog), keep full subcategories + products;
  *   client metal tabs filter products like on the main KC host. B2B tooling omits this flag.
+ *   matchSlugs/matchNames resolve Kumudu fork category ids to the shared KC style row (same slug/name).
  */
 function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCategoryMetals, opts = {}) {
     const ids = Array.isArray(allowedCategoryIds)
@@ -61,9 +91,18 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
     const categoryIdsOnly = !!opts.categoryIdsOnly;
     const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals);
     const idSet = new Set(ids);
+    const slugSet = new Set(
+        (Array.isArray(opts.matchSlugs) ? opts.matchSlugs : []).map((s) => normCatalogKey(s)).filter(Boolean),
+    );
+    const nameSet = new Set(
+        (Array.isArray(opts.matchNames) ? opts.matchNames : []).map((s) => normCatalogKey(s)).filter(Boolean),
+    );
 
-    return categories
-        .filter((cat) => idSet.has(cat.id))
+    const allowedCats = dedupeCategoriesByRichestSubs(
+        categories.filter((cat) => categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet)),
+    );
+
+    return allowedCats
         .map((cat) => {
             const metalSet = metalsAllowedForCategory(cat.id, metalsMap);
             if (!metalSet || categoryIdsOnly) return cat;
@@ -104,7 +143,14 @@ async function expandResellerAllowedCategoryScope(query, allowedCategoryIds, all
         : [];
     const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals);
     if (!ids.length) {
-        return { ids: [], metals: metalsMap, idMap: new Map(), needsHeal: false };
+        return {
+            ids: [],
+            metals: metalsMap,
+            idMap: new Map(),
+            needsHeal: false,
+            matchSlugs: [],
+            matchNames: [],
+        };
     }
 
     const meta = await query(
@@ -179,7 +225,32 @@ async function expandResellerAllowedCategoryScope(query, allowedCategoryIds, all
         needsHeal = oldKeys !== newKeys;
     }
 
-    return { ids: canonicalIds, metals: remappedMetals, idMap, needsHeal };
+    const matchSlugs = new Set();
+    const matchNames = new Set();
+    for (const r of meta) {
+        if (r.slug) matchSlugs.add(r.slug);
+        if (r.name) matchNames.add(r.name);
+    }
+    if (canonicalIds.length) {
+        const canonRows = await query(
+            `SELECT LOWER(TRIM(slug)) AS slug, LOWER(TRIM(name)) AS name
+             FROM web_categories WHERE id = ANY($1::int[])`,
+            [canonicalIds],
+        );
+        for (const r of canonRows) {
+            if (r.slug) matchSlugs.add(r.slug);
+            if (r.name) matchNames.add(r.name);
+        }
+    }
+
+    return {
+        ids: canonicalIds,
+        metals: remappedMetals,
+        idMap,
+        needsHeal,
+        matchSlugs: [...matchSlugs],
+        matchNames: [...matchNames],
+    };
 }
 
 async function resolveCanonicalWebCategoryId(query, categoryId) {

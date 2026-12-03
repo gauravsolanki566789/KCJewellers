@@ -17,13 +17,10 @@ import {
   parseCatalogRetailBrowseByMetal,
   type CatalogRetailBrowseByMetal,
 } from "@/lib/catalog-retail-tags";
-import { useAuth } from "@/hooks/useAuth";
 import { useCustomerTier } from "@/context/CustomerTierContext";
-import { CUSTOMER_TIER, type WholesaleUserFields } from "@/lib/customer-tier";
 import { KC_RATES_UPDATED_EVENT } from "@/lib/reseller-rates-events";
 import { catalogApiQueryForStorefront, ratesApiQueryForStorefront } from "@/lib/storefront-domain";
 import { useResellerBranding } from "@/context/ResellerBrandingContext";
-import { filterCatalogForResellerScope } from "@/lib/reseller-catalog-scope";
 
 export type CatalogTreeCategory = {
   id: number;
@@ -84,13 +81,8 @@ export function CatalogDataProvider({
   const [retailBrowseByMetal, setRetailBrowseByMetal] = useState<CatalogRetailBrowseByMetal>(
     () => ({ ...DEFAULT_CATALOG_RETAIL_BROWSE_BY_METAL }),
   );
-  const auth = useAuth();
-  const { customerTier, tierReady } = useCustomerTier();
-  const {
-    customDomainHost,
-    allowedCategoryIds: hostAllowedCategoryIds,
-    allowedCategoryMetals: hostAllowedCategoryMetals,
-  } = useResellerBranding();
+  const { tierReady } = useCustomerTier();
+  const { customDomainHost } = useResellerBranding();
   const applyRetailSettings = useCallback((data: { retail_browse_by_metal?: unknown; retail_browse_enabled?: boolean }) => {
     const byMetal = parseCatalogRetailBrowseByMetal(data?.retail_browse_by_metal);
     if (
@@ -106,42 +98,17 @@ export function CatalogDataProvider({
 
   const retailBrowseEnabled =
     retailBrowseByMetal.gold || retailBrowseByMetal.silver || retailBrowseByMetal.diamond;
-  const wholesaleUser = auth.user as WholesaleUserFields | undefined;
-
   const categories = useMemo(() => {
     if (!tierReady) return rawCategories;
-    /** Main KC host (kcjewellers.co.in): always show the full shared catalogue including Kumudu/reseller stock. */
+    /**
+     * Main KC host: full shared catalogue.
+     * Reseller vanity host: GET /api/catalog?domain=… is already scoped server-side
+     * (canonical style ids + full SKU tree). Re-filtering with cached branding JWT ids
+     * left only Kumudu-thin AIR COLLECTION forks on jpsilvers.in.
+     */
     if (!customDomainHost) return rawCategories;
-    const allowedIds =
-      hostAllowedCategoryIds?.length
-        ? hostAllowedCategoryIds
-        : customerTier === CUSTOMER_TIER.RESELLER
-          ? wholesaleUser?.allowed_category_ids ?? null
-          : null;
-    const allowedMetals =
-      hostAllowedCategoryMetals ??
-      (customerTier === CUSTOMER_TIER.RESELLER
-        ? wholesaleUser?.allowed_category_metals
-        : undefined);
-    if (allowedIds?.length) {
-      return filterCatalogForResellerScope(
-        rawCategories,
-        allowedIds,
-        allowedMetals,
-        { categoryIdsOnly: true },
-      ) as CatalogTreeCategory[];
-    }
     return rawCategories;
-  }, [
-    tierReady,
-    rawCategories,
-    customerTier,
-    wholesaleUser?.allowed_category_ids,
-    wholesaleUser?.allowed_category_metals,
-    customDomainHost,
-    hostAllowedCategoryIds,
-    hostAllowedCategoryMetals,
-  ]);
+  }, [tierReady, rawCategories, customDomainHost]);
 
   const bootstrap = useCallback(async () => {
     try {

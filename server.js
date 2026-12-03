@@ -7371,7 +7371,11 @@ app.get('/api/catalog', async (req, res) => {
                     categories,
                     expanded.ids,
                     expanded.metals,
-                    { categoryIdsOnly: true },
+                    {
+                        categoryIdsOnly: true,
+                        matchSlugs: expanded.matchSlugs,
+                        matchNames: expanded.matchNames,
+                    },
                 );
             }
         }

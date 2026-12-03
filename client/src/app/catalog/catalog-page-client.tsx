@@ -1903,7 +1903,7 @@ export default function CatalogPageClient() {
                           className={`flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-2 rounded-lg text-left transition-colors ${
                             isActive
                               ? 'font-semibold text-amber-600'
-                              : 'text-slate-300 hover:bg-slate-800/40'
+                              : 'text-slate-600 hover:text-[var(--color-jewelry-black,#1a1814)] hover:bg-slate-800/15'
                           }`}
                         >
                           <span className="font-semibold text-sm tracking-wide uppercase truncate">
@@ -1975,7 +1975,7 @@ export default function CatalogPageClient() {
                                     className={`min-w-0 flex-1 text-left px-2 py-1.5 rounded-md text-sm transition-colors ${
                                       isSubActive
                                         ? 'bg-amber-500/10 text-amber-600 font-semibold'
-                                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
+                                        : 'text-slate-600 hover:text-[var(--color-jewelry-black,#1a1814)] hover:bg-slate-800/15'
                                     }`}
                                   >
                                     {sub.name}
