@@ -42,17 +42,85 @@ function normCatalogKey(s) {
         .replace(/\s+/g, ' ');
 }
 
-function dedupeCategoriesByRichestSubs(categories) {
+function subMergeKey(sub) {
+    const slug = normCatalogKey(sub?.slug);
+    if (slug) return `slug:${slug}`;
+    return `name:${normCatalogKey(sub?.name)}`;
+}
+
+function mergeProductsForCatalog(products) {
     const byKey = new Map();
-    for (const cat of categories || []) {
-        const slug = normCatalogKey(cat.slug);
-        const key = slug || `name:${normCatalogKey(cat.name)}`;
-        const n = (cat.subcategories || []).length;
+    for (const p of products || []) {
+        const barcode = String(p?.barcode || '')
+            .trim()
+            .toLowerCase();
+        const sku = String(p?.sku || '')
+            .trim()
+            .toLowerCase();
+        const key = barcode || sku || `id:${p?.id}`;
         const prev = byKey.get(key);
-        const prevN = (prev?.subcategories || []).length;
-        if (!prev || n > prevN) byKey.set(key, cat);
+        if (!prev) {
+            byKey.set(key, p);
+            continue;
+        }
+        const pick = String(p?.image_url || '').trim() ? p : prev;
+        byKey.set(key, {
+            ...prev,
+            ...pick,
+            quantity: Math.max(Number(prev?.quantity) || 0, Number(p?.quantity) || 0),
+        });
     }
     return [...byKey.values()];
+}
+
+/**
+ * Kumudu can create a thin web_categories fork (few subs) while KC keeps the full tree.
+ * Union every matching branch so storefront sees all subs + products (e.g. AIR COLLECTION).
+ */
+function mergeCatalogStyleBranches(categories) {
+    const groups = new Map();
+    for (const cat of categories || []) {
+        const slug = normCatalogKey(cat?.slug);
+        const key = slug ? `slug:${slug}` : `name:${normCatalogKey(cat?.name)}`;
+        const list = groups.get(key) || [];
+        list.push(cat);
+        groups.set(key, list);
+    }
+    const merged = [];
+    for (const group of groups.values()) {
+        if (group.length === 1) {
+            merged.push(group[0]);
+            continue;
+        }
+        const subMap = new Map();
+        let bestCat = group[0];
+        let bestScore = -1;
+        for (const cat of group) {
+            const subs = cat.subcategories || [];
+            const prodN = subs.reduce((n, s) => n + (s.products?.length || 0), 0);
+            const score = prodN * 1000 + subs.length;
+            if (score > bestScore) {
+                bestScore = score;
+                bestCat = cat;
+            }
+            for (const sub of subs) {
+                const sk = subMergeKey(sub);
+                const prev = subMap.get(sk);
+                if (!prev) {
+                    subMap.set(sk, { ...sub, products: mergeProductsForCatalog(sub.products) });
+                    continue;
+                }
+                const products = mergeProductsForCatalog([...(prev.products || []), ...(sub.products || [])]);
+                const meta = (sub.products?.length || 0) > (prev.products?.length || 0) ? sub : prev;
+                subMap.set(sk, { ...meta, products });
+            }
+        }
+        const subcategories = [...subMap.values()].sort((a, b) =>
+            String(a.name || '').localeCompare(String(b.name || '')),
+        );
+        merged.push({ ...bestCat, subcategories });
+    }
+    return merged;
 }
 
 function categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet) {
@@ -99,7 +167,7 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
         (Array.isArray(opts.matchNames) ? opts.matchNames : []).map((s) => normCatalogKey(s)).filter(Boolean),
     );
 
-    const allowedCats = dedupeCategoriesByRichestSubs(
+    const allowedCats = mergeCatalogStyleBranches(
         categories.filter((cat) => categoryMatchesResellerAllowList(cat, idSet, slugSet, nameSet)),
     );
 
@@ -173,16 +241,19 @@ async function expandResellerAllowedCategoryScope(query, allowedCategoryIds, all
             SELECT wc.id,
                    LOWER(TRIM(wc.slug)) AS slug,
                    LOWER(TRIM(wc.name)) AS name,
-                   COUNT(ws.id)::int AS sub_count
+                   COUNT(DISTINCT ws.id)::int AS sub_count,
+                   COUNT(wp.id)::int AS product_count
             FROM web_categories wc
             LEFT JOIN web_subcategories ws ON ws.category_id = wc.id
+            LEFT JOIN web_products wp ON wp.subcategory_id = ws.id
+              AND (wp.is_active IS NULL OR wp.is_active = true)
             WHERE COALESCE(wc.is_published, false) = true
               AND (
                 (CARDINALITY($1::text[]) > 0 AND LOWER(TRIM(wc.slug)) = ANY($1::text[]))
                 OR (CARDINALITY($2::text[]) > 0 AND LOWER(TRIM(wc.name)) = ANY($2::text[]))
               )
             GROUP BY wc.id, wc.slug, wc.name
-            ORDER BY sub_count DESC, wc.id ASC
+            ORDER BY product_count DESC, sub_count DESC, wc.id ASC
             `,
             [slugList, nameList],
         );
@@ -366,17 +437,23 @@ async function resolveResellerStorefrontCatalogScope(
 
 async function maybeHealResellerAllowedCategoryScope(query, resellerUserId, expanded) {
     if (!resellerUserId || !expanded?.needsHeal) return;
+    const idMap = expanded.idMap || new Map();
+    const raw = Array.isArray(expanded.mergedIds) && expanded.mergedIds.length ? expanded.mergedIds : expanded.ids;
+    const storeIds = [
+        ...new Set(
+            (raw || [])
+                .map((id) => parseInt(String(id), 10))
+                .filter((n) => Number.isFinite(n) && n > 0)
+                .map((id) => idMap.get(id) ?? id),
+        ),
+    ].sort((a, b) => a - b);
     await query(
         `UPDATE users
          SET allowed_category_ids = $2::int[],
              allowed_category_metals = $3::jsonb,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
-        [
-            resellerUserId,
-            expanded.ids,
-            JSON.stringify(expanded.metals || {}),
-        ],
+        [resellerUserId, storeIds, JSON.stringify(expanded.metals || {})],
     );
 }
 

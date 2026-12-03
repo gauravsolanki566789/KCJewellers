@@ -148,6 +148,7 @@ const {
     registerResellerKumuduLinkRoutes,
     ensureKumuduSchema,
     provisionResellerKumuduLink,
+    scheduleReplaySkippedKumuduEvents,
 } = require('./services/resellerKumuduLink');
 const {
     isStorefrontInvestAllowed,
@@ -1533,6 +1534,17 @@ app.get('/api/public/reseller-branding', async (req, res) => {
             allowed_category_ids = expanded.ids;
             allowed_category_metals = expanded.metals;
             await maybeHealResellerAllowedCategoryScope(query, rows[0].id, expanded);
+            scheduleReplaySkippedKumuduEvents(
+                {
+                    query,
+                    pool,
+                    getPublicApiBaseUrl,
+                    lookUpSecondaryDisk,
+                    resolveSecondaryUrlFromPayload,
+                    uploadsWebProductsDir,
+                },
+                rows[0].id,
+            );
         }
         const slabSettings = parseResellerSlabSettingsServer(rows[0].reseller_slab_settings);
         const storefrontMarginPct = Math.max(
@@ -7379,6 +7391,17 @@ app.get('/api/catalog', async (req, res) => {
                         matchSlugs: expanded.matchSlugs,
                         matchNames: expanded.matchNames,
                     },
+                );
+                scheduleReplaySkippedKumuduEvents(
+                    {
+                        query,
+                        pool,
+                        getPublicApiBaseUrl,
+                        lookUpSecondaryDisk,
+                        resolveSecondaryUrlFromPayload,
+                        uploadsWebProductsDir,
+                    },
+                    reseller.id,
                 );
             }
         }

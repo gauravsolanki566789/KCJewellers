@@ -1,7 +1,8 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useCart } from '@/context/CartContext'
@@ -78,6 +79,7 @@ const BOTTOM_NAV: Array<{
 ]
 
 export default function Navbar() {
+  const router = useRouter()
   const pathname = usePathname()
   const isMdUp = useMediaQuery('(min-width: 768px)', false)
   const isSharedBrochure = pathname?.startsWith('/shared/')
@@ -106,6 +108,18 @@ export default function Navbar() {
       }),
     [homeHref, storefrontInvestAvailable],
   )
+
+  useEffect(() => {
+    const hrefs = new Set<string>([homeHref, CATALOG_PATH, RATES_PATH, PROFILE_PATH])
+    if (storefrontInvestAvailable) hrefs.add(SIP_PATH)
+    for (const href of hrefs) {
+      try {
+        router.prefetch(href)
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [router, homeHref, storefrontInvestAvailable])
   const { open: openLoginModal } = useLoginModal()
   const user = auth.user as UserType | undefined
   const count = items.reduce((sum, i) => sum + i.qty, 0)
@@ -317,6 +331,7 @@ export default function Navbar() {
                   <Link
                     key={href}
                     href={href}
+                    prefetch
                     className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors ${
                       active
                         ? 'text-amber-600 ring-1 ring-amber-500/25 bg-amber-500/8'
@@ -330,6 +345,7 @@ export default function Navbar() {
               {vanityWebsiteHome ? (
                 <Link
                   href={CATALOG_PATH}
+                  prefetch
                   className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors ${
                     navIsActive(pathname, CATALOG_PATH)
                       ? 'text-amber-600 ring-1 ring-amber-500/25 bg-amber-500/8'
@@ -382,6 +398,7 @@ export default function Navbar() {
               <Link
                 key={href}
                 href={href}
+                prefetch
                 aria-label={
                   profileDot ? `${label}, ${profileAttention} updates` : label
                 }

@@ -3911,10 +3911,103 @@ async function provisionResellerKumuduLink(query, userRow) {
     return loadOrCreateLink(query, userRow);
 }
 
+const KUMUDU_REPLAY_DEBOUNCE_MS = 6 * 60 * 60 * 1000;
+const kumuduReplayState = new Map();
+
+function kumuduEventLikelyNeedsReplay(row) {
+    const summary = String(row?.summary || '').toLowerCase();
+    const result = row?.result && typeof row.result === 'object' ? row.result : {};
+    const blob = `${summary} ${JSON.stringify(result)}`.toLowerCase();
+    if (blob.includes('already exists on another catalogue')) return true;
+    if (summary.includes('skipped') && blob.includes('already exists')) return true;
+    return false;
+}
+
+/**
+ * Re-process historical Kumudu payloads that were skipped before shared-product linking existed.
+ * Debounced per reseller; safe to fire on every storefront catalog load (non-blocking).
+ */
+async function replaySkippedKumuduEventsForReseller(deps, resellerUserId, opts = {}) {
+    const uid = parseInt(String(resellerUserId), 10);
+    if (!Number.isFinite(uid) || uid <= 0) return { skipped: true, reason: 'bad_user' };
+    const debKey = String(uid);
+    const lastDone = kumuduReplayState.get(debKey);
+    if (lastDone && Date.now() - lastDone < KUMUDU_REPLAY_DEBOUNCE_MS) {
+        return { skipped: true, reason: 'debounced' };
+    }
+    if (kumuduReplayState.get(`${debKey}:running`)) {
+        return { skipped: true, reason: 'in_flight' };
+    }
+    kumuduReplayState.set(`${debKey}:running`, true);
+    const recordBudget = Math.min(Math.max(parseInt(String(opts.limit || 80), 10) || 80, 1), 150);
+    let replayed = 0;
+    let fixed = 0;
+    try {
+        const linkRows = await deps.query(
+            `SELECT * FROM reseller_kumudu_link WHERE reseller_user_id = $1 LIMIT 1`,
+            [uid],
+        );
+        const link = linkRows[0];
+        if (!link) return { skipped: true, reason: 'no_link' };
+
+        const events = await deps.query(
+            `SELECT id, endpoint, payload, summary, result
+             FROM reseller_kumudu_events
+             WHERE reseller_user_id = $1
+               AND endpoint IN ('product_creation', 'product_edit', 'catalogue_creation', 'stock')
+               AND created_at > NOW() - INTERVAL '180 days'
+             ORDER BY created_at DESC
+             LIMIT 200`,
+            [uid],
+        );
+
+        for (const ev of events) {
+            if (!kumuduEventLikelyNeedsReplay(ev)) continue;
+            if (!linkHasMappingForEndpoint(link, ev.endpoint)) continue;
+            const body = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
+            const records = extractRecords(body);
+            for (const record of records) {
+                try {
+                    const one = await processRecord(deps, {
+                        endpoint: ev.endpoint,
+                        linkRow: link,
+                        record,
+                        body,
+                        resellerUserId: uid,
+                    });
+                    replayed += 1;
+                    if (one.action === 'linked_shared' || one.action === 'created' || one.action === 'updated') {
+                        fixed += 1;
+                    }
+                } catch {
+                    /* per-record */
+                }
+                if (replayed >= recordBudget) break;
+            }
+            if (replayed >= recordBudget) break;
+        }
+        kumuduReplayState.set(debKey, Date.now());
+        if (fixed > 0) {
+            console.info(`kumudu replay reseller=${uid}: replayed=${replayed} fixed=${fixed}`);
+        }
+        return { replayed, fixed };
+    } finally {
+        kumuduReplayState.delete(`${debKey}:running`);
+    }
+}
+
+function scheduleReplaySkippedKumuduEvents(deps, resellerUserId) {
+    replaySkippedKumuduEventsForReseller(deps, resellerUserId).catch((e) => {
+        console.warn('kumudu replay:', e?.message || e);
+    });
+}
+
 module.exports = {
     registerResellerKumuduLinkRoutes,
     ensureKumuduSchema,
     provisionResellerKumuduLink,
+    scheduleReplaySkippedKumuduEvents,
+    replaySkippedKumuduEventsForReseller,
     KC_FIELDS,
     ENDPOINTS,
 };
