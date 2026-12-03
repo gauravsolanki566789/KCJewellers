@@ -95,7 +95,7 @@ type Category = {
 }
 
 /** Initial product cards before "Show more" — keeps long grids smooth on mobile. */
-const CATALOG_PRODUCTS_PAGE_SIZE = 36
+const CATALOG_PRODUCTS_PAGE_SIZE = 24
 
 /** Metal types for catalog navigation — values match backend metal_type (lowercase) */
 const METAL_TABS = [
@@ -1377,7 +1377,7 @@ export default function CatalogPageClient() {
                 ))}
               </div>
             </aside>
-            <div className="flex-1 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className="flex-1 grid grid-cols-2 items-start md:grid-cols-3 xl:grid-cols-4 gap-4">
               {Array.from({ length: 8 }).map((_, i) => (
                 <div
                   key={i}
@@ -2106,7 +2106,7 @@ export default function CatalogPageClient() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-3 md:gap-4 lg:grid-cols-3 xl:grid-cols-4 xl:gap-5">
+                <div className="grid grid-cols-2 items-start gap-2 sm:gap-2.5 md:grid-cols-3 md:gap-4 lg:grid-cols-3 xl:grid-cols-4 xl:gap-5">
                   {gridProducts.map((p, i) => {
                     const selectionKey = getProductSelectionKey(p as Product)
                     const cardKey =
@@ -2123,8 +2123,8 @@ export default function CatalogPageClient() {
                           } as Product
                         }
                         rates={rates}
-                        priority={i < 8}
-                        imageFetchPriority={i < 4 ? "high" : "auto"}
+                        priority={i < 2}
+                        imageFetchPriority={i < 3 ? "high" : "low"}
                         subcategorySlug={activeSku?.slug}
                         onBeforeNavigate={(barcode) => saveCatalogState(barcode)}
                         catalogBuilderActive={catalogBuilderMode && canUseCatalogBuilder}

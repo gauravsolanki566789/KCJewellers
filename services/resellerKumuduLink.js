@@ -9,7 +9,11 @@ const fs = require('fs');
 const path = require('path');
 const { upsertWebProductFromSyncItem, styleSlugFromCode } = require('./upsertWebProductFromSyncItem');
 const { classifyCatalogMetalFamily } = require('./catalogMetalFamily');
-const { parseAllowedCategoryMetals } = require('./resellerCatalogScope');
+const {
+    parseAllowedCategoryMetals,
+    expandResellerAllowedCategoryScope,
+    resolveCanonicalWebCategoryId,
+} = require('./resellerCatalogScope');
 const { parseCatalogMetalsArray, CATALOG_METAL_KEYS } = require('./catalogMetalFamily');
 const { productImageFileExists } = require('./productImagePaths');
 const { slugPart } = require('./productVariantIdentity');
@@ -2136,6 +2140,7 @@ async function appendWebCategoryCatalogMetal(query, catId, metalFamily) {
 
 async function grantCategoryToReseller(query, resellerUserId, catId, metalType) {
     if (!catId) return;
+    const canonCatId = await resolveCanonicalWebCategoryId(query, catId);
     const rows = await query(
         `SELECT allowed_category_ids, COALESCE(allowed_category_metals, '{}'::jsonb) AS allowed_category_metals
          FROM users WHERE id = $1`,
@@ -2146,24 +2151,28 @@ async function grantCategoryToReseller(query, resellerUserId, catId, metalType) 
     const ids = Array.isArray(rawIds)
         ? rawIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
         : null;
-    const metals = parseAllowedCategoryMetals(rows[0].allowed_category_metals);
-    let changed = false;
+    let metals = parseAllowedCategoryMetals(rows[0].allowed_category_metals);
+    let changed = canonCatId !== catId;
     let nextIds = ids;
     if (ids) {
-        if (!ids.includes(catId)) {
-            nextIds = [...ids, catId];
+        const expanded = await expandResellerAllowedCategoryScope(query, ids, metals);
+        nextIds = expanded.ids;
+        metals = expanded.metals;
+        if (expanded.needsHeal) changed = true;
+        if (!nextIds.includes(canonCatId)) {
+            nextIds = [...nextIds, canonCatId];
             changed = true;
         }
     }
     const family = metalType ? classifyCatalogMetalFamily(metalType) : '';
     if (family && CATALOG_METAL_OK.has(family)) {
-        const key = String(catId);
+        const key = String(canonCatId);
         const cur = Array.isArray(metals[key]) ? [...metals[key]] : [];
         if (!cur.includes(family)) {
             metals[key] = [...cur, family];
             changed = true;
         }
-        await appendWebCategoryCatalogMetal(query, catId, family);
+        await appendWebCategoryCatalogMetal(query, canonCatId, family);
     }
     if (!changed) return;
     if (nextIds) {

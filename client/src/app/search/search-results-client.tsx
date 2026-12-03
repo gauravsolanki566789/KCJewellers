@@ -63,15 +63,15 @@ export default function SearchResultsClient({
       </div>
 
       {hasResults ? (
-        <ul className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
+        <ul className="grid grid-cols-2 items-start gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
           {products.map((p, i) => (
             <li key={String(p.barcode ?? p.sku ?? p.id ?? i)} className="min-w-0">
               <ProductCard
                 product={rowToItem(p)}
                 rates={rates}
                 imageSizes={SEARCH_GRID_IMAGE_SIZES}
-                priority={i < 8}
-                imageFetchPriority={i < 4 ? "high" : "auto"}
+                priority={i < 2}
+                imageFetchPriority={i < 3 ? "high" : "low"}
                 subcategorySlug={
                   typeof p.subcategory_slug === "string" ? p.subcategory_slug : null
                 }

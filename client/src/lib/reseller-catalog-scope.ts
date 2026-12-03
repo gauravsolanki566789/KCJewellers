@@ -53,16 +53,23 @@ function productAllowedInMetalScope(
   return false
 }
 
+export type FilterCatalogForResellerScopeOpts = {
+  /** Storefront: filter allowed style ids only; metal tabs trim products client-side. */
+  categoryIdsOnly?: boolean
+}
+
 export function filterCatalogForResellerScope(
   categories: CatalogTreeCategory[],
   allowedCategoryIds: number[] | null | undefined,
   allowedCategoryMetals: unknown,
+  opts?: FilterCatalogForResellerScopeOpts,
 ): CatalogTreeCategory[] {
   const ids = Array.isArray(allowedCategoryIds)
     ? allowedCategoryIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
     : []
   if (!ids.length) return categories
 
+  const categoryIdsOnly = !!opts?.categoryIdsOnly
   const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals)
   const idSet = new Set(ids)
 
@@ -70,7 +77,7 @@ export function filterCatalogForResellerScope(
     .filter((cat) => idSet.has(cat.id))
     .map((cat) => {
       const metalSet = metalsAllowedForCategory(cat.id, metalsMap)
-      if (!metalSet) return cat
+      if (!metalSet || categoryIdsOnly) return cat
       const subcategories = (cat.subcategories || [])
         .map((sub) => ({
           ...sub,

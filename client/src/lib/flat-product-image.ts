@@ -14,6 +14,6 @@ export function isFlatProductImageTone(
  * cropping instead.
  */
 export function productImageViewportWrapperClass(): string {
-  /** Explicit light surface behind `object-contain` letterboxing. */
-  return `absolute inset-0 overflow-hidden ${productImageSurfaceClass}`;
+  /** In-flow well inside `aspect-[4/5]` — absolute wrappers broke card height in dense grids. */
+  return `relative h-full w-full min-h-0 overflow-hidden ${productImageSurfaceClass}`;
 }

@@ -38,7 +38,7 @@ function useDeferImageUntilNearView(skip: boolean) {
           io.disconnect();
         }
       },
-      { rootMargin: "520px 0px", threshold: 0.01 },
+      { rootMargin: "160px 0px", threshold: 0.01 },
     );
     io.observe(el);
     return () => io.disconnect();

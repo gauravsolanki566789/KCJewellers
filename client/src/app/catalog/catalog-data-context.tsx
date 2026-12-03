@@ -128,6 +128,7 @@ export function CatalogDataProvider({
         rawCategories,
         allowedIds,
         allowedMetals,
+        { categoryIdsOnly: true },
       ) as CatalogTreeCategory[];
     }
     return rawCategories;

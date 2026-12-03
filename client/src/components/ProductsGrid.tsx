@@ -19,7 +19,7 @@ export default function ProductsGrid() {
   return (
     <div className="glass-card p-4">
       <div className="text-lg font-semibold mb-3">Products</div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 items-start sm:grid-cols-3 gap-3">
         {products.map((p: any) => (
           <ProductCard
             key={p.barcode || p.id}

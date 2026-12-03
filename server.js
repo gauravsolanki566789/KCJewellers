@@ -176,6 +176,8 @@ const { getCatalogInquiryPdfContext } = require('./services/catalogInquiryPdf');
 const {
     parseAllowedCategoryMetals,
     filterCatalogForResellerScope,
+    expandResellerAllowedCategoryScope,
+    maybeHealResellerAllowedCategoryScope,
 } = require('./services/resellerCatalogScope');
 
 // Multer config for ERP sync: save images to public/uploads/web_products/ with barcode as filename
@@ -1516,10 +1518,20 @@ app.get('/api/public/reseller-branding', async (req, res) => {
         const resellerDef = await getResellerDefaultKcThemeId();
         const kc_theme_id = normalizeKcThemeId(rows[0].kc_theme_id, resellerDef);
         const rawCatIds = rows[0].allowed_category_ids;
-        const allowed_category_ids = Array.isArray(rawCatIds)
+        let allowed_category_ids = Array.isArray(rawCatIds)
             ? rawCatIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
             : null;
-        const allowed_category_metals = parseAllowedCategoryMetals(rows[0].allowed_category_metals);
+        let allowed_category_metals = parseAllowedCategoryMetals(rows[0].allowed_category_metals);
+        if (allowed_category_ids?.length) {
+            const expanded = await expandResellerAllowedCategoryScope(
+                query,
+                allowed_category_ids,
+                allowed_category_metals,
+            );
+            allowed_category_ids = expanded.ids;
+            allowed_category_metals = expanded.metals;
+            await maybeHealResellerAllowedCategoryScope(query, rows[0].id, expanded);
+        }
         const slabSettings = parseResellerSlabSettingsServer(rows[0].reseller_slab_settings);
         const storefrontMarginPct = Math.max(
             0,
@@ -7349,10 +7361,17 @@ app.get('/api/catalog', async (req, res) => {
             catalogResellerId = reseller?.id || null;
             const allowed = reseller?.allowed_category_ids;
             if (Array.isArray(allowed) && allowed.length > 0) {
-                filtered = filterCatalogForResellerScope(
-                    categories,
+                const expanded = await expandResellerAllowedCategoryScope(
+                    query,
                     allowed,
                     reseller?.allowed_category_metals,
+                );
+                await maybeHealResellerAllowedCategoryScope(query, reseller.id, expanded);
+                filtered = filterCatalogForResellerScope(
+                    categories,
+                    expanded.ids,
+                    expanded.metals,
+                    { categoryIdsOnly: true },
                 );
             }
         }

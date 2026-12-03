@@ -48,13 +48,17 @@ function categoryHasMetalInScope(categoryId, metalKey, allowedIds, allowedCatego
  * @param {object[]} categories
  * @param {number[]|null} allowedCategoryIds
  * @param {object|null} allowedCategoryMetals
+ * @param {{ categoryIdsOnly?: boolean }} [opts]
+ *   When categoryIdsOnly is true (storefront /api/catalog), keep full subcategories + products;
+ *   client metal tabs filter products like on the main KC host. B2B tooling omits this flag.
  */
-function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCategoryMetals) {
+function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCategoryMetals, opts = {}) {
     const ids = Array.isArray(allowedCategoryIds)
         ? allowedCategoryIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
         : [];
     if (!ids.length) return categories;
 
+    const categoryIdsOnly = !!opts.categoryIdsOnly;
     const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals);
     const idSet = new Set(ids);
 
@@ -62,7 +66,7 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
         .filter((cat) => idSet.has(cat.id))
         .map((cat) => {
             const metalSet = metalsAllowedForCategory(cat.id, metalsMap);
-            if (!metalSet) return cat;
+            if (!metalSet || categoryIdsOnly) return cat;
             const subcategories = (cat.subcategories || [])
                 .map((sub) => {
                     const products = (sub.products || []).filter((p) =>
@@ -76,6 +80,131 @@ function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCa
         .filter((cat) => (cat.subcategories?.length ?? 0) > 0);
 }
 
+function remapAllowedCategoryMetals(metalsMap, idMap) {
+    const out = Object.create(null);
+    for (const [key, val] of Object.entries(metalsMap || {})) {
+        const oldId = parseInt(String(key), 10);
+        if (!Number.isFinite(oldId) || oldId <= 0) continue;
+        const canon = idMap.get(oldId) ?? oldId;
+        const k = String(canon);
+        const cur = Array.isArray(out[k]) ? out[k] : [];
+        const add = Array.isArray(val) ? val : [];
+        out[k] = [...new Set([...cur, ...add])];
+    }
+    return out;
+}
+
+/**
+ * Kumudu sync can grant a duplicate web_categories row (few subs). Map allowed ids to the
+ * richest published category per slug/name (most subcategories).
+ */
+async function expandResellerAllowedCategoryScope(query, allowedCategoryIds, allowedCategoryMetals) {
+    const ids = Array.isArray(allowedCategoryIds)
+        ? allowedCategoryIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+    const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals);
+    if (!ids.length) {
+        return { ids: [], metals: metalsMap, idMap: new Map(), needsHeal: false };
+    }
+
+    const meta = await query(
+        `SELECT id, LOWER(TRIM(slug)) AS slug, LOWER(TRIM(name)) AS name
+         FROM web_categories
+         WHERE id = ANY($1::int[])`,
+        [ids],
+    );
+    const slugList = [...new Set(meta.map((r) => r.slug).filter(Boolean))];
+    const nameList = [...new Set(meta.map((r) => r.name).filter(Boolean))];
+
+    const idMap = new Map();
+    const bestBySlug = new Map();
+    const bestByName = new Map();
+
+    if (slugList.length || nameList.length) {
+        const candidates = await query(
+            `
+            SELECT wc.id,
+                   LOWER(TRIM(wc.slug)) AS slug,
+                   LOWER(TRIM(wc.name)) AS name,
+                   COUNT(ws.id)::int AS sub_count
+            FROM web_categories wc
+            LEFT JOIN web_subcategories ws ON ws.category_id = wc.id
+            WHERE COALESCE(wc.is_published, false) = true
+              AND (
+                (CARDINALITY($1::text[]) > 0 AND LOWER(TRIM(wc.slug)) = ANY($1::text[]))
+                OR (CARDINALITY($2::text[]) > 0 AND LOWER(TRIM(wc.name)) = ANY($2::text[]))
+              )
+            GROUP BY wc.id, wc.slug, wc.name
+            ORDER BY sub_count DESC, wc.id ASC
+            `,
+            [slugList, nameList],
+        );
+        for (const c of candidates) {
+            if (c.slug && !bestBySlug.has(c.slug)) bestBySlug.set(c.slug, c.id);
+            if (c.name && !bestByName.has(c.name)) bestByName.set(c.name, c.id);
+        }
+    }
+
+    for (const r of meta) {
+        const canon =
+            (r.slug && bestBySlug.get(r.slug)) || (r.name && bestByName.get(r.name)) || r.id;
+        idMap.set(r.id, canon);
+    }
+    for (const id of ids) {
+        if (!idMap.has(id)) idMap.set(id, id);
+    }
+
+    const canonicalSet = new Set();
+    for (const id of ids) canonicalSet.add(idMap.get(id) ?? id);
+
+    const remappedMetals = remapAllowedCategoryMetals(metalsMap, idMap);
+    const canonicalIds = [...canonicalSet].sort((a, b) => a - b);
+
+    let needsHeal = canonicalIds.length !== ids.length;
+    if (!needsHeal) {
+        const sortedIn = [...ids].sort((a, b) => a - b);
+        needsHeal = canonicalIds.some((id, i) => id !== sortedIn[i]);
+    }
+    if (!needsHeal) {
+        for (const [oldId, canon] of idMap) {
+            if (oldId !== canon) {
+                needsHeal = true;
+                break;
+            }
+        }
+    }
+    if (!needsHeal) {
+        const oldKeys = Object.keys(metalsMap).sort().join(',');
+        const newKeys = Object.keys(remappedMetals).sort().join(',');
+        needsHeal = oldKeys !== newKeys;
+    }
+
+    return { ids: canonicalIds, metals: remappedMetals, idMap, needsHeal };
+}
+
+async function resolveCanonicalWebCategoryId(query, categoryId) {
+    const id = parseInt(String(categoryId), 10);
+    if (!Number.isFinite(id) || id <= 0) return id;
+    const { idMap } = await expandResellerAllowedCategoryScope(query, [id], null);
+    return idMap.get(id) ?? id;
+}
+
+async function maybeHealResellerAllowedCategoryScope(query, resellerUserId, expanded) {
+    if (!resellerUserId || !expanded?.needsHeal) return;
+    await query(
+        `UPDATE users
+         SET allowed_category_ids = $2::int[],
+             allowed_category_metals = $3::jsonb,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [
+            resellerUserId,
+            expanded.ids,
+            JSON.stringify(expanded.metals || {}),
+        ],
+    );
+}
+
 module.exports = {
     CATALOG_METAL_KEYS,
     parseAllowedCategoryMetals,
@@ -83,4 +212,8 @@ module.exports = {
     productAllowedInCategoryMetalScope,
     categoryHasMetalInScope,
     filterCatalogForResellerScope,
+    expandResellerAllowedCategoryScope,
+    resolveCanonicalWebCategoryId,
+    maybeHealResellerAllowedCategoryScope,
+    remapAllowedCategoryMetals,
 };

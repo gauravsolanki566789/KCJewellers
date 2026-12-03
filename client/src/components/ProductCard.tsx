@@ -216,7 +216,7 @@ export default function ProductCard({
   }
 
   const cardShellClass = cn(
-    'kc-product-card group',
+    'kc-product-card group relative w-full min-w-0',
     catalogBuilderActive
       ? cn(
           'cursor-pointer select-none touch-manipulation',
@@ -230,7 +230,7 @@ export default function ProductCard({
   const imageBlock = (
     <div
       className={cn(
-        'relative isolate aspect-[4/5] overflow-hidden',
+        'relative isolate aspect-[4/5] w-full shrink-0 overflow-hidden',
         productImageWellClass,
       )}
     >
