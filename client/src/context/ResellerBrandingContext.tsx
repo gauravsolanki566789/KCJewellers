@@ -93,7 +93,7 @@ export function ResellerBrandingProvider({
       }
     }
     if (customerTier === CUSTOMER_TIER.RESELLER && auth.isAuthenticated && user) {
-      const wholesale = user as WholesaleUserFields
+      const wholesale = user as WholesaleUserFields & UserBranding
       const bn = wholesale.business_name?.trim()
       const logo = wholesale.logo_url?.trim()
       const mob = String(wholesale.mobile_number || '').replace(/\D/g, '')

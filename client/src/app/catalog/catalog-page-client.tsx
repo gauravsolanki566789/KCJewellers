@@ -38,6 +38,7 @@ import {
 } from '@/lib/routes'
 import {
   buildCatalogSegmentPath,
+  catalogEntitySlug,
   parseCatalogSlugSegments,
   type ParsedCatalogPath,
 } from '@/lib/catalog-paths'

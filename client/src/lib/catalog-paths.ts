@@ -13,6 +13,22 @@ export function normalizeCatalogMetalSegment(seg: string): string | null {
   return null;
 }
 
+/** Fallback when ERP row has no slug — keeps deep links + nav clicks working. */
+export function catalogEntitySlug(entity: {
+  slug?: string | null;
+  name?: string | null;
+  id: number;
+}): string {
+  const raw = String(entity.slug ?? "").trim();
+  if (raw) return raw;
+  const fromName = String(entity.name ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return fromName || String(entity.id);
+}
+
 /** Canonical catalogue path: /catalog/{metal}/{category_slug}/{subcategory_slug} */
 export function buildCatalogSegmentPath(
   metal: string,

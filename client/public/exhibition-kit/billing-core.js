@@ -1381,14 +1381,9 @@ var KcExhibitionBillingModule = (() => {
   function erpCatalogMcPerUnit(line) {
     const cat = Number(line.mc_rate_catalog ?? 0);
     if (Number.isFinite(cat) && cat > 0) return cat;
-    const mc = Number(line.mc_rate ?? 0) || 0;
-    const r = Number(line.mc_rate_slab_r ?? 0) || 0;
-    const r1 = Number(line.mc_rate_slab_r1 ?? 0) || 0;
-    const w = Number(line.mc_rate_slab_w ?? 0) || 0;
-    const f = Number(line.mc_rate_slab_f ?? 0) || 0;
-    const candidates = [mc, r, r1, w, f].filter((n) => n > 0);
-    if (!candidates.length) return 0;
-    return Math.max(...candidates);
+    const mc = Number(line.mc_rate ?? 0);
+    if (Number.isFinite(mc) && mc > 0) return mc;
+    return 0;
   }
   function erpTierMcDiscountPct(line, slab, slabSettings) {
     if (!slabSettings || skipCatalogMcPcDiscount(line)) return 0;

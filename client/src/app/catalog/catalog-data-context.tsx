@@ -120,7 +120,10 @@ export function CatalogDataProvider({
        * Re-filtering by cached category ids left only Kumudu-thin forks (e.g. AIR COLLECTION).
        */
       if (allowedCategoryMetals && Object.keys(allowedCategoryMetals).length > 0) {
-        tree = applyAllowedCategoryMetalsToCatalogTree(tree, allowedCategoryMetals);
+        tree = applyAllowedCategoryMetalsToCatalogTree(
+          tree,
+          allowedCategoryMetals,
+        ) as CatalogTreeCategory[];
       }
       return tree;
     }
@@ -131,9 +134,12 @@ export function CatalogDataProvider({
     if (scopeIds?.length) {
       tree = filterCatalogForResellerScope(tree, scopeIds, scopeMetals, {
         categoryIdsOnly: false,
-      });
+      }) as CatalogTreeCategory[];
     } else if (scopeMetals && Object.keys(scopeMetals).length > 0) {
-      tree = applyAllowedCategoryMetalsToCatalogTree(tree, scopeMetals);
+      tree = applyAllowedCategoryMetalsToCatalogTree(
+        tree,
+        scopeMetals,
+      ) as CatalogTreeCategory[];
     }
     return tree;
   }, [
