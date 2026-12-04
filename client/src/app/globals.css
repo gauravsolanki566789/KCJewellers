@@ -424,9 +424,11 @@ body {
   .kc-catalog-sidebar {
     position: sticky;
     top: calc(var(--kc-header-stack-desktop) + 0.5rem);
-    max-height: calc(100vh - var(--kc-header-stack-desktop) - 1rem);
-    overflow-y: auto;
-    overscroll-behavior: auto;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - var(--kc-header-stack-desktop) - 1.25rem);
+    overflow: hidden;
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
 

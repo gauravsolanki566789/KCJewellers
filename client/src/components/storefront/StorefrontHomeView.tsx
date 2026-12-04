@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { CATALOG_PATH, CONTACT_PATH } from "@/lib/routes";
 import { normalizeCatalogImageSrc } from "@/lib/normalize-image-url";
@@ -90,6 +91,7 @@ function ItemCard({ item, tall }: { item: StorefrontItem; tall?: boolean }) {
   return (
     <Link
       href={normalizeStorefrontHref(item.href)}
+      prefetch
       className="group block overflow-hidden rounded-sm bg-white text-[var(--color-jewelry-black,#1a1814)] shadow-sm ring-1 ring-stone-200/80"
     >
       <TileImage
@@ -245,6 +247,7 @@ function Hero({ site, brandName }: { site: StorefrontSite; brandName: string }) 
           {slide.ctaText ? (
             <Link
               href={normalizeStorefrontHref(slide.ctaHref)}
+              prefetch
               className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-white px-6 text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)] shadow-md transition hover:bg-amber-50"
             >
               {slide.ctaText}
@@ -356,6 +359,7 @@ function SectionBlock({ section }: { section: StorefrontSection }) {
             {section.ctaText ? (
               <Link
                 href={normalizeStorefrontHref(section.ctaHref)}
+                prefetch
                 className="kc-storefront-accent-pill inline-flex min-h-11 items-center rounded-md bg-[var(--kc-accent,#9a1c2e)] px-5 text-sm font-semibold text-white shadow-sm"
               >
                 {section.ctaText}
@@ -364,6 +368,7 @@ function SectionBlock({ section }: { section: StorefrontSection }) {
             {section.secondaryText ? (
               <Link
                 href={normalizeStorefrontHref(section.secondaryHref)}
+                prefetch
                 className="inline-flex min-h-11 items-center rounded-md border border-[var(--kc-accent,#9a1c2e)] px-5 text-sm font-semibold text-[var(--kc-accent,#9a1c2e)]"
               >
                 {section.secondaryText}
@@ -417,6 +422,7 @@ export default function StorefrontHomeView({
   branding: PublicResellerBranding | null;
   preview?: boolean;
 }) {
+  const router = useRouter();
   const brandName = branding?.businessName?.trim() || "Jewellery";
   const shopAllLabel = (site.shopAllLabel || "Shop all").trim() || "Shop all";
   const shopAllHref = normalizeStorefrontHref(site.shopAllHref || CATALOG_PATH);
@@ -424,6 +430,35 @@ export default function StorefrontHomeView({
     () => (site.sections || []).filter((s) => s.enabled !== false),
     [site.sections],
   );
+
+  const prefetchHrefs = useMemo(() => {
+    const hrefs = new Set<string>([CATALOG_PATH, CONTACT_PATH, shopAllHref]);
+    for (const link of site.navLinks || []) {
+      hrefs.add(normalizeStorefrontHref(link.href));
+    }
+    for (const slide of site.hero?.slides || []) {
+      if (slide.ctaHref) hrefs.add(normalizeStorefrontHref(slide.ctaHref));
+    }
+    for (const section of site.sections || []) {
+      if (section.ctaHref) hrefs.add(normalizeStorefrontHref(section.ctaHref));
+      if (section.secondaryHref) hrefs.add(normalizeStorefrontHref(section.secondaryHref));
+      for (const item of section.items || []) {
+        hrefs.add(normalizeStorefrontHref(item.href));
+      }
+    }
+    return [...hrefs];
+  }, [site, shopAllHref]);
+
+  useEffect(() => {
+    if (preview) return;
+    for (const href of prefetchHrefs) {
+      try {
+        router.prefetch(href);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [preview, prefetchHrefs, router]);
 
   useEffect(() => {
     if (preview) return;
@@ -461,6 +496,7 @@ export default function StorefrontHomeView({
               <Link
                 key={link.id}
                 href={normalizeStorefrontHref(link.href)}
+                prefetch
                 className="whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--color-jewelry-black,#1a1814)]/70 hover:bg-stone-100 hover:text-[var(--color-jewelry-black,#1a1814)]"
               >
                 {link.label}
@@ -468,6 +504,7 @@ export default function StorefrontHomeView({
             ))}
             <Link
               href={shopAllHref}
+              prefetch
               className="kc-storefront-accent-pill ml-auto whitespace-nowrap rounded-full bg-[var(--kc-accent,#9a1c2e)] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-white shadow-sm"
             >
               {shopAllLabel}
@@ -498,6 +535,7 @@ export default function StorefrontHomeView({
         </div>
         <Link
           href={CATALOG_PATH}
+          prefetch
           className="mt-6 inline-flex min-h-11 items-center rounded-full border border-stone-300 px-5 text-sm font-medium text-[var(--color-jewelry-black,#1a1814)]"
         >
           Browse catalogue

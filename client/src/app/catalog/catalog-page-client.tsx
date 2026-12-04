@@ -1,6 +1,14 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useState, useMemo, useCallback, useRef } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+  startTransition,
+} from 'react'
 import { flushSync } from 'react-dom'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import ProductCard from '@/components/ProductCard'
@@ -48,6 +56,7 @@ import { useResellerWebsiteAccessBlock } from '@/hooks/useResellerWebsiteAccess'
 import { ResellerSubscriptionExpiredScreen } from '@/components/ResellerSubscriptionExpiredScreen'
 import CatalogSelectionFab from '@/components/catalog/CatalogSelectionFab'
 import WhatsAppCatalogModal from '@/components/catalog/WhatsAppCatalogModal'
+import CatalogStyleNavigator from '@/components/catalog/CatalogStyleNavigator'
 import {
   productMatchesMetal,
   getProductSelectionKey,
@@ -652,6 +661,22 @@ export default function CatalogPageClient() {
     })
   }, [categories, catalogHydrated])
 
+  const visibleMetalTabs = useMemo(() => {
+    return METAL_TABS.filter((tab) =>
+      categories.some((c) =>
+        c.subcategories.some((s) =>
+          s.products.some((p) => productMatchesMetal(p, tab.key)),
+        ),
+      ),
+    )
+  }, [categories])
+
+  useEffect(() => {
+    if (!catalogHydrated || visibleMetalTabs.length === 0) return
+    if (visibleMetalTabs.some((t) => t.key === selectedMetal)) return
+    setSelectedMetal(visibleMetalTabs[0].key)
+  }, [catalogHydrated, visibleMetalTabs, selectedMetal])
+
   /** Filter categories/subcategories/products by selected metal type */
   const metalFilteredCategories = useMemo(() => {
     return categories
@@ -687,45 +712,13 @@ export default function CatalogPageClient() {
     selectedProductType,
   ])
 
-  /**
-   * Reseller vanity hosts: sidebar lists every granted SKU line (like KC), even if the current
-   * metal tab has zero items yet — fixes AIR COLLECTION showing only Kumudu-synced subs.
-   */
-  const navCategories = useMemo(() => {
-    if (!customDomainHost) return filteredCategories
-    let tree = categories
-      .map((cat) => ({
-        ...cat,
-        subcategories: cat.subcategories.map((sub) => ({
-          ...sub,
-          products: sub.products.filter((p) => productMatchesMetal(p, selectedMetal)),
-        })),
-      }))
-      .filter((cat) => cat.subcategories.length > 0)
-    if (
-      showRetailBrowse &&
-      (selectedShopFor !== 'all' || selectedProductType !== 'all')
-    ) {
-      tree = filterCatalogTreeByRetail(tree, selectedShopFor, selectedProductType)
-    }
-    return tree
-  }, [
-    categories,
-    customDomainHost,
-    filteredCategories,
-    selectedMetal,
-    showRetailBrowse,
-    selectedShopFor,
-    selectedProductType,
-  ])
+  /** Sidebar + mobile strips — same tree as the product grid (metal + retail filters). */
+  const navCategories = filteredCategories
 
   /** User tapped a metal tab — update selection + URL (must not be overwritten by path metal). */
   const handleMetalTabClick = useCallback(
     (key: MetalKey) => {
       if (key === selectedMetal) return
-      setSelectedMetal(key)
-      setActiveDesignGroup('all')
-      setStyleNavSubmenuCollapsed(false)
 
       let tree = categories
         .map((cat) => ({
@@ -746,12 +739,36 @@ export default function CatalogPageClient() {
         tree = filterCatalogTreeByRetail(tree, selectedShopFor, selectedProductType)
       }
 
-      if (tree.length > 0) {
-        setActiveStyleId(tree[0].id)
-        setActiveSkuId(tree[0].subcategories[0]?.id ?? null)
+      const first = tree[0]
+      const firstSku = first?.subcategories[0] ?? null
+      startTransition(() => {
+        setSelectedMetal(key)
+        setActiveDesignGroup('all')
+        setStyleNavSubmenuCollapsed(false)
+        if (first) {
+          setActiveStyleId(first.id)
+          setActiveSkuId(firstSku?.id ?? null)
+        } else {
+          setActiveStyleId(null)
+          setActiveSkuId(null)
+        }
+      })
+      if (first?.slug && firstSku?.slug) {
+        const next = catalogPathWithRetailQuery(
+          buildCatalogSegmentPath(key, first.slug, firstSku.slug),
+          showRetailBrowse ? selectedShopFor : 'all',
+          showRetailBrowse ? selectedProductType : 'all',
+        )
+        suppressCanonicalAfterPathSyncRef.current = true
+        router.replace(next, { scroll: false })
       } else {
-        setActiveStyleId(null)
-        setActiveSkuId(null)
+        const next = catalogPathWithRetailQuery(
+          `${CATALOG_PATH}/${key}`,
+          showRetailBrowse ? selectedShopFor : 'all',
+          showRetailBrowse ? selectedProductType : 'all',
+        )
+        suppressCanonicalAfterPathSyncRef.current = true
+        router.replace(next, { scroll: false })
       }
     },
     [
@@ -760,6 +777,7 @@ export default function CatalogPageClient() {
       showRetailBrowse,
       selectedShopFor,
       selectedProductType,
+      router,
     ],
   )
 
@@ -860,11 +878,8 @@ export default function CatalogPageClient() {
   ])
 
   const activeStyle = useMemo(
-    () =>
-      (customDomainHost ? categories : filteredCategories).find((c) => c.id === activeStyleId) ??
-      filteredCategories.find((c) => c.id === activeStyleId) ??
-      null,
-    [categories, customDomainHost, filteredCategories, activeStyleId],
+    () => filteredCategories.find((c) => c.id === activeStyleId) ?? null,
+    [filteredCategories, activeStyleId],
   )
 
   const activeSku = useMemo(
@@ -1120,25 +1135,60 @@ export default function CatalogPageClient() {
     (!storefrontWeightOnly &&
       (priceLow > priceBounds[0] || priceHigh < priceBounds[1]))
 
-  const handleStyleClick = (cat: Category) => {
-    if (cat.id === activeStyleId && cat.subcategories.length > 0) {
-      setStyleNavSubmenuCollapsed((c) => !c)
-      return
-    }
-    setStyleNavSubmenuCollapsed(false)
-    setActiveStyleId(cat.id)
-    if (cat.subcategories.length > 0) {
-      setActiveSkuId(cat.subcategories[0].id)
-    } else {
-      setActiveSkuId(null)
-    }
-  }
+  const pushCatalogSelection = useCallback(
+    (metal: MetalKey, styleSlug: string, skuSlug: string) => {
+      if (!styleSlug || !skuSlug) return
+      const next = catalogPathWithRetailQuery(
+        buildCatalogSegmentPath(metal, styleSlug, skuSlug),
+        showRetailBrowse ? selectedShopFor : 'all',
+        showRetailBrowse ? selectedProductType : 'all',
+      )
+      const current =
+        typeof window !== 'undefined'
+          ? window.location.pathname + window.location.search
+          : ''
+      if (current === next) return
+      suppressCanonicalAfterPathSyncRef.current = true
+      router.replace(next, { scroll: false })
+    },
+    [router, showRetailBrowse, selectedShopFor, selectedProductType],
+  )
 
-  const handleSkuClick = (sub: Subcategory, catId: number) => {
-    setStyleNavSubmenuCollapsed(false)
-    setActiveStyleId(catId)
-    setActiveSkuId(sub.id)
-  }
+  const handleStyleClick = useCallback(
+    (cat: Category) => {
+      if (cat.id === activeStyleId && cat.subcategories.length > 0) {
+        setStyleNavSubmenuCollapsed((c) => !c)
+        return
+      }
+      const firstSku = cat.subcategories[0] ?? null
+      startTransition(() => {
+        setStyleNavSubmenuCollapsed(false)
+        setActiveStyleId(cat.id)
+        setActiveSkuId(firstSku?.id ?? null)
+        setActiveDesignGroup('all')
+      })
+      if (cat.slug && firstSku?.slug) {
+        pushCatalogSelection(selectedMetal, cat.slug, firstSku.slug)
+      }
+    },
+    [activeStyleId, pushCatalogSelection, selectedMetal],
+  )
+
+  const handleSkuClick = useCallback(
+    (sub: Subcategory, catId: number) => {
+      const style = filteredCategories.find((c) => c.id === catId) ?? categories.find((c) => c.id === catId)
+      startTransition(() => {
+        setStyleNavSubmenuCollapsed(false)
+        setActiveStyleId(catId)
+        setActiveSkuId(sub.id)
+        setActiveDesignGroup('all')
+      })
+      if (style?.slug && sub.slug) {
+        pushCatalogSelection(selectedMetal, style.slug, sub.slug)
+      }
+    },
+    [categories, filteredCategories, pushCatalogSelection, selectedMetal],
+  )
 
   const toggleStyleSelectAll = (styleId: number) => {
     const ids = collectFilteredIdsForStyle(filteredCategories, styleId)
@@ -1507,11 +1557,14 @@ export default function CatalogPageClient() {
         {/* Metal tabs — scrolls with page (never sticky; sticky caused overlap on grid/sidebar) */}
         <div className="kc-catalog-tabs -mx-3 px-3 sm:-mx-4 sm:px-4">
           <div
-            className="inline-grid w-full grid-cols-4 gap-0.5 rounded-lg bg-slate-900/20 p-0.5 sm:gap-1 sm:rounded-xl sm:bg-white/40 sm:p-1"
+            className="inline-grid w-full gap-0.5 rounded-lg bg-slate-900/20 p-0.5 sm:gap-1 sm:rounded-xl sm:bg-white/40 sm:p-1"
+            style={{
+              gridTemplateColumns: `repeat(${Math.max(visibleMetalTabs.length, 1)}, minmax(0, 1fr))`,
+            }}
             role="tablist"
             aria-label="Catalogue metal type"
           >
-            {METAL_TABS.map(({ key, label }) => {
+            {visibleMetalTabs.map(({ key, label }) => {
               const isActive = selectedMetal === key
               return (
                 <button
@@ -1750,118 +1803,54 @@ export default function CatalogPageClient() {
           ) : null}
         </div>
 
-        {/* ── Mobile: horizontal chips ── */}
-        <div className="mb-3 space-y-1.5 lg:hidden">
-          {/* Style chips */}
-          <div className="flex flex-col gap-1.5">
-            {catalogBuilderMode && canUseCatalogBuilder && (
-              <div className="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                <span>Style</span>
-                <span className="text-slate-600">Select</span>
-              </div>
-            )}
-            <div
-              ref={mobileStyleStripRef}
-              className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide kc-scroll-contain"
-            >
-              {navCategories.length === 0 ? (
-                <p className="text-slate-500 text-sm py-2">No {METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal} styles</p>
-              ) : navCategories.map((cat) => {
-                const styleScopeIds = collectFilteredIdsForStyle(filteredCategories, cat.id)
-                const sn = styleScopeIds.filter((id) => selectedProductIds.includes(id)).length
-                const allStyle = styleScopeIds.length > 0 && sn === styleScopeIds.length
-                const someStyle = sn > 0 && sn < styleScopeIds.length
-                return (
-                  <div key={cat.id} className="flex shrink-0 items-center gap-1.5">
-                    {catalogBuilderMode && canUseCatalogBuilder && (
+        {/* ── Mobile: searchable chips + All styles sheet ── */}
+        <div className="mb-3 lg:hidden">
+          <CatalogStyleNavigator
+            variant="mobile"
+            categories={navCategories}
+            activeStyleId={activeStyleId}
+            activeSkuId={activeSkuId}
+            styleNavSubmenuCollapsed={styleNavSubmenuCollapsed}
+            metalLabel={METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal}
+            emptyHint={
+              showRetailBrowse && selectedShopFor !== 'all'
+                ? 'No collections match this shop-for filter.'
+                : undefined
+            }
+            onStyleClick={(cat) => handleStyleClick(cat as Category)}
+            onSkuClick={(sub, catId) => handleSkuClick(sub as Subcategory, catId)}
+            mobileStyleStripRef={mobileStyleStripRef}
+            mobileSkuStripRef={mobileSkuStripRef}
+            renderStyleLeading={
+              catalogBuilderMode && canUseCatalogBuilder
+                ? (cat) => {
+                    const styleScopeIds = collectFilteredIdsForStyle(filteredCategories, cat.id)
+                    const sn = styleScopeIds.filter((id) => selectedProductIds.includes(id)).length
+                    const allStyle = styleScopeIds.length > 0 && sn === styleScopeIds.length
+                    const someStyle = sn > 0 && sn < styleScopeIds.length
+                    return (
                       <BulkSelectCheckbox
                         allSelected={allStyle}
                         someSelected={someStyle}
                         onToggle={() => toggleStyleSelectAll(cat.id)}
                         ariaLabel={`Select all items in style ${cat.name}`}
                       />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleStyleClick(cat)}
-                      data-catalog-nav-active={activeStyleId === cat.id ? 'true' : undefined}
-                      className={`kc-nav-chip ${activeStyleId === cat.id ? 'kc-nav-chip--active' : ''}`}
-                    >
-                      {cat.name}
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* SKU pills */}
-          {activeStyle &&
-            activeStyle.subcategories.length > 0 &&
-            !styleNavSubmenuCollapsed && (
-            <div className="flex flex-col gap-1.5">
-              {catalogBuilderMode && canUseCatalogBuilder && (
-                <div className="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  <span>SKU</span>
-                  <span className="text-slate-600">Select</span>
-                </div>
-              )}
-              <div
-                ref={mobileSkuStripRef}
-                className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide kc-scroll-contain"
-              >
-                {activeStyle.subcategories.map((sub) => {
-                  const skuDg = skuBulkDesignGroupForRow(
-                    sub.id,
-                    activeSkuId,
-                    hasDesignGroupFilter,
-                    activeDesignGroup,
-                  )
-                  const skuScopeIds = collectFilteredIdsForSku(
-                    filteredCategories,
-                    activeStyle.id,
-                    sub.id,
-                    skuDg,
-                  )
-                  const kn = skuScopeIds.filter((id) => selectedProductIds.includes(id)).length
-                  const allSku = skuScopeIds.length > 0 && kn === skuScopeIds.length
-                  const someSku = kn > 0 && kn < skuScopeIds.length
-                  const skuBulkAria =
-                    skuDg != null
-                      ? `Select all visible (${skuDg}) items in ${sub.name}`
-                      : `Select all items in SKU ${sub.name}`
-                  return (
-                    <div key={sub.id} className="flex shrink-0 items-center gap-1.5">
-                      {catalogBuilderMode && canUseCatalogBuilder && (
-                        <BulkSelectCheckbox
-                          allSelected={allSku}
-                          someSelected={someSku}
-                          onToggle={() => toggleSkuSelectAll(activeStyle.id, sub.id)}
-                          ariaLabel={skuBulkAria}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleSkuClick(sub, activeStyle.id)}
-                        data-catalog-nav-active={activeSkuId === sub.id ? 'true' : undefined}
-                        className={`kc-chip text-xs ${activeSkuId === sub.id ? 'kc-chip--active' : ''}`}
-                      >
-                        {sub.name}
-                        <span className="ml-1 opacity-50 tabular-nums">{sub.products.length}</span>
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+                    )
+                  }
+                : undefined
+            }
+          />
         </div>
 
         <div className="flex gap-6">
-          {/* ── Desktop sidebar (25 %) ── */}
-          <aside className="hidden w-64 shrink-0 self-start lg:block">
-            {/* Filters — min height reduces layout jump when collection changes */}
-            <div className="kc-surface mb-6 space-y-5 p-4 min-h-[260px]">
+          {/* ── Desktop sidebar: sticky column (filters + searchable styles) ── */}
+          <aside
+            className="kc-catalog-sidebar hidden w-[17.5rem] shrink-0 flex-col gap-3 self-start lg:flex xl:w-72"
+            ref={(el) => {
+              sidebarNavRef.current = el
+            }}
+          >
+            <div className="kc-surface shrink-0 space-y-3 p-3.5">
               <h3 className="kc-section-label">Filters</h3>
               {!isGiftingCatalog ? (
                 <DualRangeSlider
@@ -1895,168 +1884,87 @@ export default function CatalogPageClient() {
               ) : null}
               {hasActiveFilters && (
                 <button
+                  type="button"
                   onClick={() => {
                     setWeightLow(weightBounds[0])
                     setWeightHigh(weightBounds[1])
                     setPriceLow(priceBounds[0])
                     setPriceHigh(priceBounds[1])
                   }}
-                  className="w-full py-1.5 text-xs text-amber-500 hover:text-amber-400 transition-colors"
+                  className="w-full py-1.5 text-xs font-medium text-amber-700 hover:text-amber-800 transition-colors"
                 >
                   Clear filters
                 </button>
               )}
             </div>
-            <nav
-              ref={sidebarNavRef}
-              className="space-y-1 min-h-[12rem] pr-2"
-            >
-              {catalogBuilderMode && canUseCatalogBuilder && (
-                <div className="flex items-center justify-between gap-2 px-2 pb-2 mb-1 border-b border-slate-800/60">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    Style
-                  </span>
-                  <span className="text-[10px] font-medium uppercase text-slate-600">Select</span>
-                </div>
-              )}
-              {navCategories.length === 0 ? (
-                <p className="text-slate-500 text-sm px-2 py-4">
-                  {showRetailBrowse && selectedShopFor !== 'all'
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <CatalogStyleNavigator
+                variant="desktop"
+                categories={navCategories}
+                activeStyleId={activeStyleId}
+                activeSkuId={activeSkuId}
+                styleNavSubmenuCollapsed={styleNavSubmenuCollapsed}
+                metalLabel={METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal}
+                emptyHint={
+                  showRetailBrowse && selectedShopFor !== 'all'
                     ? 'No collections match this shop-for filter. Try All, another type, or ask admin to tag SKUs in Retail tags.'
-                    : `No ${METAL_TABS.find((t) => t.key === selectedMetal)?.label ?? selectedMetal} styles`}
-                </p>
-              ) : (
-                navCategories.map((cat) => {
-                  const isExpanded =
-                    activeStyleId === cat.id &&
-                    !(styleNavSubmenuCollapsed && cat.subcategories.length > 0)
-                  const isActive = activeStyleId === cat.id
-                  const styleScopeIds = collectFilteredIdsForStyle(filteredCategories, cat.id)
-                  const sn = styleScopeIds.filter((id) => selectedProductIds.includes(id)).length
-                  const allStyle = styleScopeIds.length > 0 && sn === styleScopeIds.length
-                  const someStyle = sn > 0 && sn < styleScopeIds.length
-                  return (
-                    <div key={cat.id}>
-                      <div
-                        className={`flex w-full items-center gap-1.5 rounded-lg px-1 py-0.5 ${
-                          isActive ? 'bg-slate-800/50' : ''
-                        }`}
-                      >
-                        {catalogBuilderMode && canUseCatalogBuilder && (
+                    : undefined
+                }
+                onStyleClick={(cat) => handleStyleClick(cat as Category)}
+                onSkuClick={(sub, catId) => handleSkuClick(sub as Subcategory, catId)}
+                renderStyleLeading={
+                  catalogBuilderMode && canUseCatalogBuilder
+                    ? (cat) => {
+                        const styleScopeIds = collectFilteredIdsForStyle(filteredCategories, cat.id)
+                        const sn = styleScopeIds.filter((id) => selectedProductIds.includes(id)).length
+                        const allStyle = styleScopeIds.length > 0 && sn === styleScopeIds.length
+                        const someStyle = sn > 0 && sn < styleScopeIds.length
+                        return (
                           <BulkSelectCheckbox
                             allSelected={allStyle}
                             someSelected={someStyle}
                             onToggle={() => toggleStyleSelectAll(cat.id)}
                             ariaLabel={`Select all items in style ${cat.name}`}
                           />
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleStyleClick(cat)}
-                          data-catalog-nav-active={
-                            isActive && cat.subcategories.length === 0 ? 'true' : undefined
-                          }
-                          aria-expanded={
-                            cat.subcategories.length > 0
-                              ? activeStyleId === cat.id
-                                ? !styleNavSubmenuCollapsed
-                                : false
-                              : undefined
-                          }
-                          className={`flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-2 rounded-lg text-left transition-colors ${
-                            isActive
-                              ? 'font-semibold text-amber-600'
-                              : 'text-slate-600 hover:text-[var(--color-jewelry-black,#1a1814)] hover:bg-slate-800/15'
-                          }`}
-                        >
-                          <span className="font-semibold text-sm tracking-wide uppercase truncate">
-                            {cat.name}
-                          </span>
-                          {isExpanded ? (
-                            <ChevronDown className="size-4 shrink-0 text-slate-500" />
-                          ) : (
-                            <ChevronRight className="size-4 shrink-0 text-slate-500" />
-                          )}
-                        </button>
-                      </div>
-
-                      {isExpanded && cat.subcategories.length > 0 && (
-                        <>
-                          {catalogBuilderMode && canUseCatalogBuilder && (
-                            <div className="ml-3 mt-1 flex items-center justify-between pl-3 border-l border-slate-800">
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-600">
-                                SKU
-                              </span>
-                              <span className="text-[10px] font-medium uppercase text-slate-600 pr-1">
-                                Select
-                              </span>
-                            </div>
-                          )}
-                          <div className="ml-3 mt-0.5 mb-1 space-y-0.5 border-l border-slate-800 pl-3">
-                            {cat.subcategories.map((sub) => {
-                              const isSubActive = activeSkuId === sub.id
-                              const skuDg = skuBulkDesignGroupForRow(
-                                sub.id,
-                                activeSkuId,
-                                hasDesignGroupFilter,
-                                activeDesignGroup,
-                              )
-                              const skuScopeIds = collectFilteredIdsForSku(
-                                filteredCategories,
-                                cat.id,
-                                sub.id,
-                                skuDg,
-                              )
-                              const kn = skuScopeIds.filter((id) =>
-                                selectedProductIds.includes(id),
-                              ).length
-                              const allSku = skuScopeIds.length > 0 && kn === skuScopeIds.length
-                              const someSku = kn > 0 && kn < skuScopeIds.length
-                              const skuBulkAria =
-                                skuDg != null
-                                  ? `Select all visible (${skuDg}) items in ${sub.name}`
-                                  : `Select all items in SKU ${sub.name}`
-                              return (
-                                <div
-                                  key={sub.id}
-                                  className={`flex w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 ${
-                                    isSubActive ? 'bg-amber-500/5' : ''
-                                  }`}
-                                >
-                                  {catalogBuilderMode && canUseCatalogBuilder && (
-                                    <BulkSelectCheckbox
-                                      allSelected={allSku}
-                                      someSelected={someSku}
-                                      onToggle={() => toggleSkuSelectAll(cat.id, sub.id)}
-                                      ariaLabel={skuBulkAria}
-                                    />
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSkuClick(sub, cat.id)}
-                                    data-catalog-nav-active={isSubActive ? 'true' : undefined}
-                                    className={`min-w-0 flex-1 text-left px-2 py-1.5 rounded-md text-sm transition-colors ${
-                                      isSubActive
-                                        ? 'bg-amber-500/10 text-amber-600 font-semibold'
-                                        : 'text-slate-600 hover:text-slate-100 hover:bg-slate-800/15'
-                                    }`}
-                                  >
-                                    {sub.name}
-                                    <span className="ml-1.5 text-xs font-medium tabular-nums text-slate-500">
-                                      {sub.products.length}
-                                    </span>
-                                  </button>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )
-                })
-              )}
-            </nav>
+                        )
+                      }
+                    : undefined
+                }
+                renderSkuLeading={
+                  catalogBuilderMode && canUseCatalogBuilder
+                    ? (sub, cat) => {
+                        const skuDg = skuBulkDesignGroupForRow(
+                          sub.id,
+                          activeSkuId,
+                          hasDesignGroupFilter,
+                          activeDesignGroup,
+                        )
+                        const skuScopeIds = collectFilteredIdsForSku(
+                          filteredCategories,
+                          cat.id,
+                          sub.id,
+                          skuDg,
+                        )
+                        const kn = skuScopeIds.filter((id) => selectedProductIds.includes(id)).length
+                        const allSku = skuScopeIds.length > 0 && kn === skuScopeIds.length
+                        const someSku = kn > 0 && kn < skuScopeIds.length
+                        const skuBulkAria =
+                          skuDg != null
+                            ? `Select all visible (${skuDg}) items in ${sub.name}`
+                            : `Select all items in SKU ${sub.name}`
+                        return (
+                          <BulkSelectCheckbox
+                            allSelected={allSku}
+                            someSelected={someSku}
+                            onToggle={() => toggleSkuSelectAll(cat.id, sub.id)}
+                            ariaLabel={skuBulkAria}
+                          />
+                        )
+                      }
+                    : undefined
+                }
+              />
+            </div>
           </aside>
 
           {/* ── Right: product grid (75 %) ── */}

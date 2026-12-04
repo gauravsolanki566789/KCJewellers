@@ -21,6 +21,12 @@ import { useCustomerTier } from "@/context/CustomerTierContext";
 import { KC_RATES_UPDATED_EVENT } from "@/lib/reseller-rates-events";
 import { catalogApiQueryForStorefront, ratesApiQueryForStorefront } from "@/lib/storefront-domain";
 import { useResellerBranding } from "@/context/ResellerBrandingContext";
+import { useAuth } from "@/hooks/useAuth";
+import { CUSTOMER_TIER, type WholesaleUserFields } from "@/lib/customer-tier";
+import {
+  applyAllowedCategoryMetalsToCatalogTree,
+  filterCatalogForResellerScope,
+} from "@/lib/reseller-catalog-scope";
 
 export type CatalogTreeCategory = {
   id: number;
@@ -81,8 +87,9 @@ export function CatalogDataProvider({
   const [retailBrowseByMetal, setRetailBrowseByMetal] = useState<CatalogRetailBrowseByMetal>(
     () => ({ ...DEFAULT_CATALOG_RETAIL_BROWSE_BY_METAL }),
   );
-  const { tierReady } = useCustomerTier();
-  const { customDomainHost } = useResellerBranding();
+  const auth = useAuth();
+  const { tierReady, customerTier } = useCustomerTier();
+  const { customDomainHost, allowedCategoryIds, allowedCategoryMetals } = useResellerBranding();
   const applyRetailSettings = useCallback((data: { retail_browse_by_metal?: unknown; retail_browse_enabled?: boolean }) => {
     const byMetal = parseCatalogRetailBrowseByMetal(data?.retail_browse_by_metal);
     if (
@@ -100,15 +107,45 @@ export function CatalogDataProvider({
     retailBrowseByMetal.gold || retailBrowseByMetal.silver || retailBrowseByMetal.diamond;
   const categories = useMemo(() => {
     if (!tierReady) return rawCategories;
-    /**
-     * Main KC host: full shared catalogue.
-     * Reseller vanity host: GET /api/catalog?domain=… is already scoped server-side
-     * (canonical style ids + full SKU tree). Re-filtering with cached branding JWT ids
-     * left only Kumudu-thin AIR COLLECTION forks on jpsilvers.in.
-     */
-    if (!customDomainHost) return rawCategories;
-    return rawCategories;
-  }, [tierReady, rawCategories, customDomainHost]);
+    let tree = rawCategories;
+    const sessionUser = auth.user as WholesaleUserFields | undefined;
+    const sessionResellerOnKc =
+      !customDomainHost &&
+      auth.isAuthenticated === true &&
+      customerTier === CUSTOMER_TIER.RESELLER;
+
+    if (customDomainHost) {
+      /**
+       * Vanity host: GET /api/catalog?domain=… is already scoped server-side.
+       * Re-filtering by cached category ids left only Kumudu-thin forks (e.g. AIR COLLECTION).
+       */
+      if (allowedCategoryMetals && Object.keys(allowedCategoryMetals).length > 0) {
+        tree = applyAllowedCategoryMetalsToCatalogTree(tree, allowedCategoryMetals);
+      }
+      return tree;
+    }
+
+    const scopeIds = sessionResellerOnKc ? sessionUser?.allowed_category_ids : null;
+    const scopeMetals = sessionResellerOnKc ? sessionUser?.allowed_category_metals : null;
+
+    if (scopeIds?.length) {
+      tree = filterCatalogForResellerScope(tree, scopeIds, scopeMetals, {
+        categoryIdsOnly: false,
+      });
+    } else if (scopeMetals && Object.keys(scopeMetals).length > 0) {
+      tree = applyAllowedCategoryMetalsToCatalogTree(tree, scopeMetals);
+    }
+    return tree;
+  }, [
+    tierReady,
+    rawCategories,
+    customDomainHost,
+    allowedCategoryIds,
+    allowedCategoryMetals,
+    auth.isAuthenticated,
+    auth.user,
+    customerTier,
+  ]);
 
   const bootstrap = useCallback(async () => {
     try {
@@ -146,6 +183,33 @@ export function CatalogDataProvider({
     if (hasUsableSsrSnapshot) return;
     bootstrap();
   }, [bootstrap, hasUsableSsrSnapshot]);
+
+  /** Reseller KC login: drop cached public catalogue so /api/catalog returns scoped tree (session cookie). */
+  const resellerScopeKey = useMemo(() => {
+    const u = auth.user as WholesaleUserFields | undefined;
+    if (!tierReady || customDomainHost || customerTier !== CUSTOMER_TIER.RESELLER) return "";
+    const ids = Array.isArray(u?.allowed_category_ids) ? u!.allowed_category_ids!.join(",") : "";
+    return `${auth.isAuthenticated === true}:${ids}`;
+  }, [
+    tierReady,
+    customDomainHost,
+    customerTier,
+    auth.isAuthenticated,
+    auth.user,
+  ]);
+
+  useEffect(() => {
+    if (!resellerScopeKey || !tierReady) return;
+    const catalogUrl = `${url}/api/catalog${catalogApiQueryForStorefront()}`;
+    invalidateCachedGet(catalogUrl);
+    cachedGet(catalogUrl, () => axios.get(catalogUrl))
+      .then((catalogRes) => {
+        setRawCategories(catalogRes.data?.categories ?? []);
+      })
+      .catch(() => {
+        /* keep prior tree */
+      });
+  }, [resellerScopeKey, tierReady, url]);
 
   const refresh = useCallback(async () => {
     setIsRefreshing(true);

@@ -371,6 +371,79 @@ function graftResellerCatalogProductsFromMainTree(mainTree, resellerTree) {
     }));
 }
 
+/**
+ * Drop products (and empty subs/categories) outside admin "Allowed catalogue categories" metal scope.
+ * Run after grafting from the KC main tree so resellers never see gold SKUs when only silver is granted.
+ */
+function applyResellerProductMetalScopeToTree(tree, allowedCategoryMetals) {
+    const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals);
+    if (!Object.keys(metalsMap).length) return tree || [];
+    return (tree || [])
+        .map((cat) => {
+            const metalSet = metalsAllowedForCategory(cat.id, metalsMap);
+            if (!metalSet) return cat;
+            const subcategories = (cat.subcategories || [])
+                .map((sub) => ({
+                    ...sub,
+                    products: (sub.products || []).filter((p) =>
+                        productAllowedInCategoryMetalScope(p.metal_type, metalSet),
+                    ),
+                }))
+                .filter((sub) => (sub.products?.length ?? 0) > 0);
+            return { ...cat, subcategories };
+        })
+        .filter((cat) => (cat.subcategories?.length ?? 0) > 0);
+}
+
+/**
+ * Full storefront catalogue pipeline for a reseller account (vanity domain or KC login).
+ */
+async function buildFilteredStorefrontCatalogForReseller(
+    query,
+    fullCategories,
+    resellerUserId,
+    allowedCategoryIds,
+    allowedCategoryMetals,
+) {
+    const allowed = Array.isArray(allowedCategoryIds) ? allowedCategoryIds : [];
+    if (!allowed.length) {
+        return { categories: fullCategories, expanded: null, resellerId: null };
+    }
+    const expanded = await resolveResellerStorefrontCatalogScope(
+        query,
+        resellerUserId,
+        allowed,
+        allowedCategoryMetals,
+    );
+    if (resellerUserId) {
+        await maybeHealResellerAllowedCategoryScope(query, resellerUserId, expanded);
+    }
+    const catalogAllowIds = [
+        ...new Set(
+            [...(expanded.ids || []), ...(expanded.mergedIds || [])]
+                .map((n) => parseInt(String(n), 10))
+                .filter((n) => Number.isFinite(n) && n > 0),
+        ),
+    ];
+    let filtered = buildResellerStorefrontCatalogFromMainTree(fullCategories, catalogAllowIds, expanded.metals, {
+        categoryIdsOnly: true,
+        matchSlugs: expanded.matchSlugs,
+        matchNames: expanded.matchNames,
+        extraCategoryIds: expanded.mergedIds,
+    });
+    filtered = await finalizeResellerStorefrontCatalogTree(query, fullCategories, filtered);
+    filtered = graftResellerCatalogProductsFromMainTree(fullCategories, filtered);
+    filtered = applyResellerProductMetalScopeToTree(filtered, expanded.metals);
+    filtered = await augmentResellerCatalogWithKumuduProducts(
+        query,
+        resellerUserId,
+        fullCategories,
+        filtered,
+    );
+    filtered = applyResellerProductMetalScopeToTree(filtered, expanded.metals);
+    return { categories: filtered, expanded, resellerId: resellerUserId };
+}
+
 function filterCatalogForResellerScope(categories, allowedCategoryIds, allowedCategoryMetals, opts = {}) {
     const ids = Array.isArray(allowedCategoryIds)
         ? allowedCategoryIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
@@ -855,5 +928,7 @@ module.exports = {
     augmentResellerCatalogWithKumuduProducts,
     buildResellerStorefrontCatalogFromMainTree,
     graftResellerCatalogProductsFromMainTree,
+    applyResellerProductMetalScopeToTree,
+    buildFilteredStorefrontCatalogForReseller,
     styleNameKey,
 };

@@ -3,7 +3,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { useCustomerTier } from '@/context/CustomerTierContext'
-import { CUSTOMER_TIER } from '@/lib/customer-tier'
+import { CUSTOMER_TIER, type WholesaleUserFields } from '@/lib/customer-tier'
 import type { PublicResellerBranding } from '@/lib/reseller-branding-server'
 import type { ResellerModuleAccess } from '@/lib/reseller-subscription'
 
@@ -93,19 +93,28 @@ export function ResellerBrandingProvider({
       }
     }
     if (customerTier === CUSTOMER_TIER.RESELLER && auth.isAuthenticated && user) {
-      const bn = user.business_name?.trim()
-      const logo = user.logo_url?.trim()
-      const mob = String(user.mobile_number || '').replace(/\D/g, '')
+      const wholesale = user as WholesaleUserFields
+      const bn = wholesale.business_name?.trim()
+      const logo = wholesale.logo_url?.trim()
+      const mob = String(wholesale.mobile_number || '').replace(/\D/g, '')
       const contactPhoneDigits = mob.length >= 10 ? mob.slice(-10) : mob.length > 0 ? mob : null
-      if (bn || logo) {
+      const rawIds = wholesale.allowed_category_ids
+      const allowedCategoryIds = Array.isArray(rawIds)
+        ? rawIds.map((n) => parseInt(String(n), 10)).filter((n) => Number.isFinite(n) && n > 0)
+        : null
+      const allowedCategoryMetals =
+        wholesale.allowed_category_metals && typeof wholesale.allowed_category_metals === 'object'
+          ? wholesale.allowed_category_metals
+          : null
+      if (bn || logo || (allowedCategoryIds && allowedCategoryIds.length > 0)) {
         return {
           businessName: bn || 'Partner store',
           logoUrl: logo || null,
           active: true,
           customDomainHost: false,
           contactPhoneDigits,
-          allowedCategoryIds: null,
-          allowedCategoryMetals: null,
+          allowedCategoryIds: allowedCategoryIds?.length ? allowedCategoryIds : null,
+          allowedCategoryMetals,
           investEnabled: true,
           storefrontMarginPct: 0,
           showMrpBehindBox: false,

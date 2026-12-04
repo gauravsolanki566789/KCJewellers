@@ -58,6 +58,30 @@ export type FilterCatalogForResellerScopeOpts = {
   categoryIdsOnly?: boolean
 }
 
+/** Strip products outside per-category metal grants (after server/id filter). */
+export function applyAllowedCategoryMetalsToCatalogTree(
+  categories: CatalogTreeCategory[],
+  allowedCategoryMetals: unknown,
+): CatalogTreeCategory[] {
+  const metalsMap = parseAllowedCategoryMetals(allowedCategoryMetals)
+  if (!Object.keys(metalsMap).length) return categories
+  return categories
+    .map((cat) => {
+      const metalSet = metalsAllowedForCategory(cat.id, metalsMap)
+      if (!metalSet) return cat
+      const subcategories = (cat.subcategories || [])
+        .map((sub) => ({
+          ...sub,
+          products: (sub.products || []).filter((p) =>
+            productAllowedInMetalScope(p.metal_type, metalSet),
+          ),
+        }))
+        .filter((sub) => (sub.products?.length ?? 0) > 0)
+      return { ...cat, subcategories }
+    })
+    .filter((cat) => (cat.subcategories?.length ?? 0) > 0)
+}
+
 export function filterCatalogForResellerScope(
   categories: CatalogTreeCategory[],
   allowedCategoryIds: number[] | null | undefined,

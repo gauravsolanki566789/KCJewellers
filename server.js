@@ -182,10 +182,7 @@ const {
     maybeHealResellerAllowedCategoryScope,
     unionPublishedStylePeers,
     mergeCatalogStyleBranches,
-    finalizeResellerStorefrontCatalogTree,
-    augmentResellerCatalogWithKumuduProducts,
-    buildResellerStorefrontCatalogFromMainTree,
-    graftResellerCatalogProductsFromMainTree,
+    buildFilteredStorefrontCatalogForReseller,
 } = require('./services/resellerCatalogScope');
 
 // Multer config for ERP sync: save images to public/uploads/web_products/ with barcode as filename
@@ -7391,39 +7388,14 @@ app.get('/api/catalog', async (req, res) => {
             catalogResellerId = reseller?.id || null;
             const allowed = reseller?.allowed_category_ids;
             if (Array.isArray(allowed) && allowed.length > 0) {
-                const expanded = await resolveResellerStorefrontCatalogScope(
+                const built = await buildFilteredStorefrontCatalogForReseller(
                     query,
+                    categories,
                     reseller.id,
                     allowed,
                     reseller?.allowed_category_metals,
                 );
-                await maybeHealResellerAllowedCategoryScope(query, reseller.id, expanded);
-                const catalogAllowIds = [
-                    ...new Set(
-                        [...(expanded.ids || []), ...(expanded.mergedIds || [])]
-                            .map((n) => parseInt(String(n), 10))
-                            .filter((n) => Number.isFinite(n) && n > 0),
-                    ),
-                ];
-                filtered = buildResellerStorefrontCatalogFromMainTree(
-                    categories,
-                    catalogAllowIds,
-                    expanded.metals,
-                    {
-                        categoryIdsOnly: true,
-                        matchSlugs: expanded.matchSlugs,
-                        matchNames: expanded.matchNames,
-                        extraCategoryIds: expanded.mergedIds,
-                    },
-                );
-                filtered = await finalizeResellerStorefrontCatalogTree(query, categories, filtered);
-                filtered = graftResellerCatalogProductsFromMainTree(categories, filtered);
-                filtered = await augmentResellerCatalogWithKumuduProducts(
-                    query,
-                    catalogResellerId,
-                    categories,
-                    filtered,
-                );
+                filtered = built.categories;
                 scheduleReplaySkippedKumuduEvents(
                     {
                         query,
@@ -7435,6 +7407,34 @@ app.get('/api/catalog', async (req, res) => {
                     },
                     reseller.id,
                 );
+            }
+        } else if (req.isAuthenticated() && req.user?.id) {
+            const sessionTier = String(req.user.customer_tier || '').toUpperCase();
+            const sessionRole = String(req.user.role || '').toLowerCase();
+            const sessionIsStaffAdmin =
+                sessionRole === 'admin' ||
+                sessionRole === 'super_admin' ||
+                sessionTier === 'ADMIN';
+            if (sessionTier === 'RESELLER' && !sessionIsStaffAdmin) {
+                const scopeRows = await query(
+                    `SELECT id, allowed_category_ids,
+                            COALESCE(allowed_category_metals, '{}'::jsonb) AS allowed_category_metals
+                     FROM users WHERE id = $1`,
+                    [req.user.id],
+                );
+                const scopeUser = scopeRows[0];
+                const sessionAllowed = scopeUser?.allowed_category_ids;
+                if (Array.isArray(sessionAllowed) && sessionAllowed.length > 0) {
+                    const built = await buildFilteredStorefrontCatalogForReseller(
+                        query,
+                        categories,
+                        scopeUser.id,
+                        sessionAllowed,
+                        parseAllowedCategoryMetals(scopeUser.allowed_category_metals),
+                    );
+                    filtered = built.categories;
+                    catalogResellerId = scopeUser.id;
+                }
             }
         }
         if (catalogResellerId) {

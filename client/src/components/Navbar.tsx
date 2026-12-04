@@ -332,10 +332,11 @@ export default function Navbar() {
                     key={href}
                     href={href}
                     prefetch
-                    className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors ${
+                    scroll={false}
+                    className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors touch-manipulation ${
                       active
                         ? 'text-amber-600 ring-1 ring-amber-500/25 bg-amber-500/8'
-                        : 'text-slate-600 hover:text-slate-100'
+                        : 'text-slate-600 hover:text-[var(--color-jewelry-black,#1a1814)]'
                     }`}
                   >
                     {label}
@@ -346,10 +347,11 @@ export default function Navbar() {
                 <Link
                   href={CATALOG_PATH}
                   prefetch
-                  className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors ${
+                  scroll={false}
+                  className={`inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[12px] font-medium tracking-[0.06em] uppercase transition-colors touch-manipulation ${
                     navIsActive(pathname, CATALOG_PATH)
                       ? 'text-amber-600 ring-1 ring-amber-500/25 bg-amber-500/8'
-                      : 'text-slate-600 hover:text-slate-100'
+                      : 'text-slate-600 hover:text-[var(--color-jewelry-black,#1a1814)]'
                   }`}
                 >
                   Shop
@@ -399,10 +401,11 @@ export default function Navbar() {
                 key={href}
                 href={href}
                 prefetch
+                scroll={false}
                 aria-label={
                   profileDot ? `${label}, ${profileAttention} updates` : label
                 }
-                className={`kc-mobile-nav-link active:scale-[0.97] ${
+                className={`kc-mobile-nav-link touch-manipulation active:scale-[0.97] ${
                   active ? 'kc-mobile-nav-link--active' : ''
                 }`}
               >
