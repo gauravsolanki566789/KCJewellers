@@ -421,15 +421,19 @@ body {
     }
   }
 
+  /* Sticky + height only from lg — never force display:flex (that overrides Tailwind `hidden` on mobile). */
   .kc-catalog-sidebar {
-    position: sticky;
-    top: calc(var(--kc-header-stack-desktop) + 0.5rem);
-    display: flex;
-    flex-direction: column;
-    max-height: calc(100vh - var(--kc-header-stack-desktop) - 1.25rem);
-    overflow: hidden;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+  }
+
+  @media (min-width: 1024px) {
+    .kc-catalog-sidebar {
+      position: sticky;
+      top: calc(var(--kc-header-stack-desktop) + 0.5rem);
+      max-height: calc(100vh - var(--kc-header-stack-desktop) - 1.25rem);
+      overflow: hidden;
+    }
   }
 
   /* Legacy alias — not sticky */

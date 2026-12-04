@@ -1755,7 +1755,7 @@ export default function CatalogPageClient() {
         ) : null}
 
         {/* Mobile filters — above nav chips so products appear sooner */}
-        <div className="mb-2.5 md:hidden">
+        <div className="mb-2.5 lg:hidden">
           <button
             type="button"
             onClick={() => setMobileFiltersOpen((o) => !o)}
@@ -1825,8 +1825,8 @@ export default function CatalogPageClient() {
           ) : null}
         </div>
 
-        {/* ── Mobile: searchable chips + All styles sheet ── */}
-        <div className="mb-3 md:hidden">
+        {/* ── Mobile / tablet: searchable chips + All styles sheet ── */}
+        <div className="mb-3 lg:hidden">
           <CatalogStyleNavigator
             variant="mobile"
             categories={navCategories}
@@ -1867,7 +1867,7 @@ export default function CatalogPageClient() {
         <div className="flex gap-6">
           {/* ── Desktop sidebar: sticky column (filters + searchable styles) ── */}
           <aside
-            className="kc-catalog-sidebar hidden w-[15.5rem] shrink-0 flex-col gap-3 self-start md:flex lg:w-[17.5rem] xl:w-72"
+            className="kc-catalog-sidebar hidden min-h-0 w-[17.5rem] shrink-0 flex-col gap-3 self-start lg:flex xl:w-72"
             ref={(el) => {
               sidebarNavRef.current = el
             }}
@@ -1919,7 +1919,7 @@ export default function CatalogPageClient() {
                 </button>
               )}
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <CatalogStyleNavigator
                 variant="desktop"
                 categories={navCategories}

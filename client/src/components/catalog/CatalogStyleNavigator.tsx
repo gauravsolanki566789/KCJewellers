@@ -263,11 +263,14 @@ export default function CatalogStyleNavigator({
   )
 
   const jumpToLetter = useCallback((letter: string, root: HTMLElement | null) => {
-    const el = letterRefs.current.get(letter)
-    if (!el || !root) return
-    const rootRect = root.getBoundingClientRect()
-    const elRect = el.getBoundingClientRect()
-    root.scrollTop += elRect.top - rootRect.top - 8
+    if (!root || !letter) return
+    const target =
+      root.querySelector<HTMLElement>(`[data-catalog-letter="${letter}"]`) ||
+      letterRefs.current.get(letter)
+    if (!target) return
+    const nextTop =
+      target.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - 6
+    root.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' })
   }, [])
 
   useEffect(() => {
@@ -282,7 +285,7 @@ export default function CatalogStyleNavigator({
   }, [mobileBrowseOpen])
 
   const letterRail = (getRoot: () => HTMLElement | null) =>
-    letters.length > 4 ? (
+    letters.length > 1 ? (
       <div
         className="flex flex-wrap gap-0.5 px-0.5"
         role="navigation"
@@ -292,8 +295,12 @@ export default function CatalogStyleNavigator({
           <button
             key={letter}
             type="button"
-            onClick={() => jumpToLetter(letter, getRoot())}
-            className="flex h-7 min-w-7 items-center justify-center rounded-md px-1 text-[10px] font-bold text-[var(--color-jewelry-black,#1a1814)]/60 hover:bg-amber-500/12 hover:text-amber-900 touch-manipulation"
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              jumpToLetter(letter, getRoot())
+            }}
+            className="flex h-8 min-w-8 items-center justify-center rounded-md px-1 text-[11px] font-bold text-[var(--color-jewelry-black,#1a1814)] hover:bg-amber-500/15 hover:text-amber-950 active:bg-amber-500/25 touch-manipulation"
           >
             {letter}
           </button>
@@ -364,7 +371,10 @@ export default function CatalogStyleNavigator({
           }
         >
           {showLetter ? (
-            <p className="sticky top-0 z-[1] bg-[color-mix(in_oklab,var(--kc-surface,#faf7f2)_94%,white)] px-2 py-1 text-[10px] font-bold tracking-[0.14em] text-[var(--color-jewelry-black,#1a1814)]/50 backdrop-blur-sm">
+            <p
+              data-catalog-letter={letter}
+              className="sticky top-0 z-[1] bg-[color-mix(in_oklab,var(--kc-surface,#faf7f2)_94%,white)] px-2 py-1 text-[10px] font-bold tracking-[0.14em] text-[var(--color-jewelry-black,#1a1814)]/50 backdrop-blur-sm"
+            >
               {letter}
             </p>
           ) : null}
@@ -452,7 +462,7 @@ export default function CatalogStyleNavigator({
 
   if (variant === 'desktop') {
     return (
-      <div className="flex h-full min-h-0 flex-col gap-2 rounded-xl border border-stone-200/80 bg-white/90 p-2.5 shadow-sm">
+      <div className="flex h-full min-h-0 max-h-full flex-col gap-2 rounded-xl border border-stone-200/80 bg-white/90 p-2.5 shadow-sm">
         <div className="shrink-0 space-y-1.5">
           <div className="flex items-center justify-between gap-2 px-0.5">
             <h3 className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--color-jewelry-black,#1a1814)]/50">
@@ -477,7 +487,7 @@ export default function CatalogStyleNavigator({
             <button
               type="button"
               onClick={() => setDesktopBrowseAll((v) => !v)}
-              className="flex w-full min-h-9 items-center justify-center gap-1.5 rounded-lg border border-dashed border-stone-300 bg-stone-50/80 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/70 hover:border-amber-400/50 hover:bg-amber-500/5 touch-manipulation"
+              className="flex w-full min-h-9 items-center justify-center gap-1.5 rounded-lg border border-dashed border-stone-300 bg-stone-50/80 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)] hover:border-amber-400/50 hover:bg-amber-500/5 touch-manipulation"
             >
               <LayoutGrid className="size-3.5 opacity-60" aria-hidden />
               {desktopBrowseAll
@@ -489,13 +499,16 @@ export default function CatalogStyleNavigator({
         </div>
         <nav
           ref={listRef}
-          className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pr-0.5 kc-scroll-contain"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 kc-scroll-contain [scrollbar-gutter:stable]"
+          style={{ maxHeight: 'min(28rem, calc(100vh - 16rem))' }}
           aria-label="Catalogue styles"
         >
-          {renderList(desktopListCategories, {
-            dense: true,
-            showRecent: !q && !desktopBrowseAll,
-          })}
+          <div className="space-y-0.5 pb-3">
+            {renderList(desktopListCategories, {
+              dense: true,
+              showRecent: !q && !desktopBrowseAll,
+            })}
+          </div>
         </nav>
       </div>
     )
@@ -505,7 +518,7 @@ export default function CatalogStyleNavigator({
   const showChipStrip = !isLargeCatalog && !q
 
   return (
-    <div className="space-y-2 md:hidden">
+    <div className="space-y-2">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <StyleSearchField
@@ -647,13 +660,15 @@ export default function CatalogStyleNavigator({
           </div>
           <nav
             ref={sheetListRef}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] kc-scroll-contain"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] kc-scroll-contain [scrollbar-gutter:stable]"
           >
-            {renderList(filtered, {
-              dense: true,
-              showRecent: true,
-              onPicked: () => setMobileBrowseOpen(false),
-            })}
+            <div className="space-y-0.5">
+              {renderList(filtered, {
+                dense: true,
+                showRecent: true,
+                onPicked: () => setMobileBrowseOpen(false),
+              })}
+            </div>
           </nav>
         </div>
       ) : null}
