@@ -335,10 +335,14 @@ function selectionMatchesPath(
   const styleSlug = parsed.styleSlug?.toLowerCase().trim()
   const skuSlug = parsed.skuSlug?.toLowerCase().trim()
   if (!styleSlug) return true
-  const cat = cats.find((c) => (c.slug || '').toLowerCase() === styleSlug)
+  const cat = cats.find((c) => catalogEntitySlug(c).toLowerCase() === styleSlug)
   if (!cat || cat.id !== activeStyleId) return false
   if (!skuSlug) return true
-  const sub = findSubcategoryByPathSegment(cat.subcategories, skuSlug, cat.slug)
+  const sub = findSubcategoryByPathSegment(
+    cat.subcategories,
+    skuSlug,
+    catalogEntitySlug(cat),
+  )
   return !!sub && sub.id === activeSkuId
 }
 
@@ -472,11 +476,15 @@ export default function CatalogPageClient() {
       return
     }
 
-    const cat = cats.find((c) => (c.slug || '').toLowerCase() === styleSlug)
+    const cat = cats.find((c) => catalogEntitySlug(c).toLowerCase() === styleSlug)
     if (cat) {
       setActiveStyleId(cat.id)
       if (skuSlug) {
-        const sub = findSubcategoryByPathSegment(cat.subcategories, skuSlug, cat.slug)
+        const sub = findSubcategoryByPathSegment(
+          cat.subcategories,
+          skuSlug,
+          catalogEntitySlug(cat),
+        )
         if (sub) setActiveSkuId(sub.id)
         else if (cat.subcategories[0]) setActiveSkuId(cat.subcategories[0].id)
       } else if (cat.subcategories[0]) {
@@ -487,7 +495,11 @@ export default function CatalogPageClient() {
 
     if (skuSlug) {
       for (const c of cats) {
-        const sub = findSubcategoryByPathSegment(c.subcategories, skuSlug, c.slug)
+        const sub = findSubcategoryByPathSegment(
+          c.subcategories,
+          skuSlug,
+          catalogEntitySlug(c),
+        )
         if (sub) {
           setActiveStyleId(c.id)
           setActiveSkuId(sub.id)
@@ -625,8 +637,8 @@ export default function CatalogPageClient() {
   }, [categories, applyPathSegments, pathname])
 
   const prevPathnameRef = useRef<string | null>(null)
-  /** Skip canonical `router.replace` once: the next layout effect can run with stale closures right after `flushSync` from pathname sync (search / SmartSearch). */
-  const suppressCanonicalAfterPathSyncRef = useRef(false)
+  /** Brief pause after user nav so URL sync does not fight sidebar / chip clicks. */
+  const suppressCanonicalUntilRef = useRef(0)
   const retailSyncCtxRef = useRef({
     showRetailBrowse: false,
     filteredCategories: [] as Category[],
@@ -759,7 +771,7 @@ export default function CatalogPageClient() {
           showRetailBrowse ? selectedShopFor : 'all',
           showRetailBrowse ? selectedProductType : 'all',
         )
-        suppressCanonicalAfterPathSyncRef.current = true
+        suppressCanonicalUntilRef.current = Date.now() + 500
         router.replace(next, { scroll: false })
       } else {
         const next = catalogPathWithRetailQuery(
@@ -767,7 +779,7 @@ export default function CatalogPageClient() {
           showRetailBrowse ? selectedShopFor : 'all',
           showRetailBrowse ? selectedProductType : 'all',
         )
-        suppressCanonicalAfterPathSyncRef.current = true
+        suppressCanonicalUntilRef.current = Date.now() + 500
         router.replace(next, { scroll: false })
       }
     },
@@ -838,7 +850,7 @@ export default function CatalogPageClient() {
     ) {
       return
     }
-    suppressCanonicalAfterPathSyncRef.current = true
+    suppressCanonicalUntilRef.current = Date.now() + 500
     flushSync(() => {
       applyPathSegments(pathFromUrl, categories)
     })
@@ -1148,7 +1160,7 @@ export default function CatalogPageClient() {
           ? window.location.pathname + window.location.search
           : ''
       if (current === next) return
-      suppressCanonicalAfterPathSyncRef.current = true
+      suppressCanonicalUntilRef.current = Date.now() + 500
       router.replace(next, { scroll: false })
     },
     [router, showRetailBrowse, selectedShopFor, selectedProductType],
@@ -1156,35 +1168,45 @@ export default function CatalogPageClient() {
 
   const handleStyleClick = useCallback(
     (cat: Category) => {
-      if (cat.id === activeStyleId && cat.subcategories.length > 0) {
-        setStyleNavSubmenuCollapsed((c) => !c)
+      if (
+        cat.id === activeStyleId &&
+        cat.subcategories.length > 0 &&
+        !styleNavSubmenuCollapsed
+      ) {
+        setStyleNavSubmenuCollapsed(true)
         return
       }
       const firstSku = cat.subcategories[0] ?? null
-      startTransition(() => {
-        setStyleNavSubmenuCollapsed(false)
-        setActiveStyleId(cat.id)
-        setActiveSkuId(firstSku?.id ?? null)
-        setActiveDesignGroup('all')
-      })
-      if (cat.slug && firstSku?.slug) {
-        pushCatalogSelection(selectedMetal, cat.slug, firstSku.slug)
+      setStyleNavSubmenuCollapsed(false)
+      setActiveStyleId(cat.id)
+      setActiveSkuId(firstSku?.id ?? null)
+      setActiveDesignGroup('all')
+      if (firstSku) {
+        pushCatalogSelection(
+          selectedMetal,
+          catalogEntitySlug(cat),
+          catalogEntitySlug(firstSku),
+        )
       }
     },
-    [activeStyleId, pushCatalogSelection, selectedMetal],
+    [activeStyleId, styleNavSubmenuCollapsed, pushCatalogSelection, selectedMetal],
   )
 
   const handleSkuClick = useCallback(
     (sub: Subcategory, catId: number) => {
-      const style = filteredCategories.find((c) => c.id === catId) ?? categories.find((c) => c.id === catId)
-      startTransition(() => {
-        setStyleNavSubmenuCollapsed(false)
-        setActiveStyleId(catId)
-        setActiveSkuId(sub.id)
-        setActiveDesignGroup('all')
-      })
-      if (style?.slug && sub.slug) {
-        pushCatalogSelection(selectedMetal, style.slug, sub.slug)
+      const style =
+        filteredCategories.find((c) => c.id === catId) ??
+        categories.find((c) => c.id === catId)
+      setStyleNavSubmenuCollapsed(false)
+      setActiveStyleId(catId)
+      setActiveSkuId(sub.id)
+      setActiveDesignGroup('all')
+      if (style) {
+        pushCatalogSelection(
+          selectedMetal,
+          catalogEntitySlug(style),
+          catalogEntitySlug(sub),
+        )
       }
     },
     [categories, filteredCategories, pushCatalogSelection, selectedMetal],
@@ -1285,8 +1307,7 @@ export default function CatalogPageClient() {
   /** Resolve selection + sync URL (path + ?shop_for= / ?product_type=) without page scroll. */
   useLayoutEffect(() => {
     if (!catalogHydrated || !pathname.startsWith(CATALOG_PATH)) return
-    if (suppressCanonicalAfterPathSyncRef.current) {
-      suppressCanonicalAfterPathSyncRef.current = false
+    if (Date.now() < suppressCanonicalUntilRef.current) {
       return
     }
     if (typeof window === 'undefined') return
@@ -1733,7 +1754,7 @@ export default function CatalogPageClient() {
         ) : null}
 
         {/* Mobile filters — above nav chips so products appear sooner */}
-        <div className="mb-2.5 lg:hidden">
+        <div className="mb-2.5 md:hidden">
           <button
             type="button"
             onClick={() => setMobileFiltersOpen((o) => !o)}
@@ -1804,7 +1825,7 @@ export default function CatalogPageClient() {
         </div>
 
         {/* ── Mobile: searchable chips + All styles sheet ── */}
-        <div className="mb-3 lg:hidden">
+        <div className="mb-3 md:hidden">
           <CatalogStyleNavigator
             variant="mobile"
             categories={navCategories}
@@ -1845,7 +1866,7 @@ export default function CatalogPageClient() {
         <div className="flex gap-6">
           {/* ── Desktop sidebar: sticky column (filters + searchable styles) ── */}
           <aside
-            className="kc-catalog-sidebar hidden w-[17.5rem] shrink-0 flex-col gap-3 self-start lg:flex xl:w-72"
+            className="kc-catalog-sidebar hidden w-[15.5rem] shrink-0 flex-col gap-3 self-start md:flex lg:w-[17.5rem] xl:w-72"
             ref={(el) => {
               sidebarNavRef.current = el
             }}
