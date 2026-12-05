@@ -387,7 +387,12 @@ export default function CatalogPageClient() {
   const websiteAccessBlock = useResellerWebsiteAccessBlock()
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false)
 
-  const [selectedMetal, setSelectedMetal] = useState<MetalKey>('gold')
+  const [selectedMetal, setSelectedMetal] = useState<MetalKey>(() => {
+    if (typeof window === 'undefined') return 'gold'
+    const parsed = pathSegmentsFromPathname(window.location.pathname)
+    if (parsed?.metal && isCatalogMetalKey(parsed.metal)) return parsed.metal
+    return 'gold'
+  })
 
   /** Resellers order by collection (PITARA, UTSAV); retail shop-for is B2C only and per metal tab. */
   const showRetailBrowse =
@@ -470,6 +475,8 @@ export default function CatalogPageClient() {
     const styleSlug = parsed.styleSlug?.toLowerCase().trim()
     const skuSlug = parsed.skuSlug?.toLowerCase().trim()
 
+    const scopedCats = metalKey ? buildCatalogTreeForMetal(cats, metalKey) : cats
+
     if (!styleSlug) {
       if (metalKey) {
         const first = firstStyleSkuForMetal(cats, metalKey)
@@ -481,7 +488,7 @@ export default function CatalogPageClient() {
       return
     }
 
-    const cat = cats.find((c) => catalogEntitySlug(c).toLowerCase() === styleSlug)
+    const cat = scopedCats.find((c) => catalogEntitySlug(c).toLowerCase() === styleSlug)
     if (cat) {
       setActiveStyleId(cat.id)
       if (skuSlug) {
@@ -499,7 +506,7 @@ export default function CatalogPageClient() {
     }
 
     if (skuSlug) {
-      for (const c of cats) {
+      for (const c of scopedCats) {
         const sub = findSubcategoryByPathSegment(
           c.subcategories,
           skuSlug,
@@ -667,6 +674,8 @@ export default function CatalogPageClient() {
   /** Smart default: when catalog first loads, if default metal has no products, switch to first available */
   useEffect(() => {
     if (categories.length === 0 || !catalogHydrated) return
+    const pathMetal = pathSegmentsFromPathname(pathname)?.metal
+    if (pathMetal && isCatalogMetalKey(pathMetal)) return
     const first = firstAvailableMetal(categories)
     setSelectedMetal((prev) => {
       const hasCurrent = categories.some((c) =>
@@ -676,7 +685,7 @@ export default function CatalogPageClient() {
       )
       return hasCurrent ? prev : first
     })
-  }, [categories, catalogHydrated])
+  }, [categories, catalogHydrated, pathname])
 
   const visibleMetalTabs = useMemo(() => {
     return METAL_TABS.filter((tab) =>
@@ -1316,6 +1325,15 @@ export default function CatalogPageClient() {
     }
     if (typeof window === 'undefined') return
 
+    const pathParsed = pathSegmentsFromPathname(pathname)
+    if (
+      pathParsed?.metal &&
+      isCatalogMetalKey(pathParsed.metal) &&
+      pathParsed.metal !== selectedMetal
+    ) {
+      return
+    }
+
     if (!showRetailBrowse) {
       const u = new URL(window.location.href)
       if (u.searchParams.has('shop_for') || u.searchParams.has('product_type')) {
@@ -1831,6 +1849,7 @@ export default function CatalogPageClient() {
         {/* ── Mobile / tablet: searchable chips + All styles sheet ── */}
         <div className="mb-3 lg:hidden">
           <CatalogStyleNavigator
+            key={`catalog-nav-mobile-${selectedMetal}`}
             variant="mobile"
             categories={navCategories}
             activeStyleId={activeStyleId}
@@ -1924,6 +1943,7 @@ export default function CatalogPageClient() {
             </div>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <CatalogStyleNavigator
+                key={`catalog-nav-desktop-${selectedMetal}`}
                 variant="desktop"
                 categories={navCategories}
                 activeStyleId={activeStyleId}

@@ -193,11 +193,16 @@ export default function CatalogStyleNavigator({
     setRecentIds(readRecentIds())
   }, [])
 
+  /** Small-metal trees show every collection; large trees start compact until “Browse all”. */
   useEffect(() => {
-    if (isLargeCatalog && !query.trim()) {
+    if (categories.length < LARGE_CATALOG_THRESHOLD) {
+      setDesktopBrowseAll(true)
+      return
+    }
+    if (!query.trim()) {
       setDesktopBrowseAll(false)
     }
-  }, [isLargeCatalog, query])
+  }, [isLargeCatalog, categories.length, metalLabel, query])
 
   const q = query.trim().toLowerCase()
 

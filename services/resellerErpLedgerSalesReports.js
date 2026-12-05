@@ -168,8 +168,8 @@ function mapShadowBillRow(row) {
     };
 }
 
-function billDateSqlFragment(params, { from, to, on }, alias = '') {
-    const col = `${alias}bill_date`;
+function dateSqlFragment(params, { from, to, on }, alias = '', column = 'bill_date') {
+    const col = `${alias}${column}`;
     if (on) {
         params.push(on);
         return ` AND ${col} = $${params.length}::date`;
@@ -184,6 +184,10 @@ function billDateSqlFragment(params, { from, to, on }, alias = '') {
         frag += ` AND ${col} <= $${params.length}::date`;
     }
     return frag;
+}
+
+function billDateSqlFragment(params, opts, alias = '') {
+    return dateSqlFragment(params, opts, alias, 'bill_date');
 }
 
 function isGoldLine(line) {
@@ -421,9 +425,266 @@ function laneBillsDetailToCsv(report) {
     return salesRegisterToCsv(report);
 }
 
+function sumGstRows(rows, key) {
+    return round2(rows.reduce((s, r) => s + (Number(r[key]) || 0), 0));
+}
+
+function rollupGstTotals(rows) {
+    return {
+        taxable_inr: sumGstRows(rows, 'taxable_inr'),
+        cgst_inr: sumGstRows(rows, 'cgst_inr'),
+        sgst_inr: sumGstRows(rows, 'sgst_inr'),
+        igst_inr: sumGstRows(rows, 'igst_inr'),
+        gst_total_inr: sumGstRows(rows, 'gst_total_inr'),
+        net_total_inr: sumGstRows(rows, 'total_inr'),
+    };
+}
+
+/** Inclusive GST split for purchase / expense totals (default 3% jewellery). */
+function computeInclusiveGstSplit(netInr, sellerGstin, buyerGstin, gstRatePct = 3) {
+    const net = Number(netInr) || 0;
+    if (net <= 0) {
+        return {
+            taxable_inr: 0,
+            cgst_inr: 0,
+            sgst_inr: 0,
+            igst_inr: 0,
+            gst_total_inr: 0,
+        };
+    }
+    const divisor = 1 + gstRatePct / 100;
+    const taxable = round2(net / divisor);
+    const gstAmt = round2(net - taxable);
+    const interstate = isInterstateSupply({ customerGst: buyerGstin }, sellerGstin);
+    let cgst_inr = 0;
+    let sgst_inr = 0;
+    let igst_inr = 0;
+    if (interstate) {
+        igst_inr = gstAmt;
+    } else {
+        cgst_inr = round2(gstAmt / 2);
+        sgst_inr = round2(gstAmt - cgst_inr);
+    }
+    return { taxable_inr: taxable, cgst_inr, sgst_inr, igst_inr, gst_total_inr: gstAmt };
+}
+
+async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
+    const from = parseDateOrNull(opts.from);
+    const to = parseDateOrNull(opts.to);
+    const on = parseDateOrNull(opts.on);
+    const settings = await loadResellerErpSettings(query, userId);
+    const sellerGstin = String(settings?.gst?.gstin || '')
+        .trim()
+        .toUpperCase();
+
+    const paramsPv = [userId];
+    let sqlPv = `SELECT pv.pv_number,
+                        pv.entry_date,
+                        pv.vendor_name,
+                        pv.vendor_bill_ref,
+                        pv.amount_inr,
+                        pv.metal_type,
+                        pv.receipt_no,
+                        c.gstin AS customer_gstin,
+                        c.name AS customer_name
+                 FROM reseller_erp_purchase_vouchers pv
+                 LEFT JOIN reseller_erp_customers c ON c.id = pv.customer_id
+                 WHERE pv.reseller_user_id = $1
+                   AND COALESCE(pv.amount_inr, 0) > 0`;
+    sqlPv += dateSqlFragment(paramsPv, { from, to, on }, 'pv.', 'entry_date');
+    sqlPv += ` ORDER BY pv.entry_date ASC, pv.id ASC LIMIT 2000`;
+
+    const paramsLed = [userId];
+    let sqlLed = `SELECT e.id,
+                         e.entry_date,
+                         e.amount_inr,
+                         e.narration,
+                         e.reference_no,
+                         c.gstin AS customer_gstin,
+                         c.name AS customer_name
+                  FROM reseller_erp_ledger_entries e
+                  LEFT JOIN reseller_erp_customers c ON c.id = e.customer_id
+                  WHERE e.reseller_user_id = $1
+                    AND e.entry_type = 'purchase'
+                    AND e.pv_id IS NULL
+                    AND COALESCE(e.amount_inr, 0) > 0`;
+    sqlLed += dateSqlFragment(paramsLed, { from, to, on }, 'e.', 'entry_date');
+    sqlLed += ` ORDER BY e.entry_date ASC, e.id ASC LIMIT 2000`;
+
+    const [pvRows, ledRows] = await Promise.all([
+        query(sqlPv, paramsPv),
+        query(sqlLed, paramsLed),
+    ]);
+
+    const purchases = [];
+    for (const row of pvRows) {
+        const total = Number(row.amount_inr) || 0;
+        const vendorGstin = String(row.customer_gstin || '').trim().toUpperCase();
+        const gst = computeInclusiveGstSplit(total, sellerGstin, vendorGstin, 3);
+        purchases.push({
+            source: 'pv',
+            doc_number: row.pv_number,
+            doc_date: normDateIso(row.entry_date) || row.entry_date,
+            party_name: row.vendor_name || row.customer_name || 'Supplier',
+            reference: row.vendor_bill_ref || row.receipt_no || '',
+            metal_type: row.metal_type || null,
+            total_inr: total,
+            ...gst,
+        });
+    }
+    for (const row of ledRows) {
+        const total = Number(row.amount_inr) || 0;
+        const vendorGstin = String(row.customer_gstin || '').trim().toUpperCase();
+        const gst = computeInclusiveGstSplit(total, sellerGstin, vendorGstin, 3);
+        purchases.push({
+            source: 'ledger',
+            doc_number: row.reference_no ? String(row.reference_no) : `PUR-${row.id}`,
+            doc_date: normDateIso(row.entry_date) || row.entry_date,
+            party_name: row.customer_name || row.narration || 'Purchase',
+            reference: row.narration || '',
+            metal_type: null,
+            total_inr: total,
+            ...gst,
+        });
+    }
+    purchases.sort((a, b) => {
+        const da = String(a.doc_date || '');
+        const db = String(b.doc_date || '');
+        if (da !== db) return da.localeCompare(db);
+        return String(a.doc_number || '').localeCompare(String(b.doc_number || ''), undefined, {
+            numeric: true,
+            sensitivity: 'base',
+        });
+    });
+
+    const summary = {
+        total: purchases.length,
+        totalValue: sumGstRows(purchases, 'total_inr'),
+    };
+    return {
+        purchases,
+        summary,
+        gst_totals: rollupGstTotals(purchases),
+        period: { from, to, on },
+    };
+}
+
+async function buildGstFilingSummaryReport(query, userId, opts = {}) {
+    const [sales, purchases] = await Promise.all([
+        buildGstSalesRegisterReport(query, userId, opts),
+        buildGstPurchaseRegisterReport(query, userId, opts),
+    ]);
+    const out = sales.gst_totals || rollupGstTotals([]);
+    const inp = purchases.gst_totals || rollupGstTotals([]);
+    const net_gst = {
+        output_cgst_inr: out.cgst_inr || 0,
+        output_sgst_inr: out.sgst_inr || 0,
+        output_igst_inr: out.igst_inr || 0,
+        output_gst_total_inr: out.gst_total_inr || 0,
+        input_cgst_inr: inp.cgst_inr || 0,
+        input_sgst_inr: inp.sgst_inr || 0,
+        input_igst_inr: inp.igst_inr || 0,
+        input_gst_total_inr: inp.gst_total_inr || 0,
+        net_cgst_inr: round2((out.cgst_inr || 0) - (inp.cgst_inr || 0)),
+        net_sgst_inr: round2((out.sgst_inr || 0) - (inp.sgst_inr || 0)),
+        net_igst_inr: round2((out.igst_inr || 0) - (inp.igst_inr || 0)),
+        net_gst_payable_inr: round2((out.gst_total_inr || 0) - (inp.gst_total_inr || 0)),
+    };
+    return {
+        sales,
+        purchases,
+        net_gst,
+        period: sales.period,
+    };
+}
+
+function gstPurchaseRegisterToCsv(report) {
+    const header = [
+        'Type',
+        'Doc no',
+        'Date',
+        'Party',
+        'Reference',
+        'Taxable value',
+        'CGST',
+        'SGST',
+        'IGST',
+        'GST total',
+        'Net total',
+    ];
+    const lines = [header.join(',')];
+    for (const p of report.purchases || []) {
+        lines.push(
+            [
+                p.source === 'pv' ? 'PV' : 'Purchase',
+                p.doc_number,
+                p.doc_date,
+                `"${String(p.party_name || '').replace(/"/g, '""')}"`,
+                `"${String(p.reference || '').replace(/"/g, '""')}"`,
+                Number(p.taxable_inr || 0).toFixed(2),
+                Number(p.cgst_inr || 0).toFixed(2),
+                Number(p.sgst_inr || 0).toFixed(2),
+                Number(p.igst_inr || 0).toFixed(2),
+                Number(p.gst_total_inr || 0).toFixed(2),
+                Number(p.total_inr || 0).toFixed(2),
+            ].join(','),
+        );
+    }
+    const t = report.gst_totals || {};
+    lines.push(
+        [
+            'TOTAL',
+            '',
+            '',
+            '',
+            '',
+            Number(t.taxable_inr || 0).toFixed(2),
+            Number(t.cgst_inr || 0).toFixed(2),
+            Number(t.sgst_inr || 0).toFixed(2),
+            Number(t.igst_inr || 0).toFixed(2),
+            Number(t.gst_total_inr || 0).toFixed(2),
+            Number(t.net_total_inr || 0).toFixed(2),
+        ].join(','),
+    );
+    return lines.join('\n');
+}
+
+function gstFilingSummaryToCsv(report) {
+    const lines = ['GST FILING SUMMARY', ''];
+    lines.push('=== OUTPUT TAX (GST SALES) ===');
+    lines.push(gstSalesRegisterToCsv(report.sales));
+    lines.push('');
+    lines.push('=== INPUT TAX (PURCHASES & PV) ===');
+    lines.push(gstPurchaseRegisterToCsv(report.purchases));
+    lines.push('');
+    const n = report.net_gst || {};
+    lines.push('=== NET GST PAYABLE (OUTPUT - INPUT) ===');
+    lines.push(
+        [
+            'Net CGST',
+            'Net SGST',
+            'Net IGST',
+            'Net GST payable',
+        ].join(','),
+    );
+    lines.push(
+        [
+            Number(n.net_cgst_inr || 0).toFixed(2),
+            Number(n.net_sgst_inr || 0).toFixed(2),
+            Number(n.net_igst_inr || 0).toFixed(2),
+            Number(n.net_gst_payable_inr || 0).toFixed(2),
+        ].join(','),
+    );
+    return lines.join('\n');
+}
+
 module.exports = {
     buildGstSalesRegisterReport,
     buildLaneAllBillsDetailReport,
+    buildGstPurchaseRegisterReport,
+    buildGstFilingSummaryReport,
     gstSalesRegisterToCsv,
+    gstPurchaseRegisterToCsv,
+    gstFilingSummaryToCsv,
     laneBillsDetailToCsv,
 };

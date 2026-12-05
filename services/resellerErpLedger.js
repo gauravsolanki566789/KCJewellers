@@ -31,7 +31,9 @@ const {
 const {
     buildGstSalesRegisterReport,
     buildLaneAllBillsDetailReport,
+    buildGstFilingSummaryReport,
     gstSalesRegisterToCsv,
+    gstFilingSummaryToCsv,
     laneBillsDetailToCsv,
 } = require('./resellerErpLedgerSalesReports');
 const { normDateIso, istTodayIso } = require('./erpDateNormalize');
@@ -2500,6 +2502,47 @@ function registerResellerErpLedgerRoutes(app, deps) {
         } catch (e) {
             console.error('erp ledger gst-sales-register:', e);
             res.status(500).json({ error: e.message || 'Failed to load GST sales register' });
+        }
+    });
+
+    app.get('/api/reseller/erp/ledger/reports/gst-filing-summary', checkAuth, erpGate, async (req, res) => {
+        try {
+            const scope = String(req.query.ledger_scope || 'official').toLowerCase();
+            if (scope === 'lane') {
+                return res.status(403).json({
+                    error: 'Run this report from the official Payment ledger (Reports tab), not lane ledger.',
+                });
+            }
+            const report = await buildGstFilingSummaryReport(query, req.user.id, {
+                from: parseDateOrNull(req.query.from),
+                to: parseDateOrNull(req.query.to),
+                on: parseDateOrNull(req.query.on),
+            });
+            res.json(report);
+        } catch (e) {
+            console.error('erp ledger gst-filing-summary:', e);
+            res.status(500).json({ error: e.message || 'Failed to load GST filing summary' });
+        }
+    });
+
+    app.get('/api/reseller/erp/ledger/reports/gst-filing-summary/export', checkAuth, erpGate, async (req, res) => {
+        try {
+            const scope = String(req.query.ledger_scope || 'official').toLowerCase();
+            if (scope === 'lane') {
+                return res.status(403).json({ error: 'Use official ledger for this export.' });
+            }
+            const report = await buildGstFilingSummaryReport(query, req.user.id, {
+                from: parseDateOrNull(req.query.from),
+                to: parseDateOrNull(req.query.to),
+                on: parseDateOrNull(req.query.on),
+            });
+            const csv = gstFilingSummaryToCsv(report);
+            const fname = `gst-filing-summary-${new Date().toISOString().slice(0, 10)}.csv`;
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+            res.send('\ufeff' + csv);
+        } catch (e) {
+            res.status(500).json({ error: e.message || 'Export failed' });
         }
     });
 

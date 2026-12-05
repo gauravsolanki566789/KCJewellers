@@ -27,6 +27,7 @@ import {
   previewCustomerBalancesPdf,
 } from '@/lib/erp-ledger-customer-balances-pdf'
 import { ErpLedgerSalesReportsSection } from '@/components/reseller/erp/ErpLedgerSalesReportsSection'
+import { ErpLedgerGstFilingSummarySection } from '@/components/reseller/erp/ErpLedgerGstFilingSummarySection'
 import { ErpCounterWiseReport } from '@/components/reseller/erp/ErpCounterWiseReport'
 import { ErpMetalPurityStockReport } from '@/components/reseller/erp/ErpMetalPurityStockReport'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
@@ -36,6 +37,7 @@ type ReportId =
   | 'fixed_asset_metals'
   | 'metal_balances_by_type'
   | 'gst_sales_register'
+  | 'gst_filing_summary'
   | 'lane_all_bills_detail'
   | 'counter_wise'
   | 'metal_purity_stock'
@@ -325,6 +327,16 @@ export function ErpLedgerReportsPanel({
     const allReports = [
       ...REPORTS,
       salesReport,
+      ...(!laneMode
+        ? [
+            {
+              id: 'gst_filing_summary' as const,
+              title: 'GST filing summary',
+              description: 'Sales output tax + PV/purchase input tax & net payable',
+              icon: Receipt,
+            },
+          ]
+        : []),
       ...(metalLedgerOn
         ? [
             {
@@ -367,6 +379,16 @@ export function ErpLedgerReportsPanel({
           })}
         </div>
       </div>
+    )
+  }
+
+  if (activeReport === 'gst_filing_summary') {
+    return (
+      <ErpLedgerGstFilingSummarySection
+        defaultFrom={defaultFrom}
+        defaultTo={defaultTo}
+        onBack={() => setActiveReport(null)}
+      />
     )
   }
 
