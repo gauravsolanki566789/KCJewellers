@@ -12,6 +12,20 @@ export type GstSalesRegisterBillRow = {
   total_inr: number
   status?: string
   gst_enabled?: boolean
+  taxable_inr?: number
+  cgst_inr?: number
+  sgst_inr?: number
+  igst_inr?: number
+  gst_total_inr?: number
+}
+
+export type GstSalesRegisterGstTotals = {
+  taxable_inr: number
+  cgst_inr: number
+  sgst_inr: number
+  igst_inr: number
+  gst_total_inr: number
+  net_total_inr: number
 }
 
 export type GstSalesRegisterPdfReport = {
@@ -27,54 +41,67 @@ export type GstSalesRegisterPdfReport = {
     silverValueInr: number
   }
   bills: GstSalesRegisterBillRow[]
+  gst_totals?: GstSalesRegisterGstTotals
+  /** When true, table includes CGST/SGST/IGST columns (GST sales register). */
+  showGstColumns?: boolean
 }
 
 const BORDER = '#1a1814'
 
 const styles = StyleSheet.create({
-  page: { paddingTop: 32, paddingHorizontal: 28, paddingBottom: 48, fontSize: 8, fontFamily: 'Helvetica', color: '#1a1814' },
-  shopName: { fontSize: 14, fontWeight: 'bold', textAlign: 'center', marginBottom: 4 },
-  title: { fontSize: 11, fontWeight: 'bold', textAlign: 'center', marginBottom: 2 },
-  sub: { fontSize: 9, color: '#444', textAlign: 'center', marginBottom: 10 },
-  kpiRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 8, gap: 4 },
-  kpi: { borderWidth: 0.75, borderColor: BORDER, padding: 5, minWidth: '22%' },
-  kpiLabel: { fontSize: 7, color: '#555', marginBottom: 2 },
-  kpiVal: { fontSize: 9, fontWeight: 'bold' },
-  metalTitle: { fontSize: 8, fontWeight: 'bold', marginTop: 6, marginBottom: 4, color: '#333' },
-  tableOuter: { borderWidth: 1, borderColor: BORDER, marginTop: 10 },
+  page: {
+    paddingTop: 28,
+    paddingHorizontal: 20,
+    paddingBottom: 48,
+    fontSize: 7,
+    fontFamily: 'Helvetica',
+    color: '#1a1814',
+  },
+  shopName: { fontSize: 13, fontWeight: 'bold', textAlign: 'center', marginBottom: 4 },
+  title: { fontSize: 10, fontWeight: 'bold', textAlign: 'center', marginBottom: 2 },
+  sub: { fontSize: 8, color: '#444', textAlign: 'center', marginBottom: 8 },
+  kpiRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 6, gap: 4 },
+  kpi: { borderWidth: 0.75, borderColor: BORDER, padding: 4, minWidth: '22%' },
+  kpiLabel: { fontSize: 6.5, color: '#555', marginBottom: 2 },
+  kpiVal: { fontSize: 8, fontWeight: 'bold' },
+  metalTitle: { fontSize: 7.5, fontWeight: 'bold', marginTop: 4, marginBottom: 3, color: '#333' },
+  tableOuter: { borderWidth: 1, borderColor: BORDER, marginTop: 8 },
   tableHeader: { flexDirection: 'row', backgroundColor: '#f7f4ef' },
   tableRow: { flexDirection: 'row' },
   th: {
     borderRightWidth: 0.75,
     borderBottomWidth: 0.75,
     borderColor: BORDER,
-    paddingVertical: 4,
-    paddingHorizontal: 3,
-    fontSize: 7,
+    paddingVertical: 3,
+    paddingHorizontal: 2,
+    fontSize: 6,
     fontWeight: 'bold',
   },
   td: {
     borderRightWidth: 0.75,
     borderBottomWidth: 0.75,
     borderColor: BORDER,
-    paddingVertical: 4,
-    paddingHorizontal: 3,
-    fontSize: 7,
+    paddingVertical: 3,
+    paddingHorizontal: 2,
+    fontSize: 6,
   },
   tdRight: { textAlign: 'right' },
   lastCol: { borderRightWidth: 0 },
-  cBill: { width: '14%' },
-  cDate: { width: '12%' },
-  cCust: { width: '44%' },
-  cItems: { width: '10%' },
-  cNet: { width: '20%' },
+  footerRow: { backgroundColor: '#f0ebe3' },
+  cBill: { width: '9%' },
+  cDate: { width: '8%' },
+  cCust: { width: '18%' },
+  cItems: { width: '5%' },
+  cTax: { width: '9%' },
+  cGst: { width: '8%' },
+  cNet: { width: '10%' },
   footer: {
     position: 'absolute',
-    bottom: 20,
-    left: 28,
-    right: 28,
+    bottom: 18,
+    left: 20,
+    right: 20,
     textAlign: 'center',
-    fontSize: 8,
+    fontSize: 7,
     color: '#666',
   },
 })
@@ -89,14 +116,20 @@ function hasGoldMetal(metal: GstSalesRegisterPdfReport['metal']) {
   return (metal.goldWeightGm || 0) > 0.0005 || (metal.goldValueInr || 0) > 0.005
 }
 
+function fmtInr(n: number | undefined) {
+  return formatPdfInr(Number(n) || 0)
+}
+
 function GstSalesRegisterDocument({ report }: { report: GstSalesRegisterPdfReport }) {
   const shop = report.shopName?.trim() || 'Sales register'
   const reportTitle = report.reportTitle?.trim() || 'Sales bills register'
   const showGold = hasGoldMetal(report.metal)
+  const showGst = report.showGstColumns === true
+  const totals = report.gst_totals
 
   return (
     <Document>
-      <Page size="A4" style={styles.page} wrap>
+      <Page size="A4" orientation={showGst ? 'landscape' : 'portrait'} style={styles.page} wrap>
         <Text style={styles.shopName}>{sanitizePdfText(shop)}</Text>
         <Text style={styles.title}>{sanitizePdfText(reportTitle)}</Text>
         <Text style={styles.sub}>{sanitizePdfText(report.periodLabel)}</Text>
@@ -118,7 +151,7 @@ function GstSalesRegisterDocument({ report }: { report: GstSalesRegisterPdfRepor
             <Text style={styles.kpiVal}>{report.summary.todayCount}</Text>
           </View>
         </View>
-        <Text style={styles.metalTitle}>Metal summary — selected period</Text>
+        <Text style={styles.metalTitle}>Metal summary — selected period (net weight)</Text>
         <View style={styles.kpiRow}>
           {showGold ? (
             <>
@@ -141,13 +174,51 @@ function GstSalesRegisterDocument({ report }: { report: GstSalesRegisterPdfRepor
             <Text style={styles.kpiVal}>{formatPdfInr(report.metal.silverValueInr)}</Text>
           </View>
         </View>
+        {showGst && totals ? (
+          <View style={styles.kpiRow}>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>CGST total</Text>
+              <Text style={styles.kpiVal}>{fmtInr(totals.cgst_inr)}</Text>
+            </View>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>SGST total</Text>
+              <Text style={styles.kpiVal}>{fmtInr(totals.sgst_inr)}</Text>
+            </View>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>IGST total</Text>
+              <Text style={styles.kpiVal}>{fmtInr(totals.igst_inr)}</Text>
+            </View>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>GST payable</Text>
+              <Text style={styles.kpiVal}>{fmtInr(totals.gst_total_inr)}</Text>
+            </View>
+          </View>
+        ) : null}
         <View style={styles.tableOuter}>
           <View style={styles.tableHeader}>
             <Text style={[styles.th, styles.cBill]}>Bill no</Text>
             <Text style={[styles.th, styles.cDate]}>Date</Text>
             <Text style={[styles.th, styles.cCust]}>Customer</Text>
             <Text style={[styles.th, styles.cItems, styles.tdRight]}>Items</Text>
-            <Text style={[styles.th, styles.cNet, styles.tdRight, styles.lastCol]}>Net total</Text>
+            {showGst ? (
+              <>
+                <Text style={[styles.th, styles.cTax, styles.tdRight]}>Taxable</Text>
+                <Text style={[styles.th, styles.cGst, styles.tdRight]}>CGST</Text>
+                <Text style={[styles.th, styles.cGst, styles.tdRight]}>SGST</Text>
+                <Text style={[styles.th, styles.cGst, styles.tdRight]}>IGST</Text>
+                <Text style={[styles.th, styles.cGst, styles.tdRight]}>GST</Text>
+              </>
+            ) : null}
+            <Text
+              style={[
+                styles.th,
+                styles.cNet,
+                styles.tdRight,
+                styles.lastCol,
+              ]}
+            >
+              Net total
+            </Text>
           </View>
           {report.bills.map((b, i) => (
             <View key={`${b.bill_number}-${i}`} style={styles.tableRow} wrap={false}>
@@ -155,11 +226,46 @@ function GstSalesRegisterDocument({ report }: { report: GstSalesRegisterPdfRepor
               <Text style={[styles.td, styles.cDate]}>{formatErpDateDdMmYyyy(b.bill_date)}</Text>
               <Text style={[styles.td, styles.cCust]}>{sanitizePdfText(b.customer_name || '—')}</Text>
               <Text style={[styles.td, styles.cItems, styles.tdRight]}>{String(b.item_count)}</Text>
+              {showGst ? (
+                <>
+                  <Text style={[styles.td, styles.cTax, styles.tdRight]}>{fmtInr(b.taxable_inr)}</Text>
+                  <Text style={[styles.td, styles.cGst, styles.tdRight]}>{fmtInr(b.cgst_inr)}</Text>
+                  <Text style={[styles.td, styles.cGst, styles.tdRight]}>{fmtInr(b.sgst_inr)}</Text>
+                  <Text style={[styles.td, styles.cGst, styles.tdRight]}>{fmtInr(b.igst_inr)}</Text>
+                  <Text style={[styles.td, styles.cGst, styles.tdRight]}>{fmtInr(b.gst_total_inr)}</Text>
+                </>
+              ) : null}
               <Text style={[styles.td, styles.cNet, styles.tdRight, styles.lastCol]}>
                 {formatPdfInr(b.total_inr)}
               </Text>
             </View>
           ))}
+          {showGst && totals ? (
+            <View style={[styles.tableRow, styles.footerRow]} wrap={false}>
+              <Text style={[styles.td, styles.cBill, { fontWeight: 'bold' }]}>TOTAL</Text>
+              <Text style={[styles.td, styles.cDate]} />
+              <Text style={[styles.td, styles.cCust]} />
+              <Text style={[styles.td, styles.cItems]} />
+              <Text style={[styles.td, styles.cTax, styles.tdRight, { fontWeight: 'bold' }]}>
+                {fmtInr(totals.taxable_inr)}
+              </Text>
+              <Text style={[styles.td, styles.cGst, styles.tdRight, { fontWeight: 'bold' }]}>
+                {fmtInr(totals.cgst_inr)}
+              </Text>
+              <Text style={[styles.td, styles.cGst, styles.tdRight, { fontWeight: 'bold' }]}>
+                {fmtInr(totals.sgst_inr)}
+              </Text>
+              <Text style={[styles.td, styles.cGst, styles.tdRight, { fontWeight: 'bold' }]}>
+                {fmtInr(totals.igst_inr)}
+              </Text>
+              <Text style={[styles.td, styles.cGst, styles.tdRight, { fontWeight: 'bold' }]}>
+                {fmtInr(totals.gst_total_inr)}
+              </Text>
+              <Text style={[styles.td, styles.cNet, styles.tdRight, styles.lastCol, { fontWeight: 'bold' }]}>
+                {fmtInr(totals.net_total_inr)}
+              </Text>
+            </View>
+          ) : null}
         </View>
         <Footer />
       </Page>

@@ -11,6 +11,7 @@ import { formatErpDateDdMmYyyy, erpDateFilterToIso } from '@/lib/erp-date-format
 import {
   buildGstSalesPeriodLabel,
   previewGstSalesRegisterPdf,
+  type GstSalesRegisterGstTotals,
   type GstSalesRegisterPdfReport,
 } from '@/lib/erp-ledger-gst-sales-register-pdf'
 
@@ -18,6 +19,7 @@ type SalesApiReport = {
   bills: GstSalesRegisterPdfReport['bills']
   summary: GstSalesRegisterPdfReport['summary']
   metal: GstSalesRegisterPdfReport['metal']
+  gst_totals?: GstSalesRegisterGstTotals
 }
 
 type Props = {
@@ -39,27 +41,46 @@ function SalesBillsTable({
   bills,
   busy,
   emptyMessage,
+  showGstColumns,
+  gstTotals,
 }: {
   bills: GstSalesRegisterPdfReport['bills']
   busy: boolean
   emptyMessage: string
+  showGstColumns: boolean
+  gstTotals?: GstSalesRegisterGstTotals
 }) {
+  const colSpan = showGstColumns ? 10 : 5
   return (
     <div className="overflow-x-auto rounded-xl bg-white">
-      <table className={`min-w-full border-collapse text-left text-xs ${tableBorder}`}>
+      <table
+        className={`min-w-full border-collapse text-left text-xs ${tableBorder} ${showGstColumns ? 'min-w-[920px]' : ''}`}
+      >
         <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase text-[var(--color-jewelry-black,#1a1814)]/55">
           <tr>
             <th className={cellBorder}>Bill no</th>
             <th className={cellBorder}>Date</th>
             <th className={cellBorder}>Customer</th>
             <th className={`${cellBorder} text-right`}>Items</th>
+            {showGstColumns ? (
+              <>
+                <th className={`${cellBorder} text-right`}>Taxable</th>
+                <th className={`${cellBorder} text-right`}>CGST</th>
+                <th className={`${cellBorder} text-right`}>SGST</th>
+                <th className={`${cellBorder} text-right`}>IGST</th>
+                <th className={`${cellBorder} text-right`}>GST</th>
+              </>
+            ) : null}
             <th className={`${cellBorder} text-right`}>Net total</th>
           </tr>
         </thead>
         <tbody>
           {!bills.length && !busy ? (
             <tr>
-              <td colSpan={5} className={`${cellBorder} py-10 text-center text-[var(--color-jewelry-black,#1a1814)]/45`}>
+              <td
+                colSpan={colSpan}
+                className={`${cellBorder} py-10 text-center text-[var(--color-jewelry-black,#1a1814)]/45`}
+              >
                 {emptyMessage}
               </td>
             </tr>
@@ -70,10 +91,36 @@ function SalesBillsTable({
                 <td className={cellBorder}>{formatErpDateDdMmYyyy(b.bill_date)}</td>
                 <td className={`${cellBorder} break-words`}>{b.customer_name || '—'}</td>
                 <td className={`${cellBorder} text-right tabular-nums`}>{b.item_count}</td>
+                {showGstColumns ? (
+                  <>
+                    <td className={`${cellBorder} text-right tabular-nums`}>
+                      {formatErpInr(b.taxable_inr ?? 0)}
+                    </td>
+                    <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(b.cgst_inr ?? 0)}</td>
+                    <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(b.sgst_inr ?? 0)}</td>
+                    <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(b.igst_inr ?? 0)}</td>
+                    <td className={`${cellBorder} text-right tabular-nums`}>
+                      {formatErpInr(b.gst_total_inr ?? 0)}
+                    </td>
+                  </>
+                ) : null}
                 <td className={`${cellBorder} text-right font-semibold tabular-nums`}>{formatErpInr(b.total_inr)}</td>
               </tr>
             ))
           )}
+          {showGstColumns && bills.length > 0 && gstTotals ? (
+            <tr className="bg-[var(--color-slate-900,#f7f4ef)] font-bold text-[var(--color-jewelry-black,#1a1814)]">
+              <td className={cellBorder} colSpan={4}>
+                Totals
+              </td>
+              <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.taxable_inr)}</td>
+              <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.cgst_inr)}</td>
+              <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.sgst_inr)}</td>
+              <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.igst_inr)}</td>
+              <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.gst_total_inr)}</td>
+              <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.net_total_inr)}</td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
     </div>
@@ -183,6 +230,8 @@ export function ErpLedgerSalesReportsSection({
           summary: data.summary,
           metal: data.metal,
           bills: data.bills,
+          gst_totals: data.gst_totals,
+          showGstColumns: isGst,
         },
         {
           downloadName: isGst
@@ -204,7 +253,9 @@ export function ErpLedgerSalesReportsSection({
   const summary = data?.summary
   const metal = data?.metal
   const bills = data?.bills || []
+  const gstTotals = data?.gst_totals
   const showGold = metal ? hasGoldMetal(metal) : false
+  const showGstColumns = reportId === 'gst_sales_register'
 
   return (
     <div className="space-y-3">
@@ -279,7 +330,7 @@ export function ErpLedgerSalesReportsSection({
       {metal ? (
         <div className={`${erpCardCls} space-y-2`}>
           <p className="text-[10px] font-bold uppercase text-[var(--color-jewelry-black,#1a1814)]/50">
-            Metal summary — selected period
+            Metal summary — selected period (net weight)
           </p>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-[var(--color-jewelry-black,#1a1814)]">
             {showGold ? (
@@ -294,9 +345,34 @@ export function ErpLedgerSalesReportsSection({
         </div>
       ) : null}
 
+      {showGstColumns && gstTotals ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { label: 'CGST total', value: formatErpInr(gstTotals.cgst_inr) },
+            { label: 'SGST total', value: formatErpInr(gstTotals.sgst_inr) },
+            { label: 'IGST total', value: formatErpInr(gstTotals.igst_inr) },
+            { label: 'GST payable', value: formatErpInr(gstTotals.gst_total_inr) },
+          ].map((k) => (
+            <div
+              key={k.label}
+              className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white px-3 py-2"
+            >
+              <p className="text-[10px] font-bold uppercase text-[var(--color-jewelry-black,#1a1814)]/45">
+                {k.label}
+              </p>
+              <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                {k.value}
+              </p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <SalesBillsTable
         bills={bills}
         busy={busy}
+        showGstColumns={showGstColumns}
+        gstTotals={gstTotals}
         emptyMessage={
           reportId === 'gst_sales_register' ? 'No GST sales in this period.' : 'No bills in this period.'
         }

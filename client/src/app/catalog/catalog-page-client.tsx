@@ -308,9 +308,8 @@ function subSlugMatchesPathSegment(
   return false
 }
 
-/** True when URL path already matches current style/sku/metal (skip re-apply → fewer renders / no loops). */
-function firstStyleSkuForMetal(cats: Category[], metal: MetalKey): { styleId: number; skuId: number | null } | null {
-  const tree = cats
+function buildCatalogTreeForMetal(cats: Category[], metal: MetalKey): Category[] {
+  return cats
     .map((cat) => ({
       ...cat,
       subcategories: cat.subcategories
@@ -321,6 +320,11 @@ function firstStyleSkuForMetal(cats: Category[], metal: MetalKey): { styleId: nu
         .filter((sub) => sub.products.length > 0),
     }))
     .filter((cat) => cat.subcategories.length > 0)
+}
+
+/** True when URL path already matches current style/sku/metal (skip re-apply → fewer renders / no loops). */
+function firstStyleSkuForMetal(cats: Category[], metal: MetalKey): { styleId: number; skuId: number | null } | null {
+  const tree = buildCatalogTreeForMetal(cats, metal)
   if (!tree.length) return null
   return { styleId: tree[0].id, skuId: tree[0].subcategories[0]?.id ?? null }
 }
@@ -684,6 +688,15 @@ export default function CatalogPageClient() {
     )
   }, [categories])
 
+  /** Pre-filter trees per metal tab so tab clicks avoid rebuilding a huge catalog tree synchronously. */
+  const metalTreesByKey = useMemo(() => {
+    const map = {} as Record<MetalKey, Category[]>
+    for (const tab of METAL_TABS) {
+      map[tab.key] = buildCatalogTreeForMetal(categories, tab.key)
+    }
+    return map
+  }, [categories])
+
   useEffect(() => {
     if (!catalogHydrated || visibleMetalTabs.length === 0) return
     if (visibleMetalTabs.some((t) => t.key === selectedMetal)) return
@@ -733,17 +746,9 @@ export default function CatalogPageClient() {
     (key: MetalKey) => {
       if (key === selectedMetal) return
 
-      let tree = categories
-        .map((cat) => ({
-          ...cat,
-          subcategories: cat.subcategories
-            .map((sub) => ({
-              ...sub,
-              products: sub.products.filter((p) => productMatchesMetal(p, key)),
-            }))
-            .filter((sub) => sub.products.length > 0),
-        }))
-        .filter((cat) => cat.subcategories.length > 0)
+      suppressCanonicalUntilRef.current = Date.now() + 1500
+
+      let tree = metalTreesByKey[key] ?? []
 
       if (
         showRetailBrowse &&
@@ -754,7 +759,7 @@ export default function CatalogPageClient() {
 
       const first = tree[0]
       const firstSku = first?.subcategories[0] ?? null
-      startTransition(() => {
+      flushSync(() => {
         setSelectedMetal(key)
         setActiveDesignGroup('all')
         setStyleNavSubmenuCollapsed(false)
@@ -772,7 +777,6 @@ export default function CatalogPageClient() {
           showRetailBrowse ? selectedShopFor : 'all',
           showRetailBrowse ? selectedProductType : 'all',
         )
-        suppressCanonicalUntilRef.current = Date.now() + 500
         router.replace(next, { scroll: false })
       } else {
         const next = catalogPathWithRetailQuery(
@@ -780,13 +784,12 @@ export default function CatalogPageClient() {
           showRetailBrowse ? selectedShopFor : 'all',
           showRetailBrowse ? selectedProductType : 'all',
         )
-        suppressCanonicalUntilRef.current = Date.now() + 500
         router.replace(next, { scroll: false })
       }
     },
     [
       selectedMetal,
-      categories,
+      metalTreesByKey,
       showRetailBrowse,
       selectedShopFor,
       selectedProductType,
@@ -1595,7 +1598,7 @@ export default function CatalogPageClient() {
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => handleMetalTabClick(key)}
-                  className={`kc-metal-tab ${isActive ? 'kc-metal-tab--active' : ''}`}
+                  className={`kc-metal-tab touch-manipulation ${isActive ? 'kc-metal-tab--active' : ''}`}
                 >
                   <span className="kc-metal-tab-icon">
                     <MetalTabFavicon metal={key as MetalTabFaviconKey} active={isActive} />

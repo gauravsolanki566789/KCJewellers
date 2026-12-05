@@ -138,7 +138,7 @@ export function ErpSalesBillsWorkspace() {
     return { total: bills.length, totalValue, monthCount, todayCount }
   }, [bills])
 
-  const metal = useMemo(() => summarizeBillsMetalTotals(bills), [bills])
+  const metal = useMemo(() => summarizeBillsMetalTotals(bills, { gstSalesOnly: true }), [bills])
 
   const periodMetalLabel = onDate.trim()
     ? `On ${onDate.trim()}`
@@ -446,7 +446,7 @@ export function ErpSalesBillsWorkspace() {
 
       <div className={`${erpCardCls} space-y-2`}>
         <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/45">
-          Metal summary · {periodMetalLabel} (GST sales only)
+          Metal summary · {periodMetalLabel} (GST sales only · net weight)
         </p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[

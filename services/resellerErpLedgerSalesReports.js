@@ -21,8 +21,118 @@ function parseLines(raw) {
     return Array.isArray(lines) ? lines : [];
 }
 
+function parseSession(raw) {
+    let session = raw;
+    if (typeof session === 'string') {
+        try {
+            session = JSON.parse(session);
+        } catch {
+            session = {};
+        }
+    }
+    return session && typeof session === 'object' && !Array.isArray(session) ? session : {};
+}
+
+function round2(n) {
+    return Math.round(Number(n) * 100) / 100;
+}
+
+function gstStateCode(gstin) {
+    return String(gstin || '').slice(0, 2);
+}
+
+function parsePlaceOfSupplyStateCode(place) {
+    const m = String(place || '').trim().match(/^(\d{2})\b/);
+    return m ? m[1] : '';
+}
+
+function isInterstateSupply(session, sellerGstin) {
+    const seller = gstStateCode(sellerGstin);
+    if (!seller) return false;
+    const buyerGstin = String(session.customerGst || session.customer_gst || '').trim().toUpperCase();
+    const buyer = gstStateCode(buyerGstin);
+    if (buyer) return buyer !== seller;
+    const pos = parsePlaceOfSupplyStateCode(session.placeOfSupply || session.place_of_supply);
+    if (pos) return pos !== seller;
+    return false;
+}
+
+async function loadResellerErpSettings(query, resellerUserId) {
+    const rows = await query(
+        `SELECT settings FROM reseller_erp_settings WHERE reseller_user_id = $1 LIMIT 1`,
+        [resellerUserId],
+    );
+    const settings = rows[0]?.settings;
+    if (typeof settings === 'string') {
+        try {
+            return JSON.parse(settings);
+        } catch {
+            return {};
+        }
+    }
+    return settings && typeof settings === 'object' ? settings : {};
+}
+
+function linePhysicalNetWeightGm(line) {
+    if (!line || typeof line !== 'object') return 0;
+    const qty = Number(line.qty) || 1;
+    const perPc =
+        Number(line.originalWeightGm ?? line.original_weight_gm ?? line.net_weight ?? line.net_weight_gm) ||
+        Number(line.weightGm ?? line.weight_gm) ||
+        0;
+    return perPc > 0 ? perPc * qty : 0;
+}
+
+function computeGstBreakdownForBill(bill, sellerGstin) {
+    const session = bill.session || {};
+    const net = Number(bill.total_inr) || 0;
+    const metalBill = session.metal_bill === true || session.metalBill === true;
+    let taxable = 0;
+    let gstAmt = 0;
+
+    if (metalBill) {
+        taxable = round2(Number(session.metalBillMcInr) || net / 1.05);
+        gstAmt = round2(Number(session.metalBillGstInr) || taxable * 0.05);
+    } else {
+        const lines = bill.lines || [];
+        for (const line of lines) {
+            const total = Number(line.lineTotalInr ?? line.line_total_inr) || 0;
+            if (total <= 0) continue;
+            const lineTaxable = Math.round(total / 1.03);
+            taxable += lineTaxable;
+            gstAmt += total - lineTaxable;
+        }
+        taxable = round2(taxable);
+        gstAmt = round2(gstAmt);
+        if (!lines.length) {
+            taxable = round2(net / 1.03);
+            gstAmt = round2(net - taxable);
+        }
+    }
+
+    const interstate = isInterstateSupply(session, sellerGstin);
+    let cgst_inr = 0;
+    let sgst_inr = 0;
+    let igst_inr = 0;
+    if (interstate) {
+        igst_inr = gstAmt;
+    } else {
+        cgst_inr = round2(gstAmt / 2);
+        sgst_inr = round2(gstAmt - cgst_inr);
+    }
+
+    return {
+        taxable_inr: taxable,
+        cgst_inr,
+        sgst_inr,
+        igst_inr,
+        gst_total_inr: gstAmt,
+    };
+}
+
 function mapOfficialBillRow(row) {
     const lines = parseLines(row.lines_json);
+    const session = parseSession(row.session_json);
     return {
         source: 'official',
         lane: null,
@@ -35,6 +145,7 @@ function mapOfficialBillRow(row) {
         total_inr: row.total_inr != null ? Number(row.total_inr) : 0,
         item_count: lines.length,
         lines,
+        session,
         created_at: row.created_at,
     };
 }
@@ -95,7 +206,7 @@ function summarizeMetalFromBills(bills) {
     for (const bill of bills) {
         if (String(bill.status || '').toLowerCase() === 'cancelled') continue;
         for (const line of bill.lines || []) {
-            const wt = Number(line.weightGm ?? line.weight_gm) || 0;
+            const wt = linePhysicalNetWeightGm(line);
             const val = lineValueInr(line);
             if (isGoldLine(line)) {
                 goldWeightGm += wt;
@@ -151,11 +262,52 @@ async function buildGstSalesRegisterReport(query, userId, opts = {}) {
     sql += billDateSqlFragment(params, { from, to, on });
     sql += ` ORDER BY bill_date ASC, id ASC LIMIT 2000`;
     const rows = await query(sql, params);
-    const bills = rows.map(mapOfficialBillRow);
+    const settings = await loadResellerErpSettings(query, userId);
+    const sellerGstin = String(settings?.gst?.gstin || '')
+        .trim()
+        .toUpperCase();
+    const mapped = rows.map(mapOfficialBillRow);
+    const bills = mapped.map((b) => {
+        const gst = computeGstBreakdownForBill(b, sellerGstin);
+        return {
+            bill_number: b.bill_number,
+            bill_date: b.bill_date,
+            customer_name: b.customer_name,
+            item_count: b.item_count,
+            total_inr: b.total_inr,
+            status: b.status,
+            gst_enabled: b.gst_enabled,
+            taxable_inr: gst.taxable_inr,
+            cgst_inr: gst.cgst_inr,
+            sgst_inr: gst.sgst_inr,
+            igst_inr: gst.igst_inr,
+            gst_total_inr: gst.gst_total_inr,
+        };
+    });
+    const gst_totals = bills.reduce(
+        (acc, b) => {
+            acc.taxable_inr = round2(acc.taxable_inr + (Number(b.taxable_inr) || 0));
+            acc.cgst_inr = round2(acc.cgst_inr + (Number(b.cgst_inr) || 0));
+            acc.sgst_inr = round2(acc.sgst_inr + (Number(b.sgst_inr) || 0));
+            acc.igst_inr = round2(acc.igst_inr + (Number(b.igst_inr) || 0));
+            acc.gst_total_inr = round2(acc.gst_total_inr + (Number(b.gst_total_inr) || 0));
+            acc.net_total_inr = round2(acc.net_total_inr + (Number(b.total_inr) || 0));
+            return acc;
+        },
+        {
+            taxable_inr: 0,
+            cgst_inr: 0,
+            sgst_inr: 0,
+            igst_inr: 0,
+            gst_total_inr: 0,
+            net_total_inr: 0,
+        },
+    );
     return {
         bills,
-        summary: computeBillStats(bills),
-        metal: summarizeMetalFromBills(bills),
+        summary: computeBillStats(mapped),
+        metal: summarizeMetalFromBills(mapped),
+        gst_totals,
         period: { from, to, on },
     };
 }
@@ -219,7 +371,50 @@ function salesRegisterToCsv(report) {
 }
 
 function gstSalesRegisterToCsv(report) {
-    return salesRegisterToCsv(report);
+    const header = [
+        'Bill no',
+        'Date',
+        'Customer',
+        'Items',
+        'Taxable value',
+        'CGST',
+        'SGST',
+        'IGST',
+        'GST total',
+        'Net total',
+    ];
+    const lines = [header.join(',')];
+    for (const b of report.bills || []) {
+        const row = [
+            b.bill_number,
+            b.bill_date,
+            `"${String(b.customer_name || '').replace(/"/g, '""')}"`,
+            b.item_count,
+            Number(b.taxable_inr || 0).toFixed(2),
+            Number(b.cgst_inr || 0).toFixed(2),
+            Number(b.sgst_inr || 0).toFixed(2),
+            Number(b.igst_inr || 0).toFixed(2),
+            Number(b.gst_total_inr || 0).toFixed(2),
+            Number(b.total_inr).toFixed(2),
+        ];
+        lines.push(row.join(','));
+    }
+    const t = report.gst_totals || {};
+    lines.push(
+        [
+            'TOTAL',
+            '',
+            '',
+            '',
+            Number(t.taxable_inr || 0).toFixed(2),
+            Number(t.cgst_inr || 0).toFixed(2),
+            Number(t.sgst_inr || 0).toFixed(2),
+            Number(t.igst_inr || 0).toFixed(2),
+            Number(t.gst_total_inr || 0).toFixed(2),
+            Number(t.net_total_inr || 0).toFixed(2),
+        ].join(','),
+    );
+    return lines.join('\n');
 }
 
 function laneBillsDetailToCsv(report) {
