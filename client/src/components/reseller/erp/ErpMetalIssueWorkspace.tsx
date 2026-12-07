@@ -175,9 +175,6 @@ export function ErpMetalIssueWorkspace() {
             <Scale className="size-4 text-[var(--kc-accent,#c41e3a)]" />
             Metal Issue (SIV)
           </p>
-          <p className="mt-1 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-            Metal issued to customers from Ledger · Add Payment. Create issues there; they appear here as SIV0001…
-          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href={resellerErpModulePath('ledger')} className={erpBtnGhost}>

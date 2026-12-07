@@ -48,7 +48,10 @@ const {
     normalizeJewelleryMetal,
 } = require('./erpLedgerMetal');
 const { getCustomerBalancesBeforeLedgerEntry, loadShopDaybookOpening } = require('./resellerErpCustomerAccount');
-const { createMetalIssueFromLedgerEntry } = require('./resellerErpMetalIssue');
+const {
+    createMetalIssueFromLedgerEntry,
+    deleteLinkedMetalIssueBill,
+} = require('./resellerErpMetalIssue');
 
 const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSettings');
 
@@ -1488,6 +1491,15 @@ function registerResellerErpLedgerRoutes(app, deps) {
                 } catch (me) {
                     console.warn('metal issue SIV create:', me.message);
                 }
+                if (metalIssue?.id && rows[0]?.id) {
+                    await query(
+                        `UPDATE reseller_erp_ledger_entries
+                         SET bill_id = $1, updated_at = NOW()
+                         WHERE id = $2 AND reseller_user_id = $3`,
+                        [metalIssue.id, rows[0].id, req.user.id],
+                    );
+                    rows[0].bill_id = metalIssue.id;
+                }
             }
             res.json({
                 success: true,
@@ -1980,11 +1992,23 @@ function registerResellerErpLedgerRoutes(app, deps) {
         try {
             const id = parseInt(String(req.params.id), 10);
             const entryRows = await query(
-                `SELECT id, pv_id FROM reseller_erp_ledger_entries WHERE id = $1 AND reseller_user_id = $2`,
+                `SELECT id, pv_id, bill_id FROM reseller_erp_ledger_entries WHERE id = $1 AND reseller_user_id = $2`,
                 [id, req.user.id],
             );
             if (!entryRows.length) return res.status(404).json({ error: 'Entry not found' });
             const entry = entryRows[0];
+
+            let deletedSiv = null;
+            try {
+                deletedSiv = await deleteLinkedMetalIssueBill(
+                    query,
+                    req.user.id,
+                    id,
+                    entry.bill_id,
+                );
+            } catch (me) {
+                console.warn('metal issue SIV delete:', me.message);
+            }
 
             if (entry.pv_id) {
                 try {
@@ -1992,7 +2016,11 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     if (!deletedPv) {
                         return res.status(404).json({ error: 'Linked purchase voucher not found' });
                     }
-                    return res.json({ success: true, deleted_pv_number: deletedPv });
+                    return res.json({
+                        success: true,
+                        deleted_pv_number: deletedPv,
+                        deleted_siv_number: deletedSiv || undefined,
+                    });
                 } catch (e) {
                     if (e.status === 400) return res.status(400).json({ error: e.message });
                     throw e;
@@ -2004,7 +2032,10 @@ function registerResellerErpLedgerRoutes(app, deps) {
                 [id, req.user.id],
             );
             if (!rows.length) return res.status(404).json({ error: 'Entry not found' });
-            res.json({ success: true });
+            res.json({
+                success: true,
+                deleted_siv_number: deletedSiv || undefined,
+            });
         } catch (e) {
             console.error('erp ledger delete:', e);
             res.status(500).json({ error: e.message || 'Failed to delete entry' });

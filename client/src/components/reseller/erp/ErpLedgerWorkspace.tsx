@@ -1393,7 +1393,12 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     if (!(await appConfirm('Delete this ledger entry?'))) return
     setBusy(true)
     try {
-      await axios.delete(`/api/reseller/erp/ledger/entries/${id}`)
+      const res = await axios.delete<{ success?: boolean; deleted_siv_number?: string }>(
+        `/api/reseller/erp/ledger/entries/${id}`,
+      )
+      if (res.data?.deleted_siv_number) {
+        appAlert(`Ledger entry removed. ${res.data.deleted_siv_number} removed from Metal Issue.`, 'success')
+      }
       if (editingId === id) setEditingId(null)
       void axios
         .get<{ purchase_vouchers: typeof purchaseVouchers }>('/api/reseller/erp/purchase-vouchers')

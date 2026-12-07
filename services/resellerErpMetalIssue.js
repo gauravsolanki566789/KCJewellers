@@ -135,6 +135,38 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
     return rows[0] || null;
 }
 
+/** Remove SIV bill when its ledger metal-issue payment is deleted. */
+async function deleteLinkedMetalIssueBill(query, resellerUserId, ledgerEntryId, billId) {
+    const entryId = ledgerEntryId != null ? String(ledgerEntryId) : '';
+    if (!entryId) return null;
+
+    let deletedNumber = null;
+
+    if (billId != null && Number.isFinite(Number(billId))) {
+        const byId = await query(
+            `DELETE FROM reseller_erp_bills
+             WHERE id = $1 AND reseller_user_id = $2 AND bill_type = 'metal_issue'
+             RETURNING bill_number`,
+            [Number(billId), resellerUserId],
+        );
+        if (byId.length) deletedNumber = byId[0].bill_number;
+    }
+
+    if (!deletedNumber) {
+        const bySession = await query(
+            `DELETE FROM reseller_erp_bills
+             WHERE reseller_user_id = $1
+               AND bill_type = 'metal_issue'
+               AND COALESCE(session_json->>'metal_issue_ledger_entry_id', '') = $2
+             RETURNING bill_number`,
+            [resellerUserId, entryId],
+        );
+        if (bySession.length) deletedNumber = bySession[0].bill_number;
+    }
+
+    return deletedNumber;
+}
+
 function registerMetalIssueRoutes(app, deps) {
     const { query, checkAuth, erpGate } = deps;
 
@@ -175,5 +207,6 @@ function registerMetalIssueRoutes(app, deps) {
 module.exports = {
     nextSivNumber,
     createMetalIssueFromLedgerEntry,
+    deleteLinkedMetalIssueBill,
     registerMetalIssueRoutes,
 };
