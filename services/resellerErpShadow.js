@@ -148,22 +148,28 @@ function inferPaymentMethodFromSession(session, fallback) {
     if (explicit) return String(explicit).trim().toLowerCase();
     const cash = Number(session?.cashAmountInr);
     const online = Number(session?.onlineAmountInr);
+    const card = Number(session?.cardAmountInr);
     if (Number.isFinite(cash) && Number.isFinite(online) && cash > 0 && online > 0) return 'mixed';
     if (Number.isFinite(online) && online > 0) return 'upi';
-    return 'cash';
+    if (Number.isFinite(card) && card > 0) return 'card';
+    if (Number.isFinite(cash) && cash > 0) return 'cash';
+    /** Do not default to cash — that incorrectly routed Bank sales into Jainav. */
+    return 'bank';
 }
 
 function classifyLane({ paymentMethod, laneOverride, session }) {
     const lane = String(laneOverride || '').trim().toLowerCase();
-    if (lane === 'jainav') return 'jainav';
-    const pay = String(paymentMethod || 'cash').trim().toLowerCase();
+    if (lane === 'jainav' || lane === 'hitesh') return lane;
+    const pay = String(paymentMethod || '').trim().toLowerCase();
     if (pay === 'cash') {
-        const collected = session?.collectedAmountInr;
+        const collected = session?.collectedAmountInr ?? session?.collected_amount_inr;
         if (collected != null && String(collected).trim() !== '' && Number.isFinite(Number(collected))) {
             return 'jainav';
         }
+        return 'hitesh';
     }
-    return 'jainav';
+    /** Bank / UPI / card / mixed without Jainav unlock stay on Hitesh lane when routed to shadow. */
+    return 'hitesh';
 }
 
 async function createShadowBillFromBillingPayload(query, resellerUserId, body, operatorId, opts = {}) {

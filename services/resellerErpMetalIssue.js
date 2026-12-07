@@ -1,0 +1,179 @@
+/**
+ * Metal Issue (SIV) — ledger "metal issued to customer" documents (like GAI approvals).
+ */
+const { normDateIso } = require('./erpDateNormalize');
+
+function round2(n) {
+    return Math.round(Number(n) * 100) / 100;
+}
+
+function round3(n) {
+    return Math.round(Number(n) * 1000) / 1000;
+}
+
+function trimStr(v, max) {
+    const s = String(v ?? '').trim();
+    return max ? s.slice(0, max) : s;
+}
+
+async function nextSivNumber(query, userId) {
+    const rows = await query(
+        `SELECT bill_number FROM reseller_erp_bills
+         WHERE reseller_user_id = $1 AND bill_type = 'metal_issue'
+           AND UPPER(bill_number) ~ '^SIV[0-9]+$'`,
+        [userId],
+    );
+    const used = new Set();
+    const re = /^SIV(\d+)$/i;
+    for (const row of rows) {
+        const m = re.exec(String(row.bill_number || '').trim().toUpperCase());
+        if (m) used.add(parseInt(m[1], 10));
+    }
+    let n = 1;
+    while (used.has(n)) n += 1;
+    const maxUsed = used.size ? Math.max(...used) : 0;
+    const width = Math.max(3, String(maxUsed + 1).length);
+    return `SIV${String(n).padStart(width, '0')}`;
+}
+
+/**
+ * After a ledger metal-issued entry is saved, create a SIV sales-doc style bill for history / PDF.
+ */
+async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {}) {
+    const entry = opts.entry || {};
+    const metalGm = Math.abs(Number(opts.metal_gm ?? entry.metal_gm) || 0);
+    if (!(metalGm >= 0.0005)) return null;
+
+    const grossGm = Math.abs(Number(opts.gross_wt_gm ?? entry.gross_wt_gm) || metalGm);
+    const metalPct = Number(opts.metal_pct ?? entry.metal_pct);
+    const purity = Number.isFinite(metalPct) && metalPct > 0 ? metalPct : 100;
+    const rate = Number(opts.metal_rate_per_g) || 0;
+    const jewelleryMetal = String(opts.jewellery_metal || entry.jewellery_metal || 'silver')
+        .trim()
+        .toLowerCase()
+        .startsWith('gold')
+        ? 'gold'
+        : 'silver';
+
+    const taxable = rate > 0 ? round2(metalGm * rate) : 0;
+    const gstAmt = taxable > 0 ? round2(taxable * 0.03) : 0;
+    const half = round2(gstAmt / 2);
+    const total = round2(taxable + gstAmt);
+
+    let customerName = trimStr(opts.customer_name || entry.counterparty_name, 255);
+    const customerId =
+        opts.customer_id != null
+            ? Number(opts.customer_id)
+            : entry.customer_id != null
+              ? Number(entry.customer_id)
+              : null;
+    if ((!customerName || !customerName.trim()) && customerId) {
+        const crow = await query(
+            `SELECT name FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
+            [customerId, resellerUserId],
+        );
+        customerName = crow[0]?.name || 'Customer';
+    }
+    if (!customerName) customerName = 'Customer';
+
+    const billNumber = await nextSivNumber(query, resellerUserId);
+    const billDate = normDateIso(opts.entry_date || entry.entry_date) || new Date().toISOString().slice(0, 10);
+    const line = {
+        name: 'Waste and Scrap of precious metals',
+        hsn: '711299',
+        qty: 1,
+        weightGm: round3(metalGm),
+        originalWeightGm: round3(grossGm),
+        gross_weight: round3(grossGm),
+        purity,
+        ratePerGram: rate > 0 ? rate : null,
+        rateLocked: rate > 0,
+        unitInr: taxable > 0 ? taxable : null,
+        lineTotalInr: total > 0 ? total : null,
+        metal_type: jewelleryMetal,
+        cgst: half,
+        sgst: half,
+        taxable_inr: taxable,
+        gst_inr: gstAmt,
+        manualCategory: 'metal_scrap',
+    };
+    const session = {
+        metal_issue: true,
+        metal_issue_ledger_entry_id: entry.id || opts.ledger_entry_id || null,
+        jewellery_metal: jewelleryMetal,
+        metal_rate_per_g: rate > 0 ? rate : null,
+        gross_wt_gm: round3(grossGm),
+        metal_pct: purity,
+        metal_gm: round3(metalGm),
+        gstEnabled: true,
+        taxable_inr: taxable,
+        cgst_inr: half,
+        sgst_inr: half,
+        igst_inr: 0,
+        gst_total_inr: gstAmt,
+        estimateNarration: trimStr(opts.narration || entry.narration, 2000) || undefined,
+    };
+
+    const rows = await query(
+        `INSERT INTO reseller_erp_bills (
+            reseller_user_id, bill_number, bill_type, customer_id, customer_name,
+            total_inr, status, lines_json, notes, bill_date, session_json, gst_enabled
+         ) VALUES ($1,$2,'metal_issue',$3,$4,$5,'completed',$6::jsonb,$7,$8::date,$9::jsonb,true)
+         RETURNING id, bill_number`,
+        [
+            resellerUserId,
+            billNumber,
+            customerId,
+            customerName,
+            total,
+            JSON.stringify([line]),
+            trimStr(opts.narration || entry.narration, 2000) || null,
+            billDate,
+            JSON.stringify(session),
+        ],
+    );
+    return rows[0] || null;
+}
+
+function registerMetalIssueRoutes(app, deps) {
+    const { query, checkAuth, erpGate } = deps;
+
+    app.get('/api/reseller/erp/metal-issues/summary', checkAuth, erpGate, async (req, res) => {
+        try {
+            const rows = await query(
+                `SELECT
+                    COUNT(*)::int AS total,
+                    COALESCE(SUM(
+                      CASE WHEN jsonb_typeof(lines_json) = 'array'
+                        THEN (
+                          SELECT COALESCE(SUM(
+                            COALESCE(NULLIF(line->>'originalWeightGm','')::numeric,
+                                     NULLIF(line->>'weightGm','')::numeric, 0)
+                          ), 0)
+                          FROM jsonb_array_elements(lines_json) AS line
+                        )
+                        ELSE 0 END
+                    ), 0)::float AS issued_weight_gm
+                 FROM reseller_erp_bills
+                 WHERE reseller_user_id = $1
+                   AND bill_type = 'metal_issue'
+                   AND LOWER(COALESCE(status,'')) NOT IN ('cancelled','void')`,
+                [req.user.id],
+            );
+            const r = rows[0] || {};
+            res.json({
+                total: Number(r.total) || 0,
+                issued_weight_gm: round3(Number(r.issued_weight_gm) || 0),
+            });
+        } catch (e) {
+            console.error('metal-issues summary:', e);
+            res.status(500).json({ error: e.message || 'Failed' });
+        }
+    });
+}
+
+module.exports = {
+    nextSivNumber,
+    createMetalIssueFromLedgerEntry,
+    registerMetalIssueRoutes,
+};

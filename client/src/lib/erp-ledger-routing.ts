@@ -7,19 +7,28 @@ export function hasValidGstin(gst: string | null | undefined): boolean {
   return /^[0-9]{2}[A-Z0-9]{13}$/.test(s)
 }
 
+function cashCollectedForJainav(
+  paymentMethod?: string | null,
+  collectedAmountInr?: string | number | null,
+): boolean {
+  const pay = String(paymentMethod || '').trim().toLowerCase()
+  if (pay !== 'cash') return false
+  const raw = collectedAmountInr
+  if (raw == null || String(raw).trim() === '') return false
+  const amount = Number(raw)
+  return Number.isFinite(amount) && amount > 0
+}
+
 export function previewLedgerLane(
   paymentMethod: ErpPaymentMethod,
   collectedAmountInr?: string | number | null,
   jainavModeUnlocked = false,
 ): 'hitesh' | 'jainav' {
   if (jainavModeUnlocked) return 'jainav'
-  const pay = String(paymentMethod || '').trim().toLowerCase()
-  const raw = collectedAmountInr
-  const collectedSet = raw != null && String(raw).trim() !== '' && Number.isFinite(Number(raw))
-  return pay === 'cash' && collectedSet ? 'jainav' : 'hitesh'
+  return cashCollectedForJainav(paymentMethod, collectedAmountInr) ? 'jainav' : 'hitesh'
 }
 
-/** Jainav unlock, or cash + cash-received amount, routes the sale to the SCB lane. */
+/** Jainav unlock, or cash + cash-received amount (> 0), routes the sale to the SCB lane. */
 export function shouldRouteSaleToShadow(session: {
   customerGst?: string | null
   paymentMethod?: string | null
@@ -27,8 +36,5 @@ export function shouldRouteSaleToShadow(session: {
   jainavModeUnlocked?: boolean
 }): boolean {
   if (session.jainavModeUnlocked) return true
-  const pay = String(session.paymentMethod || '').trim().toLowerCase()
-  const raw = session.collectedAmountInr
-  const collectedSet = raw != null && String(raw).trim() !== '' && Number.isFinite(Number(raw))
-  return pay === 'cash' && collectedSet
+  return cashCollectedForJainav(session.paymentMethod, session.collectedAmountInr)
 }

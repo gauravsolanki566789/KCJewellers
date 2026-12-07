@@ -48,6 +48,7 @@ const {
     normalizeJewelleryMetal,
 } = require('./erpLedgerMetal');
 const { getCustomerBalancesBeforeLedgerEntry, loadShopDaybookOpening } = require('./resellerErpCustomerAccount');
+const { createMetalIssueFromLedgerEntry } = require('./resellerErpMetalIssue');
 
 const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSettings');
 
@@ -1466,7 +1467,33 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     sourceLedgerEntryId,
                 ],
             );
-            res.json({ success: true, entry: mapLedgerEntry(rows[0]) });
+            let metalIssue = null;
+            if (
+                metalKind === 'issued' &&
+                resolvedMetalGm != null &&
+                Math.abs(resolvedMetalGm) >= 0.0005
+            ) {
+                try {
+                    metalIssue = await createMetalIssueFromLedgerEntry(query, req.user.id, {
+                        entry: rows[0],
+                        metal_gm: Math.abs(resolvedMetalGm),
+                        gross_wt_gm: grossWtGm,
+                        metal_pct: metalPct,
+                        metal_rate_per_g: metalRate,
+                        jewellery_metal: jewelleryMetal,
+                        customer_id: customerId,
+                        narration,
+                        entry_date: entryDate,
+                    });
+                } catch (me) {
+                    console.warn('metal issue SIV create:', me.message);
+                }
+            }
+            res.json({
+                success: true,
+                entry: mapLedgerEntry(rows[0]),
+                metal_issue: metalIssue,
+            });
         } catch (e) {
             console.error('erp ledger create:', e);
             res.status(500).json({ error: e.message || 'Failed to add entry' });

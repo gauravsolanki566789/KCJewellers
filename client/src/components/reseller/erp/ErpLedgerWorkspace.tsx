@@ -1042,6 +1042,11 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           alert('Select purity % and enter gross weight')
           return
         }
+        const issueRate = Number(String(form.metal_rate).replace(/[,₹\s]/g, ''))
+        if (!(Number.isFinite(issueRate) && issueRate > 0)) {
+          alert('Enter metal rate (₹/g) for Metal Issue (SIV) bill')
+          return
+        }
       } else if (!Number.isFinite(metalGm) || Math.abs(metalGm) < 0.0005) {
         alert('Enter metal weight in grams')
         return
@@ -1093,7 +1098,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
             ? 'shop_owes'
             : 'customer_owes'
           : undefined
-      await axios.post('/api/reseller/erp/ledger/entries', {
+      const saveRes = await axios.post<{
+        success?: boolean
+        metal_issue?: { bill_number?: string } | null
+      }>('/api/reseller/erp/ledger/entries', {
         entry_date: form.entry_date,
         entry_type: form.is_suspense
           ? 'suspense_in'
@@ -1153,7 +1161,15 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       setPayCustomerLabel('')
       setPayCustomerResults([])
       setPayBalances(null)
-      appAlert(isMetal ? 'Metal entry recorded.' : 'Payment recorded.', 'success')
+      const sivNo = saveRes.data?.metal_issue?.bill_number
+      appAlert(
+        isMetal
+          ? sivNo
+            ? `Metal issued · ${sivNo} created (see Metal Issue tab).`
+            : 'Metal entry recorded.'
+          : 'Payment recorded.',
+        'success',
+      )
       setTab('entries')
       await reload()
     } catch (e) {
@@ -2205,52 +2221,6 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               {payCustomerLabel ? (
                 <p className="mt-1 text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">{payCustomerLabel}</p>
               ) : null}
-              {!metalLedgerShop && payBalances ? (
-                <div className="mt-2 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3 py-2 text-[11px] leading-relaxed text-[#1a1814]">
-                  <p>
-                    Due {formatErpInr(payBalances.balance_due_inr)}
-                    {formatMetalGm(payBalances.metal_balance_gm)
-                      ? ` · ${formatMetalGm(payBalances.metal_balance_gm)}`
-                      : ''}
-                    {payBalances.has_gold_metal
-                      ? ` · Gold ${formatMetalGm(payBalances.gold_metal_balance_gm) || '0.000 g'}`
-                      : ''}
-                  </p>
-                  <p className="text-[#1a1814]/60">{metalBalanceHint(payBalances.metal_balance_gm)}</p>
-                  {form.currency === 'metal' ? (
-                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                      {Math.abs(payBalances.metal_balance_gm) >= 0.0005 ? (
-                        <button
-                          type="button"
-                          className="font-semibold text-emerald-800 underline"
-                          onClick={() =>
-                            setForm({
-                              ...form,
-                              metal_gm: Math.abs(payBalances.metal_balance_gm).toFixed(3),
-                            })
-                          }
-                        >
-                          Use {Math.abs(payBalances.metal_balance_gm).toFixed(3)} g
-                        </button>
-                      ) : null}
-                      {payBalances.balance_due_inr > 0 && form.metal_kind === 'mc_adjust' ? (
-                        <button
-                          type="button"
-                          className="font-semibold text-emerald-800 underline"
-                          onClick={() =>
-                            setForm({
-                              ...form,
-                              amount_inr: String(Math.round(payBalances.balance_due_inr)),
-                            })
-                          }
-                        >
-                          Use MC due {formatErpInr(payBalances.balance_due_inr)}
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
             </label>
   )
 
@@ -2741,7 +2711,12 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                   />
                 </label>
                 <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-                  Metal rate (₹/g){form.metal_kind === 'to_cash' || form.metal_kind === 'mc_adjust' ? '' : ' — optional'}
+                  Metal rate (₹/g)
+                  {form.metal_kind === 'issued'
+                    ? ' — required for SIV'
+                    : form.metal_kind === 'to_cash' || form.metal_kind === 'mc_adjust'
+                      ? ''
+                      : ' — optional'}
                   <input
                     className={`${erpInputCls} mt-1`}
                     inputMode="decimal"

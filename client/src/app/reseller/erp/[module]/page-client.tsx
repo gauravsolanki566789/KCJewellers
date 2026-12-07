@@ -12,6 +12,7 @@ import { erpBtnPrimary } from '@/components/reseller/erp/erp-ui'
 import { ErpBillingWorkspace } from '@/components/reseller/erp/ErpBillingWorkspace'
 import { ErpEstimationsWorkspace } from '@/components/reseller/erp/ErpEstimationsWorkspace'
 import { ErpApprovalIssueWorkspace } from '@/components/reseller/erp/ErpApprovalIssueWorkspace'
+import { ErpMetalIssueWorkspace } from '@/components/reseller/erp/ErpMetalIssueWorkspace'
 import { ErpSalesBillsWorkspace } from '@/components/reseller/erp/ErpSalesBillsWorkspace'
 import { ErpSalesReturnWorkspace } from '@/components/reseller/erp/ErpSalesReturnWorkspace'
 import { ErpCreditDebitNotesWorkspace } from '@/components/reseller/erp/ErpCreditDebitNotesWorkspace'
@@ -107,6 +108,8 @@ function ModuleBody({ moduleId }: { moduleId: ResellerErpModuleId }) {
       return <ErpEstimationsWorkspace />
     case 'approval-issue':
       return <ErpApprovalIssueWorkspace />
+    case 'metal-issue':
+      return <ErpMetalIssueWorkspace />
     case 'rol':
       return <ErpRolWorkspace />
     case 'sales-reports':

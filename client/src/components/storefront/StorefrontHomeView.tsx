@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -87,11 +87,28 @@ function TileImage({
   );
 }
 
-function ItemCard({ item, tall }: { item: StorefrontItem; tall?: boolean }) {
+function ItemCard({
+  item,
+  tall,
+  onNavigate,
+}: {
+  item: StorefrontItem;
+  tall?: boolean;
+  onNavigate?: (href: string) => (e: MouseEvent<HTMLAnchorElement>) => void;
+}) {
+  const href = normalizeStorefrontHref(item.href);
   return (
     <Link
-      href={normalizeStorefrontHref(item.href)}
+      href={href}
       prefetch
+      onClick={onNavigate?.(href)}
+      onMouseEnter={() => {
+        try {
+          /* touch / hover warm */
+        } catch {
+          /* ignore */
+        }
+      }}
       className="group block overflow-hidden rounded-sm bg-white text-[var(--color-jewelry-black,#1a1814)] shadow-sm ring-1 ring-stone-200/80"
     >
       <TileImage
@@ -149,7 +166,15 @@ function gridClass(columns?: number) {
   return "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:gap-5";
 }
 
-function Hero({ site, brandName }: { site: StorefrontSite; brandName: string }) {
+function Hero({
+  site,
+  brandName,
+  onNavigate,
+}: {
+  site: StorefrontSite;
+  brandName: string;
+  onNavigate?: (href: string) => (e: MouseEvent<HTMLAnchorElement>) => void;
+}) {
   const slides = site.hero.slides.filter(Boolean);
   const [idx, setIdx] = useState(0);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -248,6 +273,7 @@ function Hero({ site, brandName }: { site: StorefrontSite; brandName: string }) 
             <Link
               href={normalizeStorefrontHref(slide.ctaHref)}
               prefetch
+              onClick={onNavigate?.(normalizeStorefrontHref(slide.ctaHref))}
               className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-white px-6 text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)] shadow-md transition hover:bg-amber-50"
             >
               {slide.ctaText}
@@ -300,7 +326,13 @@ function Hero({ site, brandName }: { site: StorefrontSite; brandName: string }) 
   );
 }
 
-function SectionBlock({ section }: { section: StorefrontSection }) {
+function SectionBlock({
+  section,
+  onNavigate,
+}: {
+  section: StorefrontSection;
+  onNavigate?: (href: string) => (e: MouseEvent<HTMLAnchorElement>) => void;
+}) {
   if (!section.enabled) return null;
   if (section.type === "custom_html") {
     return (
@@ -360,6 +392,7 @@ function SectionBlock({ section }: { section: StorefrontSection }) {
               <Link
                 href={normalizeStorefrontHref(section.ctaHref)}
                 prefetch
+                onClick={onNavigate?.(normalizeStorefrontHref(section.ctaHref))}
                 className="kc-storefront-accent-pill inline-flex min-h-11 items-center rounded-md bg-[var(--kc-accent,#9a1c2e)] px-5 text-sm font-semibold text-white shadow-sm"
               >
                 {section.ctaText}
@@ -369,6 +402,7 @@ function SectionBlock({ section }: { section: StorefrontSection }) {
               <Link
                 href={normalizeStorefrontHref(section.secondaryHref)}
                 prefetch
+                onClick={onNavigate?.(normalizeStorefrontHref(section.secondaryHref))}
                 className="inline-flex min-h-11 items-center rounded-md border border-[var(--kc-accent,#9a1c2e)] px-5 text-sm font-semibold text-[var(--kc-accent,#9a1c2e)]"
               >
                 {section.secondaryText}
@@ -406,7 +440,12 @@ function SectionBlock({ section }: { section: StorefrontSection }) {
       <SectionHeading title={section.title} subtitle={section.subtitle} />
       <div className={`mx-auto max-w-6xl ${gridClass(section.columns)}`}>
         {items.map((item) => (
-          <ItemCard key={item.id} item={item} tall={section.type === "collections" || section.type === "shop_by_gender"} />
+          <ItemCard
+            key={item.id}
+            item={item}
+            tall={section.type === "collections" || section.type === "shop_by_gender"}
+            onNavigate={onNavigate}
+          />
         ))}
       </div>
     </section>
@@ -458,7 +497,28 @@ export default function StorefrontHomeView({
         /* ignore */
       }
     }
+    /** Warm catalogue JSON while the home page paints so first collection click is fast. */
+    try {
+      void import("@/lib/search-catalog-cache").then((m) => {
+        void m.getCatalogForSearchIndex();
+      });
+    } catch {
+      /* ignore */
+    }
   }, [preview, prefetchHrefs, router]);
+
+  const goCatalogFast = (href: string) => (e: MouseEvent<HTMLAnchorElement>) => {
+    if (preview) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    const next = normalizeStorefrontHref(href);
+    try {
+      router.prefetch(next);
+    } catch {
+      /* ignore */
+    }
+    router.push(next);
+  };
 
   useEffect(() => {
     if (preview) return;
@@ -492,19 +552,38 @@ export default function StorefrontHomeView({
           aria-label="Store collections"
         >
           <div className="mx-auto flex max-w-6xl items-center gap-1 px-4 py-2">
-            {site.navLinks.map((link) => (
-              <Link
-                key={link.id}
-                href={normalizeStorefrontHref(link.href)}
-                prefetch
-                className="whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--color-jewelry-black,#1a1814)]/70 hover:bg-stone-100 hover:text-[var(--color-jewelry-black,#1a1814)]"
-              >
-                {link.label}
-              </Link>
-            ))}
+            {site.navLinks.map((link) => {
+              const href = normalizeStorefrontHref(link.href);
+              return (
+                <Link
+                  key={link.id}
+                  href={href}
+                  prefetch
+                  onClick={goCatalogFast(href)}
+                  onMouseEnter={() => {
+                    try {
+                      router.prefetch(href);
+                    } catch {
+                      /* ignore */
+                    }
+                  }}
+                  className="whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--color-jewelry-black,#1a1814)]/70 hover:bg-stone-100 hover:text-[var(--color-jewelry-black,#1a1814)]"
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
             <Link
               href={shopAllHref}
               prefetch
+              onClick={goCatalogFast(shopAllHref)}
+              onMouseEnter={() => {
+                try {
+                  router.prefetch(shopAllHref);
+                } catch {
+                  /* ignore */
+                }
+              }}
               className="kc-storefront-accent-pill ml-auto whitespace-nowrap rounded-full bg-[var(--kc-accent,#9a1c2e)] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-white shadow-sm"
             >
               {shopAllLabel}
@@ -513,10 +592,10 @@ export default function StorefrontHomeView({
         </nav>
       ) : null}
 
-      <Hero site={site} brandName={brandName} />
+      <Hero site={site} brandName={brandName} onNavigate={goCatalogFast} />
 
       {enabledSections.map((section) => (
-        <SectionBlock key={section.id} section={section} />
+        <SectionBlock key={section.id} section={section} onNavigate={goCatalogFast} />
       ))}
 
       <div className="border-t border-stone-200 bg-white px-4 py-10 text-center">
@@ -536,6 +615,7 @@ export default function StorefrontHomeView({
         <Link
           href={CATALOG_PATH}
           prefetch
+          onClick={goCatalogFast(CATALOG_PATH)}
           className="mt-6 inline-flex min-h-11 items-center rounded-full border border-stone-300 px-5 text-sm font-medium text-[var(--color-jewelry-black,#1a1814)]"
         >
           Browse catalogue

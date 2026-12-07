@@ -47,6 +47,7 @@ export type ResellerErpModuleId =
   | 'order-taking'
   | 'estimations'
   | 'approval-issue'
+  | 'metal-issue'
   | 'customers'
   | 'customer-routing'
   | 'metal-routing'
@@ -189,6 +190,15 @@ export const RESELLER_ERP_MODULES: ResellerErpModule[] = [
     short: 'Approval',
     description: 'Issue stock on delivery challan without a sales bill',
     icon: ClipboardList,
+    group: 'sales',
+    kind: 'workspace',
+  },
+  {
+    id: 'metal-issue',
+    title: 'Metal Issue',
+    short: 'Metal Issue',
+    description: 'Metal issued to customers (SIV) from ledger — scrap invoice style',
+    icon: Scale,
     group: 'sales',
     kind: 'workspace',
   },

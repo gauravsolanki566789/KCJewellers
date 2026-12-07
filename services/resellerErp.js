@@ -80,6 +80,7 @@ const {
     assertNoteNarrationIfRequired,
 } = require('./resellerErpNoteNarrations');
 const { registerApprovalIssueRoutes } = require('./resellerErpApproval');
+const { registerMetalIssueRoutes } = require('./resellerErpMetalIssue');
 const {
     registerShadowRoutes,
     createShadowBillFromBillingPayload,
@@ -465,6 +466,7 @@ function billTypePrefix(billType) {
     if (billType === 'order') return 'ORDER';
     if (billType === 'sales_return' || billType === 'credit' || billType === 'debit') return 'SSR';
     if (billType === 'approval') return 'GAI';
+    if (billType === 'metal_issue') return 'SIV';
     return 'SCB';
 }
 
@@ -498,7 +500,7 @@ async function nextBillNumber(query, userId, billType) {
         return `SSR${String(n).padStart(width, '0')}`;
     }
     const prefix = billTypePrefix(billType);
-    if (billType === 'sale' || billType === 'approval') {
+    if (billType === 'sale' || billType === 'approval' || billType === 'metal_issue') {
         const rows = await query(
             `SELECT bill_number FROM reseller_erp_bills
              WHERE reseller_user_id = $1 AND bill_type = $2
@@ -592,7 +594,7 @@ async function rejectIfBarcodesOnOtherDocuments(query, userId, lines, excludeBil
     return formatOpenDocumentConflictError(conflicts);
 }
 
-const AUTO_BILL_PREFIXES = new Set(['SCB', 'ESTIMATE', 'CREDIT', 'ORDER', 'SSR', 'DN', 'GAI']);
+const AUTO_BILL_PREFIXES = new Set(['SCB', 'ESTIMATE', 'CREDIT', 'ORDER', 'SSR', 'DN', 'GAI', 'SIV']);
 
 async function suggestManualBillNumber(query, userId, preferredPrefix) {
     const rows = await query(
@@ -768,10 +770,14 @@ function metalBillSaleAllowsUnfixedRates(session, body) {
 
 function billRatesUnfixedFromPayload(session, lines, body) {
     if (metalBillSaleAllowsUnfixedRates(session, body)) return false;
-    if (session && session.ratesUnfixed === true) return true;
-    if (Array.isArray(lines) && lines.length > 0) {
-        return lines.every((l) => l && l.rateLocked === true);
+    const list = Array.isArray(lines) ? lines : [];
+    /** Match client: unfixed = locked empty rate. Typing ₹/g sets rateLocked + ratePerGram — that is FIXED. */
+    const lineUnfixed = (l) =>
+        !!(l && l.rateLocked === true && !(Number(l.ratePerGram ?? l.rate_per_gram) > 0));
+    if (list.length > 0) {
+        return list.every(lineUnfixed);
     }
+    if (session && session.ratesUnfixed === true) return true;
     return false;
 }
 
@@ -1162,6 +1168,7 @@ function registerResellerErpRoutes(app, deps) {
     registerEstimateNarrationRoutes(app, { query, pool, checkAuth, requireJson, erpGate });
     registerNoteNarrationRoutes(app, { query, pool, checkAuth, requireJson, erpGate });
     registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson, erpGate, nextBillNumber, mapBill });
+    registerMetalIssueRoutes(app, { query, pool, checkAuth, requireJson, erpGate });
 
     app.get('/api/reseller/erp/status', checkAuth, async (req, res) => {
         try {
@@ -1569,7 +1576,7 @@ function registerResellerErpRoutes(app, deps) {
                 params.push(billTypes[0] || billType);
                 sql += ` AND bill_type = $${params.length}`;
             } else {
-                sql += ` AND bill_type <> 'approval'`;
+                sql += ` AND bill_type <> 'approval' AND bill_type <> 'metal_issue'`;
             }
             if (customerId) {
                 params.push(customerId);
