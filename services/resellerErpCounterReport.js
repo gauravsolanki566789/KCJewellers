@@ -348,6 +348,11 @@ function estimateStockWeightByMetal(groups, adds, removes, opts = {}) {
     return out;
 }
 
+/** Approval (GAI) always issues from item counter. Stock holds open estimates only. */
+function counterApprovalSource() {
+    return 'item';
+}
+
 async function documentMovements(query, resellerUserId, from, to, jewelleryMetalFilter) {
     const jm = normalizeJewelleryMetal(jewelleryMetalFilter);
     const acc = emptyMoves();
@@ -391,33 +396,10 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
         const lineTotal = gm(groups.gold) + gm(groups.silver);
         const adds = historyRows(session, 'erpCounterAdds');
         const removes = historyRows(session, 'erpCounterRemoves');
-        const cameFromEstimate = !!(
-            session.estimateOpenedAt ||
-            session.approvalSourceEstimateNumber ||
-            adds.length > 0
-        );
-
         if (type === 'sale' && wasApproval) {
             for (const metal of ['gold', 'silver']) {
                 const w = groups[metal] || 0;
-                // Pieces already left item when estimate opened → leave stock into approval, then sell.
-                const fromCounter = cameFromEstimate ? 'stock' : 'item';
-                applyFiltered(acc, fromCounter, 'approval', w, issuedAt || created, from, to, metal, jm);
                 applyFiltered(acc, 'approval', null, w, billedAt, from, to, metal, jm);
-            }
-            for (const row of historyRows(session, 'approvalLineRemoves')) {
-                applyFiltered(
-                    acc,
-                    cameFromEstimate ? 'stock' : 'item',
-                    'approval',
-                    row.gm,
-                    issuedAt || created,
-                    from,
-                    to,
-                    row.metal,
-                    jm,
-                );
-                applyFiltered(acc, 'approval', 'stock', row.gm, row.at || billedAt, from, to, row.metal, jm);
             }
             continue;
         }
@@ -437,24 +419,10 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
 
         if (type === 'approval') {
             const dayIssued = issuedAt || isoDay(b.bill_date) || created;
+            const fromCounter = counterApprovalSource();
             for (const metal of ['gold', 'silver']) {
                 const w = groups[metal] || 0;
-                const fromCounter = cameFromEstimate ? 'stock' : 'item';
                 applyFiltered(acc, fromCounter, 'approval', w, dayIssued, from, to, metal, jm);
-            }
-            for (const row of historyRows(session, 'approvalLineRemoves')) {
-                applyFiltered(
-                    acc,
-                    cameFromEstimate ? 'stock' : 'item',
-                    'approval',
-                    row.gm,
-                    dayIssued,
-                    from,
-                    to,
-                    row.metal,
-                    jm,
-                );
-                applyFiltered(acc, 'approval', 'stock', row.gm, row.at || dayIssued, from, to, row.metal, jm);
             }
             if (returnedAt) {
                 for (const metal of ['gold', 'silver']) {
@@ -470,74 +438,26 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
         const billed = status === 'billed';
 
         // Empty abandoned drafts must not invent stock from stale session history.
-        if (!billed && !wasApproval && lineTotal < 0.0005) continue;
+        if (!billed && lineTotal < 0.0005) continue;
 
-        if (wasApproval && !returnedAt) {
-            // Estimate converted to approval: reverse stock sit (if any) via stock→approval,
-            // else item→approval. Do NOT also count item→stock from adds.
-            for (const metal of ['gold', 'silver']) {
-                const w = groups[metal] || 0;
-                applyFiltered(
-                    acc,
-                    cameFromEstimate ? 'stock' : 'item',
-                    'approval',
-                    w,
-                    issuedAt || created,
-                    from,
-                    to,
-                    metal,
-                    jm,
-                );
-            }
-            // Still record that estimate opened into stock earlier (item→stock) when it came from estimate scans.
-            if (cameFromEstimate) {
-                const sit = estimateStockWeightByMetal(groups, adds, removes, {
-                    preferCurrent: true,
-                    allowHistoryWhenEmpty: false,
-                });
-                for (const metal of ['gold', 'silver']) {
-                    applyFiltered(acc, 'item', 'stock', sit[metal], created, from, to, metal, jm);
-                }
-            }
-            continue;
-        }
+        if (wasApproval || type === 'approval') continue;
 
-        if (wasApproval && returnedAt) {
-            const sit = estimateStockWeightByMetal(groups, adds, removes, {
-                preferCurrent: true,
-                allowHistoryWhenEmpty: true,
-            });
-            for (const metal of ['gold', 'silver']) {
-                const issuedW = Math.max(sit[metal], groups[metal] || 0);
-                const returnedW = groups[metal] || 0;
-                if (cameFromEstimate) {
-                    applyFiltered(acc, 'item', 'stock', issuedW, created, from, to, metal, jm);
-                    applyFiltered(acc, 'stock', 'approval', issuedW, issuedAt || created, from, to, metal, jm);
-                } else {
-                    applyFiltered(acc, 'item', 'approval', issuedW, issuedAt || created, from, to, metal, jm);
-                }
-                applyFiltered(acc, 'approval', 'stock', returnedW, returnedAt, from, to, metal, jm);
-            }
-            if (billed) {
-                for (const metal of ['gold', 'silver']) {
-                    applyFiltered(acc, 'stock', null, groups[metal] || 0, billedAt, from, to, metal, jm);
-                }
-            }
-            continue;
-        }
-
-        // Open or billed estimate (not in approval): item → stock for weight currently / finally on the estimate.
-        const sit = estimateStockWeightByMetal(groups, adds, removes, {
-            preferCurrent: true,
-            allowHistoryWhenEmpty: billed,
-        });
-        for (const metal of ['gold', 'silver']) {
-            const w = billed ? gm(groups[metal]) || sit[metal] : sit[metal];
-            applyFiltered(acc, 'item', 'stock', w, created, from, to, metal, jm);
-        }
         if (billed) {
             for (const metal of ['gold', 'silver']) {
                 applyFiltered(acc, 'stock', null, groups[metal] || 0, billedAt, from, to, metal, jm);
+            }
+            continue;
+        }
+
+        // Open estimate: item → stock until billed.
+        const sit = estimateStockWeightByMetal(groups, adds, removes, {
+            preferCurrent: true,
+            allowHistoryWhenEmpty: false,
+        });
+        for (const metal of ['gold', 'silver']) {
+            const w = sit[metal];
+            if (w >= 0.0005) {
+                applyFiltered(acc, 'item', 'stock', w, created, from, to, metal, jm);
             }
         }
     }
@@ -823,7 +743,6 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
             issuedAt &&
             (session.approvalIssuedAt || session.approvalNarration || type === 'approval')
         );
-        const cameFromEstimate = !!(session.estimateOpenedAt || adds.length > 0);
 
         const emitMetal = (metal, fn) => {
             if (jm && metal !== jm) return;
@@ -852,10 +771,10 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
             continue;
         }
 
-        if (type === 'approval' || (type === 'estimate' && wasApproval)) {
+        if (type === 'approval') {
+            const fromDept = counterApprovalSource();
             for (const metal of ['gold', 'silver']) {
                 const w = groups[metal] || 0;
-                const fromDept = cameFromEstimate ? 'stock' : 'item';
                 emitMetal(metal, () => {
                     pushDaybookEvent(events, {
                         party,
@@ -922,14 +841,39 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
         }
 
         if (type !== 'estimate') continue;
-        if (status !== 'billed' && lineTotal < 0.0005) continue;
+        if (wasApproval) continue;
+        const billed = status === 'billed';
+        if (!billed && lineTotal < 0.0005) continue;
+
+        if (billed) {
+            for (const metal of ['gold', 'silver']) {
+                const w = groups[metal] || 0;
+                emitMetal(metal, () =>
+                    pushDaybookEvent(events, {
+                        party,
+                        department: 'stock',
+                        counter: 'stock',
+                        description: `Estimate billed ${b.bill_number}`,
+                        datetime: billedAt,
+                        order_no: b.bill_number,
+                        receipt_gm: 0,
+                        issue_gm: w,
+                        jewellery_metal: metal,
+                        source: 'estimate',
+                        ref: b.bill_number,
+                    }),
+                );
+            }
+            continue;
+        }
 
         const sit = estimateStockWeightByMetal(groups, adds, removes, {
             preferCurrent: true,
-            allowHistoryWhenEmpty: status === 'billed',
+            allowHistoryWhenEmpty: false,
         });
         for (const metal of ['gold', 'silver']) {
-            const w = status === 'billed' ? gm(groups[metal]) || sit[metal] : sit[metal];
+            const w = sit[metal];
+            if (w < 0.0005) continue;
             emitMetal(metal, () => {
                 pushDaybookEvent(events, {
                     party,
@@ -958,26 +902,6 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
                     ref: b.bill_number,
                 });
             });
-        }
-        if (status === 'billed') {
-            for (const metal of ['gold', 'silver']) {
-                const w = groups[metal] || 0;
-                emitMetal(metal, () =>
-                    pushDaybookEvent(events, {
-                        party,
-                        department: 'stock',
-                        counter: 'stock',
-                        description: `Estimate billed ${b.bill_number}`,
-                        datetime: billedAt,
-                        order_no: b.bill_number,
-                        receipt_gm: 0,
-                        issue_gm: w,
-                        jewellery_metal: metal,
-                        source: 'estimate',
-                        ref: b.bill_number,
-                    }),
-                );
-            }
         }
     }
 

@@ -119,10 +119,6 @@ export function ErpStockExcelBuilder({ existingSkus = [], existingStyles = [], e
         alert('Each product block needs a valid row count (1–500).')
         return
       }
-      if (!b.defaults.product_name?.trim() && !b.defaults.item_code?.trim()) {
-        alert('Each block needs at least a Product or Item code.')
-        return
-      }
       payload.push({ defaults: b.defaults, rowCount: n })
     }
     downloadStockExcelBuilderFile(payload, filename)
