@@ -5,12 +5,38 @@ import { erpMcBillingWeightGm } from '@/lib/erp-manual-as-line-pricing'
 import { erpLineNetWeightGm } from '@/lib/erp-metal-slab-field'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 import { isMcPerGmBillingType } from '@/lib/erp-mc-type-field'
+import { isInterstateSupply } from '@/lib/erp-invoice-template'
 
 /** Job-work invoice GST: 2.5% + 2.5% intra, 5% IGST inter. */
 export const JOB_WORK_GST_PCT = 5
 export const JOB_WORK_CGST_PCT = 2.5
 export const JOB_WORK_SGST_PCT = 2.5
 export const JOB_WORK_IGST_PCT = 5
+
+/** Purchase PV amount entered as GST-inclusive total (job work / default jewellery rate). */
+export function computeInclusiveGstFromTotal(
+  totalInr: number,
+  opts: { sellerGstin?: string | null; buyerGstin?: string | null; gstRatePct?: number },
+) {
+  const rate = opts.gstRatePct ?? JOB_WORK_GST_PCT
+  const net = Number(totalInr) || 0
+  if (net <= 0) {
+    return { taxable_inr: 0, cgst_inr: 0, sgst_inr: 0, igst_inr: 0, gst_total_inr: 0 }
+  }
+  const divisor = 1 + rate / 100
+  const taxable_inr = Math.round((net / divisor) * 100) / 100
+  const gst_total_inr = Math.round((net - taxable_inr) * 100) / 100
+  const interstate = isInterstateSupply({
+    sellerGstin: opts.sellerGstin,
+    buyerGstin: opts.buyerGstin,
+  })
+  if (interstate) {
+    return { taxable_inr, cgst_inr: 0, sgst_inr: 0, igst_inr: gst_total_inr, gst_total_inr }
+  }
+  const cgst_inr = Math.round((gst_total_inr / 2) * 100) / 100
+  const sgst_inr = Math.round((gst_total_inr - cgst_inr) * 100) / 100
+  return { taxable_inr, cgst_inr, sgst_inr, igst_inr: 0, gst_total_inr }
+}
 
 export const DEFAULT_JOB_WORK_ITEM = {
   name: 'JOB WORK CHARGES RECEIVED',

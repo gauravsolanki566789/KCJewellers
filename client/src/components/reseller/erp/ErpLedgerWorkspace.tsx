@@ -43,6 +43,7 @@ import { formatPvWeightGrams } from '@/lib/erp-pv-weight'
 import { formatPvCategoryLabel, PV_CATEGORY_OPTIONS } from '@/lib/erp-pv-category'
 import { type LedgerCategoryRow } from '@/components/reseller/erp/ErpLedgerCategoriesSection'
 import { formatLedgerTransactionKind } from '@/lib/erp-ledger-labels'
+import { computeInclusiveGstFromTotal, JOB_WORK_GST_PCT } from '@/lib/erp-metal-bill'
 import { exportDaybookToTallyLocal } from '@/lib/erp-tally-export'
 import { downloadDaybookPdf, type DaybookExportData } from '@/lib/erp-ledger-statement-pdf'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
@@ -496,6 +497,7 @@ function emptyPvForm(metalLedger = false) {
     narration: '',
     customer_id: '',
     receipt_no: '',
+    purchased_as_job_work: false,
   }
 }
 
@@ -621,6 +623,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       style_code?: string | null
       sku?: string | null
       pv_lines?: { sku: string; style_code?: string | null; weight_gm: number }[]
+      purchased_as_job_work?: boolean
     }[]
   >([])
   const [designTree, setDesignTree] = useState<DesignMasterStyle[]>([])
@@ -648,6 +651,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     has_gold_metal?: boolean
   } | null>(null)
   const [pvCustomerQ, setPvCustomerQ] = useState('')
+  const [pvVendorGstin, setPvVendorGstin] = useState('')
+  const [shopGstin, setShopGstin] = useState('')
   const [pvCustomerResults, setPvCustomerResults] = useState<ErpCustomer[]>([])
   const [pvCustomerPickIdx, setPvCustomerPickIdx] = useState(-1)
   const [pvCustomerLabel, setPvCustomerLabel] = useState('')
@@ -821,6 +826,27 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     return () => clearTimeout(t)
   }, [pvCustomerQ])
 
+  useEffect(() => {
+    axios
+      .get<{ settings?: { gst?: { gstin?: string } } }>('/api/reseller/erp/settings')
+      .then((r) => {
+        const g = r.data?.settings?.gst?.gstin
+        if (g) setShopGstin(String(g).trim().toUpperCase())
+      })
+      .catch(() => {})
+  }, [])
+
+  const pvJobWorkGstPreview = useMemo(() => {
+    if (!pvForm.purchased_as_job_work) return null
+    const total = Number(String(pvForm.amount_inr).replace(/[,₹\s]/g, ''))
+    if (!Number.isFinite(total) || total <= 0) return null
+    return computeInclusiveGstFromTotal(total, {
+      sellerGstin: shopGstin,
+      buyerGstin: pvVendorGstin,
+      gstRatePct: JOB_WORK_GST_PCT,
+    })
+  }, [pvForm.purchased_as_job_work, pvForm.amount_inr, shopGstin, pvVendorGstin])
+
   const loadCustomers = useCallback(async () => {
     const res = await axios.get<{ customers: ErpCustomer[] }>('/api/reseller/erp/customers')
     setCustomers(res.data.customers || [])
@@ -898,6 +924,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     setPvCustomerResults([])
     setPvCustomerPickIdx(-1)
     setPvCustomerLabel('')
+    setPvVendorGstin('')
     setNewEmployeeName('')
     setCustomerFilter('')
     setQ('')
@@ -1811,6 +1838,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         pv_category: pvForm.pv_category || null,
         receipt_no: pvForm.receipt_no || null,
         customer_id: pvForm.customer_id ? Number(pvForm.customer_id) : null,
+        purchased_as_job_work: pvForm.purchased_as_job_work,
         pv_lines: itemStockPv ? pv_lines : undefined,
       })
       if (res.data.general_purchase) {
@@ -1825,6 +1853,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       setPvExtraLines([])
       setPvCustomerQ('')
       setPvCustomerLabel('')
+      setPvVendorGstin('')
       setPvCustomerResults([])
       void axios
         .get<{ purchase_vouchers: typeof purchaseVouchers }>('/api/reseller/erp/purchase-vouchers')
@@ -2948,6 +2977,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     if (!e.target.value.trim()) {
                       setPvForm({ ...pvForm, customer_id: '' })
                       setPvCustomerLabel('')
+                      setPvVendorGstin('')
                     }
                   }}
                   onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
@@ -2964,6 +2994,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       const c = list[pvCustomerPickIdx]
                       setPvForm({ ...pvForm, customer_id: String(c.id) })
                       setPvCustomerQ(c.name)
+                      setPvVendorGstin(String(c.gstin || '').trim().toUpperCase())
                       setPvCustomerLabel(
                         [c.mobile, c.gstin, c.address].filter(Boolean).join(' · ') || c.name,
                       )
@@ -2985,6 +3016,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                           onClick={() => {
                             setPvForm({ ...pvForm, customer_id: String(c.id) })
                             setPvCustomerQ(c.name)
+                            setPvVendorGstin(String(c.gstin || '').trim().toUpperCase())
                             setPvCustomerLabel(
                               [c.mobile, c.gstin, c.address].filter(Boolean).join(' · ') || c.name,
                             )
@@ -3023,6 +3055,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       onClick={() => {
                         setPvForm({ ...pvForm, customer_id: '' })
                         setPvCustomerQ('')
+                        setPvVendorGstin('')
                         setPvCustomerLabel('')
                       }}
                     >
@@ -3309,6 +3342,43 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               Amount (₹){metalLedgerShop ? ' — optional if metal mode' : ''}
               <input className={`${erpInputCls} mt-1 tabular-nums`} inputMode="decimal" value={pvForm.amount_inr} onChange={(e) => setPvForm({ ...pvForm, amount_inr: e.target.value.replace(/[^\d.]/g, '') })} />
             </label>
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/40 px-3 py-2.5 text-sm text-[var(--color-jewelry-black,#1a1814)] sm:col-span-2 lg:col-span-3">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-[var(--kc-accent,#c41e3a)]"
+                checked={pvForm.purchased_as_job_work}
+                onChange={(e) =>
+                  setPvForm({ ...pvForm, purchased_as_job_work: e.target.checked })
+                }
+              />
+              <span>
+                <span className="font-semibold">Purchased as job work</span>
+                <span className="mt-0.5 block text-xs font-normal text-[var(--color-jewelry-black,#1a1814)]/60">
+                  When ticked, the amount is treated as GST-inclusive at 5% (2.5% CGST + 2.5% SGST, or 5% IGST) in
+                  GST filing reports.
+                </span>
+              </span>
+            </label>
+            {pvJobWorkGstPreview ? (
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3 py-2.5 text-xs text-[#1a1814] sm:col-span-2 lg:col-span-3">
+                <p className="font-semibold text-emerald-900">Job work GST split (inclusive amount)</p>
+                <p className="mt-1 tabular-nums">
+                  Taxable {formatErpInr(pvJobWorkGstPreview.taxable_inr)}
+                  {pvJobWorkGstPreview.igst_inr > 0 ? (
+                    <>
+                      {' '}
+                      · IGST {formatErpInr(pvJobWorkGstPreview.igst_inr)} ({JOB_WORK_GST_PCT}%)
+                    </>
+                  ) : (
+                    <>
+                      {' '}
+                      · CGST {formatErpInr(pvJobWorkGstPreview.cgst_inr)} · SGST{' '}
+                      {formatErpInr(pvJobWorkGstPreview.sgst_inr)} (2.5% + 2.5%)
+                    </>
+                  )}
+                </p>
+              </div>
+            ) : null}
             <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
               Notes
               <textarea className={`${erpInputCls} mt-1 min-h-[72px] py-2`} value={pvForm.narration} onChange={(e) => setPvForm({ ...pvForm, narration: e.target.value })} />
@@ -3333,7 +3403,14 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white px-3 py-2"
                   >
                     <div className="min-w-0">
-                      <p className="font-semibold text-[var(--color-jewelry-black,#1a1814)]">{pv.pv_number}</p>
+                      <p className="flex flex-wrap items-center gap-2 font-semibold text-[var(--color-jewelry-black,#1a1814)]">
+                        {pv.pv_number}
+                        {pv.purchased_as_job_work ? (
+                          <span className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-900">
+                            Job work 5%
+                          </span>
+                        ) : null}
+                      </p>
                       <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
                         {pv.vendor_name || 'Vendor'}
                         {pv.pv_category ? ` · ${categoryLabel(pv.pv_category)}` : ''}

@@ -440,6 +440,16 @@ function rollupGstTotals(rows) {
     };
 }
 
+const PURCHASE_JEWELLERY_INCLUSIVE_GST_PCT = 3;
+const PURCHASE_JOB_WORK_INCLUSIVE_GST_PCT = 5;
+
+function purchaseInclusiveGstRatePct(row) {
+    if (row && (row.purchased_as_job_work === true || row.purchased_as_job_work === 't')) {
+        return PURCHASE_JOB_WORK_INCLUSIVE_GST_PCT;
+    }
+    return PURCHASE_JEWELLERY_INCLUSIVE_GST_PCT;
+}
+
 /** Inclusive GST split for purchase / expense totals (default 3% jewellery). */
 function computeInclusiveGstSplit(netInr, sellerGstin, buyerGstin, gstRatePct = 3) {
     const net = Number(netInr) || 0;
@@ -485,6 +495,7 @@ async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
                         pv.amount_inr,
                         pv.metal_type,
                         pv.receipt_no,
+                        pv.purchased_as_job_work,
                         c.gstin AS customer_gstin,
                         c.name AS customer_name
                  FROM reseller_erp_purchase_vouchers pv
@@ -500,6 +511,7 @@ async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
                          e.amount_inr,
                          e.narration,
                          e.reference_no,
+                         e.purchased_as_job_work,
                          c.gstin AS customer_gstin,
                          c.name AS customer_name
                   FROM reseller_erp_ledger_entries e
@@ -520,7 +532,8 @@ async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
     for (const row of pvRows) {
         const total = Number(row.amount_inr) || 0;
         const vendorGstin = String(row.customer_gstin || '').trim().toUpperCase();
-        const gst = computeInclusiveGstSplit(total, sellerGstin, vendorGstin, 3);
+        const gstRate = purchaseInclusiveGstRatePct(row);
+        const gst = computeInclusiveGstSplit(total, sellerGstin, vendorGstin, gstRate);
         purchases.push({
             source: 'pv',
             doc_number: row.pv_number,
@@ -528,6 +541,8 @@ async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
             party_name: row.vendor_name || row.customer_name || 'Supplier',
             reference: row.vendor_bill_ref || row.receipt_no || '',
             metal_type: row.metal_type || null,
+            purchased_as_job_work: !!row.purchased_as_job_work,
+            gst_rate_pct: gstRate,
             total_inr: total,
             ...gst,
         });
@@ -535,7 +550,8 @@ async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
     for (const row of ledRows) {
         const total = Number(row.amount_inr) || 0;
         const vendorGstin = String(row.customer_gstin || '').trim().toUpperCase();
-        const gst = computeInclusiveGstSplit(total, sellerGstin, vendorGstin, 3);
+        const gstRate = purchaseInclusiveGstRatePct(row);
+        const gst = computeInclusiveGstSplit(total, sellerGstin, vendorGstin, gstRate);
         purchases.push({
             source: 'ledger',
             doc_number: row.reference_no ? String(row.reference_no) : `PUR-${row.id}`,
@@ -543,6 +559,8 @@ async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
             party_name: row.customer_name || row.narration || 'Purchase',
             reference: row.narration || '',
             metal_type: null,
+            purchased_as_job_work: !!row.purchased_as_job_work,
+            gst_rate_pct: gstRate,
             total_inr: total,
             ...gst,
         });

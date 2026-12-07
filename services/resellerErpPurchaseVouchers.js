@@ -157,7 +157,15 @@ async function ensurePurchaseSchema(pool) {
             ADD COLUMN IF NOT EXISTS ledger_category VARCHAR(64);
         ALTER TABLE reseller_erp_purchase_vouchers
             ADD COLUMN IF NOT EXISTS pv_lines_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE reseller_erp_purchase_vouchers
+            ADD COLUMN IF NOT EXISTS purchased_as_job_work BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE reseller_erp_ledger_entries
+            ADD COLUMN IF NOT EXISTS purchased_as_job_work BOOLEAN NOT NULL DEFAULT false;
     `);
+}
+
+function parseBoolFlag(v) {
+    return v === true || v === 'true' || v === 1 || v === '1' || v === 'on';
 }
 
 function parsePvItemLines(body) {
@@ -266,6 +274,7 @@ function mapPv(row) {
         customer_address: row.customer_address || null,
         metal_rate_per_gm: row.metal_rate_per_gm != null ? Number(row.metal_rate_per_gm) : null,
         receipt_no: row.receipt_no || null,
+        purchased_as_job_work: !!row.purchased_as_job_work,
         pv_lines: parseJsonPvLines(row.pv_lines_json),
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -662,6 +671,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                     req.user.id,
                     req.body.pv_category || req.body.category,
                 );
+                const purchasedAsJobWork = parseBoolFlag(req.body.purchased_as_job_work);
                 const ledgerNarration =
                     narrationRaw ||
                     (vendorName
@@ -673,8 +683,8 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                     `INSERT INTO reseller_erp_ledger_entries (
                         reseller_user_id, entry_date, entry_type, amount_inr, payment_mode,
                         reference_no, counterparty_name, narration, is_suspense, ledger_scope,
-                        customer_id, ledger_category
-                     ) VALUES ($1,$2,'purchase',$3,$4,$5,$6,$7,false,'official',$8,$9)
+                        customer_id, ledger_category, purchased_as_job_work
+                     ) VALUES ($1,$2,'purchase',$3,$4,$5,$6,$7,false,'official',$8,$9,$10)
                      RETURNING id`,
                     [
                         req.user.id,
@@ -686,6 +696,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                         ledgerNarration,
                         customerId,
                         generalCat,
+                        purchasedAsJobWork,
                     ],
                 );
                 return res.json({
@@ -796,12 +807,13 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 if (!cust.length) return res.status(400).json({ error: 'Customer not found' });
             }
 
+            const purchasedAsJobWork = parseBoolFlag(req.body.purchased_as_job_work);
             const metalRatePerGm = computePvMetalRatePerGm(amount, weightGm);
             const insertPvSql = `INSERT INTO reseller_erp_purchase_vouchers (
                     reseller_user_id, pv_number, entry_date, vendor_name, vendor_bill_ref,
                     amount_inr, weight_kg, metal_type, pv_category, narration, status, customer_id,
-                    metal_rate_per_gm, style_code, sku, receipt_no, pv_lines_json
-                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$14,$15,$16::jsonb)
+                    metal_rate_per_gm, style_code, sku, receipt_no, pv_lines_json, purchased_as_job_work
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,$13,$14,$15,$16::jsonb,$17)
                  RETURNING *`;
             const insertPvParams = [
                 req.user.id,
@@ -820,6 +832,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 skuCode || null,
                 receiptNo || null,
                 JSON.stringify(pvLinesJson || []),
+                purchasedAsJobWork,
             ];
             let pvRows;
             try {
@@ -859,8 +872,9 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 `INSERT INTO reseller_erp_ledger_entries (
                     reseller_user_id, entry_date, entry_type, amount_inr, payment_mode,
                     reference_no, counterparty_name, narration, is_suspense, ledger_scope,
-                    pv_id, weight_kg, metal_gm, customer_id, jewellery_metal, ledger_category
-                 ) VALUES ($1,$2,'purchase',$3,$4,$5,$6,$7,false,'official',$8,$9,$10,$11,$12,$13)
+                    pv_id, weight_kg, metal_gm, customer_id, jewellery_metal, ledger_category,
+                    purchased_as_job_work
+                 ) VALUES ($1,$2,'purchase',$3,$4,$5,$6,$7,false,'official',$8,$9,$10,$11,$12,$13,$14)
                  RETURNING id`,
                 [
                     req.user.id,
@@ -876,6 +890,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                     customerId,
                     jewelleryMetal,
                     pvCategory,
+                    purchasedAsJobWork,
                 ],
             );
 
