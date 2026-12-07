@@ -323,6 +323,31 @@ async function loadPieceMetalMap(query, resellerUserId) {
     return map;
 }
 
+/** Net estimate weight by metal from add/remove history, capped to current lines when present. */
+function estimateStockWeightByMetal(groups, adds, removes, opts = {}) {
+    const preferCurrent = opts.preferCurrent !== false;
+    const net = { gold: 0, silver: 0 };
+    for (const row of adds || []) {
+        const m = row.metal === 'gold' ? 'gold' : 'silver';
+        net[m] += gm(row.gm);
+    }
+    for (const row of removes || []) {
+        const m = row.metal === 'gold' ? 'gold' : 'silver';
+        net[m] -= gm(row.gm);
+    }
+    const out = { gold: 0, silver: 0 };
+    for (const metal of ['gold', 'silver']) {
+        const current = gm(groups?.[metal]);
+        let w = Math.max(0, net[metal]);
+        // Prefer live lines so stale erpCounterAdds cannot invent phantom stock.
+        if (preferCurrent && current >= 0.0005) w = current;
+        else if (preferCurrent && current < 0.0005 && !(opts.allowHistoryWhenEmpty)) w = 0;
+        else w = Math.max(0, w);
+        out[metal] = w;
+    }
+    return out;
+}
+
 async function documentMovements(query, resellerUserId, from, to, jewelleryMetalFilter) {
     const jm = normalizeJewelleryMetal(jewelleryMetalFilter);
     const acc = emptyMoves();
@@ -331,22 +356,20 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
          FROM reseller_erp_bills
          WHERE reseller_user_id = $1
            AND LOWER(TRIM(bill_type)) IN ('estimate', 'approval', 'sale')
-           AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('cancelled', 'canceled')`,
+           AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('cancelled', 'canceled', 'void', 'deleted')`,
         [resellerUserId],
     );
     const pieceMetalByBarcode = await loadPieceMetalMap(query, resellerUserId);
     const billedSaleIds = new Set();
     const billedSaleNumbers = new Set();
-    const stockFromApprovalRemoves = new Set();
     for (const b of bills) {
         const session = parseSession(b.session_json);
         const saleId = Number(session.billedSaleBillId);
         if (Number.isFinite(saleId) && saleId > 0) billedSaleIds.add(saleId);
         const saleNo = String(session.billedSaleBillNumber || '').trim().toUpperCase();
         if (saleNo) billedSaleNumbers.add(saleNo);
-        for (const row of historyRows(session, 'approvalLineRemoves')) {
-            if (row.barcode) stockFromApprovalRemoves.add(String(row.barcode).toUpperCase());
-        }
+        const fromEstId = Number(session.fromEstimateId || session.sourceEstimateId);
+        if (Number.isFinite(fromEstId) && fromEstId > 0) billedSaleIds.add(fromEstId);
     }
 
     for (const b of bills) {
@@ -365,28 +388,35 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
             type === 'approval'
         );
         const groups = lineGroups(parseLines(b.lines_json), pieceMetalByBarcode);
-        const issuedGmByMetal = {};
-        if (session.approvalIssuedGm != null && Number(session.approvalIssuedGm) > 0 && Object.keys(groups).length) {
-            const totalNow = groups.gold + groups.silver;
-            const issued = gm(session.approvalIssuedGm);
-            if (totalNow >= 0.0005) {
-                issuedGmByMetal.gold = groups.gold;
-                issuedGmByMetal.silver = groups.silver;
-                if (Math.abs(issued - totalNow) >= 0.0005) {
-                    issuedGmByMetal.gold = groups.gold;
-                    issuedGmByMetal.silver = groups.silver;
-                }
-            }
-        }
+        const lineTotal = gm(groups.gold) + gm(groups.silver);
+        const adds = historyRows(session, 'erpCounterAdds');
+        const removes = historyRows(session, 'erpCounterRemoves');
+        const cameFromEstimate = !!(
+            session.estimateOpenedAt ||
+            session.approvalSourceEstimateNumber ||
+            adds.length > 0
+        );
 
         if (type === 'sale' && wasApproval) {
             for (const metal of ['gold', 'silver']) {
                 const w = groups[metal] || 0;
-                applyFiltered(acc, 'item', 'approval', w, issuedAt || created, from, to, metal, jm);
+                // Pieces already left item when estimate opened → leave stock into approval, then sell.
+                const fromCounter = cameFromEstimate ? 'stock' : 'item';
+                applyFiltered(acc, fromCounter, 'approval', w, issuedAt || created, from, to, metal, jm);
                 applyFiltered(acc, 'approval', null, w, billedAt, from, to, metal, jm);
             }
             for (const row of historyRows(session, 'approvalLineRemoves')) {
-                applyFiltered(acc, 'item', 'approval', row.gm, issuedAt || created, from, to, row.metal, jm);
+                applyFiltered(
+                    acc,
+                    cameFromEstimate ? 'stock' : 'item',
+                    'approval',
+                    row.gm,
+                    issuedAt || created,
+                    from,
+                    to,
+                    row.metal,
+                    jm,
+                );
                 applyFiltered(acc, 'approval', 'stock', row.gm, row.at || billedAt, from, to, row.metal, jm);
             }
             continue;
@@ -396,6 +426,8 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
             if (billedSaleIds.has(Number(b.id))) continue;
             const no = String(b.bill_number || '').trim().toUpperCase();
             if (no && billedSaleNumbers.has(no)) continue;
+            // Sale linked from an estimate — weight already left via stock when estimate was billed.
+            if (session.fromEstimateId || session.sourceEstimateId || session.estimateBillId) continue;
             for (const metal of ['gold', 'silver']) {
                 const w = groups[metal] || 0;
                 applyFiltered(acc, 'item', null, w, isoDay(b.bill_date) || created, from, to, metal, jm);
@@ -405,70 +437,86 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
 
         if (type === 'approval') {
             const dayIssued = issuedAt || isoDay(b.bill_date) || created;
-            for (const line of parseLines(b.lines_json)) {
-                const w = lineWeightGm(line);
-                const metal = lineJewelleryMetal(
-                    line,
-                    pieceMetalByBarcode.get(lineBarcode(line)),
-                );
-                const bc = lineBarcode(line);
-                const fromStock = bc && stockFromApprovalRemoves.has(bc);
-                applyFiltered(
-                    acc,
-                    fromStock ? 'stock' : 'item',
-                    'approval',
-                    w,
-                    dayIssued,
-                    from, to, metal, jm,
-                );
+            for (const metal of ['gold', 'silver']) {
+                const w = groups[metal] || 0;
+                const fromCounter = cameFromEstimate ? 'stock' : 'item';
+                applyFiltered(acc, fromCounter, 'approval', w, dayIssued, from, to, metal, jm);
             }
             for (const row of historyRows(session, 'approvalLineRemoves')) {
-                applyFiltered(acc, 'item', 'approval', row.gm, dayIssued, from, to, row.metal, jm);
+                applyFiltered(
+                    acc,
+                    cameFromEstimate ? 'stock' : 'item',
+                    'approval',
+                    row.gm,
+                    dayIssued,
+                    from,
+                    to,
+                    row.metal,
+                    jm,
+                );
                 applyFiltered(acc, 'approval', 'stock', row.gm, row.at || dayIssued, from, to, row.metal, jm);
+            }
+            if (returnedAt) {
+                for (const metal of ['gold', 'silver']) {
+                    const returnedW = groups[metal] || 0;
+                    applyFiltered(acc, 'approval', 'stock', returnedW, returnedAt, from, to, metal, jm);
+                }
             }
             continue;
         }
 
         if (type !== 'estimate') continue;
 
-        const adds = historyRows(session, 'erpCounterAdds');
-        const removes = historyRows(session, 'erpCounterRemoves');
         const billed = status === 'billed';
 
+        // Empty abandoned drafts must not invent stock from stale session history.
+        if (!billed && !wasApproval && lineTotal < 0.0005) continue;
+
         if (wasApproval && !returnedAt) {
+            // Estimate converted to approval: reverse stock sit (if any) via stock→approval,
+            // else item→approval. Do NOT also count item→stock from adds.
             for (const metal of ['gold', 'silver']) {
                 const w = groups[metal] || 0;
-                applyFiltered(acc, 'item', 'approval', w, issuedAt || created, from, to, metal, jm);
-            }
-            continue;
-        }
-
-        if (wasApproval && returnedAt) {
-            for (const metal of ['gold', 'silver']) {
-                const issuedW = issuedGmByMetal[metal] || groups[metal] || 0;
-                const returnedW = groups[metal] || 0;
-                applyFiltered(acc, 'item', 'approval', issuedW, issuedAt || created, from, to, metal, jm);
                 applyFiltered(
                     acc,
+                    cameFromEstimate ? 'stock' : 'item',
                     'approval',
-                    'stock',
-                    gm(session.approvalReturnedGm) > 0 ? returnedW : returnedW,
-                    returnedAt,
+                    w,
+                    issuedAt || created,
                     from,
                     to,
                     metal,
                     jm,
                 );
             }
-            for (const row of adds) {
-                if (isoDay(row.at) > returnedAt) {
-                    applyFiltered(acc, 'item', 'stock', row.gm, row.at, from, to, row.metal, jm);
+            // Still record that estimate opened into stock earlier (item→stock) when it came from estimate scans.
+            if (cameFromEstimate) {
+                const sit = estimateStockWeightByMetal(groups, adds, removes, {
+                    preferCurrent: true,
+                    allowHistoryWhenEmpty: false,
+                });
+                for (const metal of ['gold', 'silver']) {
+                    applyFiltered(acc, 'item', 'stock', sit[metal], created, from, to, metal, jm);
                 }
             }
-            for (const row of removes) {
-                if (isoDay(row.at) >= returnedAt) {
-                    applyFiltered(acc, 'stock', 'item', row.gm, row.at, from, to, row.metal, jm);
+            continue;
+        }
+
+        if (wasApproval && returnedAt) {
+            const sit = estimateStockWeightByMetal(groups, adds, removes, {
+                preferCurrent: true,
+                allowHistoryWhenEmpty: true,
+            });
+            for (const metal of ['gold', 'silver']) {
+                const issuedW = Math.max(sit[metal], groups[metal] || 0);
+                const returnedW = groups[metal] || 0;
+                if (cameFromEstimate) {
+                    applyFiltered(acc, 'item', 'stock', issuedW, created, from, to, metal, jm);
+                    applyFiltered(acc, 'stock', 'approval', issuedW, issuedAt || created, from, to, metal, jm);
+                } else {
+                    applyFiltered(acc, 'item', 'approval', issuedW, issuedAt || created, from, to, metal, jm);
                 }
+                applyFiltered(acc, 'approval', 'stock', returnedW, returnedAt, from, to, metal, jm);
             }
             if (billed) {
                 for (const metal of ['gold', 'silver']) {
@@ -478,16 +526,14 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
             continue;
         }
 
-        if (adds.length) {
-            for (const row of adds) {
-                if (row.barcode && stockFromApprovalRemoves.has(String(row.barcode).toUpperCase())) continue;
-                applyFiltered(acc, 'item', 'stock', row.gm, row.at || created, from, to, row.metal, jm);
-            }
-            for (const row of removes) applyFiltered(acc, 'stock', 'item', row.gm, row.at, from, to, row.metal, jm);
-        } else {
-            for (const metal of ['gold', 'silver']) {
-                applyFiltered(acc, 'item', 'stock', groups[metal] || 0, created, from, to, metal, jm);
-            }
+        // Open or billed estimate (not in approval): item → stock for weight currently / finally on the estimate.
+        const sit = estimateStockWeightByMetal(groups, adds, removes, {
+            preferCurrent: true,
+            allowHistoryWhenEmpty: billed,
+        });
+        for (const metal of ['gold', 'silver']) {
+            const w = billed ? gm(groups[metal]) || sit[metal] : sit[metal];
+            applyFiltered(acc, 'item', 'stock', w, created, from, to, metal, jm);
         }
         if (billed) {
             for (const metal of ['gold', 'silver']) {
@@ -659,6 +705,407 @@ async function buildCounterReport(query, resellerUserId, from, to, opts = {}) {
     return { from, to, rows, total, openings, jewellery_metal: jewelleryMetal || null };
 }
 
+function pushDaybookEvent(events, row) {
+    const receipt = gm(row.receipt_gm);
+    const issue = gm(row.issue_gm);
+    if (receipt < 0.0005 && issue < 0.0005) return;
+    events.push({
+        sno: 0,
+        party: row.party || '',
+        department: row.department || '',
+        description: row.description || '',
+        datetime: row.datetime || '',
+        employee: row.employee || '-',
+        order_no: row.order_no || '',
+        tree: row.tree || '-',
+        purity: row.purity != null ? row.purity : '',
+        qty: row.qty != null ? row.qty : '',
+        receipt_gm: receipt,
+        issue_gm: issue,
+        remaining_gm: receipt - issue,
+        pure_gm: row.pure_gm != null ? gm(row.pure_gm) : receipt - issue,
+        counter: row.counter || row.department || '',
+        jewellery_metal: row.jewellery_metal || null,
+        source: row.source || '',
+        ref: row.ref || '',
+    });
+}
+
+async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
+    const jm = normalizeJewelleryMetal(opts.jewelleryMetal);
+    const counterFilter = String(opts.counter || 'all')
+        .trim()
+        .toLowerCase();
+    const events = [];
+
+    const ledParams = [resellerUserId, from, to];
+    let ledMetalSql = '';
+    if (jm && JEWELLERY_METALS.has(jm)) {
+        ledParams.push(jm);
+        ledMetalSql = ` AND LOWER(TRIM(COALESCE(e.jewellery_metal, 'silver'))) = $${ledParams.length}`;
+    }
+    const ledgerRows = await query(
+        `SELECT e.id, e.entry_date, e.entry_type, e.ledger_category, e.jewellery_metal,
+                e.metal_gm, e.gross_wt_gm, e.metal_pct, e.reference_no, e.narration,
+                e.counterparty_name, c.name AS customer_name
+         FROM reseller_erp_ledger_entries e
+         LEFT JOIN reseller_erp_customers c ON c.id = e.customer_id
+         WHERE e.reseller_user_id = $1
+           AND COALESCE(e.ledger_scope, 'official') = 'official'
+           AND e.entry_date >= $2::date
+           AND e.entry_date <= $3::date
+           AND LOWER(TRIM(COALESCE(e.ledger_category, ''))) IN ('metal', 'item')
+           AND COALESCE(e.fixed_asset_metal, false) = false
+           ${ledMetalSql}
+         ORDER BY e.entry_date ASC, e.id ASC
+         LIMIT 5000`,
+        ledParams,
+    );
+    for (const r of ledgerRows) {
+        const cat = String(r.ledger_category || '').toLowerCase() === 'item' ? 'item' : 'metal';
+        const metal = normalizeJewelleryMetal(r.jewellery_metal) || 'silver';
+        if (jm && metal !== jm) continue;
+        let weight = Math.abs(Number(r.metal_gm) || 0);
+        if (cat === 'metal') {
+            const gross = Math.abs(Number(r.gross_wt_gm) || 0);
+            if (gross > 0) weight = gross;
+        }
+        if (weight < 0.0005) continue;
+        const isIn = ['payment_in', 'purchase', 'opening', 'suspense_in'].includes(
+            String(r.entry_type || ''),
+        );
+        const isOut = ['payment_out', 'expense'].includes(String(r.entry_type || ''));
+        if (!isIn && !isOut) continue;
+        pushDaybookEvent(events, {
+            party: r.customer_name || r.counterparty_name || '',
+            department: cat === 'metal' ? `metal ${metal}` : cat,
+            counter: cat,
+            description: r.narration || String(r.entry_type || '').replace(/_/g, ' '),
+            datetime: isoDay(r.entry_date),
+            order_no: r.reference_no || `LED-${r.id}`,
+            purity: r.metal_pct != null ? Number(r.metal_pct) : '',
+            receipt_gm: isIn ? weight : 0,
+            issue_gm: isOut ? weight : 0,
+            jewellery_metal: metal,
+            source: 'ledger',
+            ref: r.reference_no || '',
+        });
+    }
+
+    const bills = await query(
+        `SELECT id, bill_number, bill_type, status, bill_date, created_at, updated_at,
+                customer_name, lines_json, session_json
+         FROM reseller_erp_bills
+         WHERE reseller_user_id = $1
+           AND LOWER(TRIM(bill_type)) IN ('estimate', 'approval', 'sale')
+           AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('cancelled', 'canceled', 'void', 'deleted')
+         ORDER BY COALESCE(bill_date, created_at::date) ASC, id ASC
+         LIMIT 5000`,
+        [resellerUserId],
+    );
+    const pieceMetalByBarcode = await loadPieceMetalMap(query, resellerUserId);
+
+    for (const b of bills) {
+        const type = String(b.bill_type || '').toLowerCase();
+        const status = String(b.status || '').toLowerCase();
+        const session = parseSession(b.session_json);
+        const created = isoDay(b.created_at) || isoDay(b.bill_date);
+        const issuedAt = isoDay(session.approvalIssuedAt) || isoDay(b.bill_date) || created;
+        const returnedAt = isoDay(session.approvalReturnedAt);
+        const billedAt =
+            isoDay(session.approvalClosedAt) || isoDay(session.billedAt) || isoDay(b.updated_at) || isoDay(b.bill_date);
+        const party = b.customer_name || '';
+        const groups = lineGroups(parseLines(b.lines_json), pieceMetalByBarcode);
+        const lineTotal = gm(groups.gold) + gm(groups.silver);
+        const adds = historyRows(session, 'erpCounterAdds');
+        const removes = historyRows(session, 'erpCounterRemoves');
+        const wasApproval = !!(
+            issuedAt &&
+            (session.approvalIssuedAt || session.approvalNarration || type === 'approval')
+        );
+        const cameFromEstimate = !!(session.estimateOpenedAt || adds.length > 0);
+
+        const emitMetal = (metal, fn) => {
+            if (jm && metal !== jm) return;
+            fn();
+        };
+
+        if (type === 'sale' && !wasApproval && !session.fromEstimateId && !session.billedFromEstimate) {
+            for (const metal of ['gold', 'silver']) {
+                const w = groups[metal] || 0;
+                emitMetal(metal, () =>
+                    pushDaybookEvent(events, {
+                        party,
+                        department: 'item',
+                        counter: 'item',
+                        description: `Sale ${b.bill_number}`,
+                        datetime: isoDay(b.bill_date) || created,
+                        order_no: b.bill_number,
+                        receipt_gm: 0,
+                        issue_gm: w,
+                        jewellery_metal: metal,
+                        source: 'sale',
+                        ref: b.bill_number,
+                    }),
+                );
+            }
+            continue;
+        }
+
+        if (type === 'approval' || (type === 'estimate' && wasApproval)) {
+            for (const metal of ['gold', 'silver']) {
+                const w = groups[metal] || 0;
+                const fromDept = cameFromEstimate ? 'stock' : 'item';
+                emitMetal(metal, () => {
+                    pushDaybookEvent(events, {
+                        party,
+                        department: fromDept,
+                        counter: fromDept,
+                        description: `Approval issue ${b.bill_number}`,
+                        datetime: issuedAt,
+                        order_no: b.bill_number,
+                        receipt_gm: 0,
+                        issue_gm: w,
+                        jewellery_metal: metal,
+                        source: 'approval',
+                        ref: b.bill_number,
+                    });
+                    pushDaybookEvent(events, {
+                        party,
+                        department: 'approval',
+                        counter: 'approval',
+                        description: `Approval received ${b.bill_number}`,
+                        datetime: issuedAt,
+                        order_no: b.bill_number,
+                        receipt_gm: w,
+                        issue_gm: 0,
+                        jewellery_metal: metal,
+                        source: 'approval',
+                        ref: b.bill_number,
+                    });
+                });
+            }
+            if (returnedAt) {
+                for (const metal of ['gold', 'silver']) {
+                    const w = groups[metal] || 0;
+                    emitMetal(metal, () => {
+                        pushDaybookEvent(events, {
+                            party,
+                            department: 'approval',
+                            counter: 'approval',
+                            description: `Approval return ${b.bill_number}`,
+                            datetime: returnedAt,
+                            order_no: b.bill_number,
+                            receipt_gm: 0,
+                            issue_gm: w,
+                            jewellery_metal: metal,
+                            source: 'approval',
+                            ref: b.bill_number,
+                        });
+                        pushDaybookEvent(events, {
+                            party,
+                            department: 'stock',
+                            counter: 'stock',
+                            description: `Return to stock ${b.bill_number}`,
+                            datetime: returnedAt,
+                            order_no: b.bill_number,
+                            receipt_gm: w,
+                            issue_gm: 0,
+                            jewellery_metal: metal,
+                            source: 'approval',
+                            ref: b.bill_number,
+                        });
+                    });
+                }
+            }
+            continue;
+        }
+
+        if (type !== 'estimate') continue;
+        if (status !== 'billed' && lineTotal < 0.0005) continue;
+
+        const sit = estimateStockWeightByMetal(groups, adds, removes, {
+            preferCurrent: true,
+            allowHistoryWhenEmpty: status === 'billed',
+        });
+        for (const metal of ['gold', 'silver']) {
+            const w = status === 'billed' ? gm(groups[metal]) || sit[metal] : sit[metal];
+            emitMetal(metal, () => {
+                pushDaybookEvent(events, {
+                    party,
+                    department: 'item',
+                    counter: 'item',
+                    description: `Estimate ${b.bill_number}`,
+                    datetime: created,
+                    order_no: b.bill_number,
+                    receipt_gm: 0,
+                    issue_gm: w,
+                    jewellery_metal: metal,
+                    source: 'estimate',
+                    ref: b.bill_number,
+                });
+                pushDaybookEvent(events, {
+                    party,
+                    department: 'stock',
+                    counter: 'stock',
+                    description: `Estimate to stock ${b.bill_number}`,
+                    datetime: created,
+                    order_no: b.bill_number,
+                    receipt_gm: w,
+                    issue_gm: 0,
+                    jewellery_metal: metal,
+                    source: 'estimate',
+                    ref: b.bill_number,
+                });
+            });
+        }
+        if (status === 'billed') {
+            for (const metal of ['gold', 'silver']) {
+                const w = groups[metal] || 0;
+                emitMetal(metal, () =>
+                    pushDaybookEvent(events, {
+                        party,
+                        department: 'stock',
+                        counter: 'stock',
+                        description: `Estimate billed ${b.bill_number}`,
+                        datetime: billedAt,
+                        order_no: b.bill_number,
+                        receipt_gm: 0,
+                        issue_gm: w,
+                        jewellery_metal: metal,
+                        source: 'estimate',
+                        ref: b.bill_number,
+                    }),
+                );
+            }
+        }
+    }
+
+    let filtered = events;
+    if (counterFilter && counterFilter !== 'all') {
+        filtered = events.filter((e) => {
+            const c = String(e.counter || '').toLowerCase();
+            const d = String(e.department || '').toLowerCase();
+            if (counterFilter === 'metal') return c === 'metal' || d.startsWith('metal');
+            return c === counterFilter || d === counterFilter;
+        });
+    }
+    filtered.sort((a, b) => {
+        const da = String(a.datetime || '');
+        const db = String(b.datetime || '');
+        if (da !== db) return da.localeCompare(db);
+        return String(a.order_no || '').localeCompare(String(b.order_no || ''), undefined, {
+            numeric: true,
+        });
+    });
+    filtered.forEach((e, i) => {
+        e.sno = i + 1;
+    });
+
+    const totals = filtered.reduce(
+        (acc, e) => ({
+            receipt_gm: acc.receipt_gm + gm(e.receipt_gm),
+            issue_gm: acc.issue_gm + gm(e.issue_gm),
+        }),
+        { receipt_gm: 0, issue_gm: 0 },
+    );
+    totals.remaining_gm = totals.receipt_gm - totals.issue_gm;
+
+    return {
+        from,
+        to,
+        counter: counterFilter || 'all',
+        jewellery_metal: jm || null,
+        events: filtered,
+        totals,
+    };
+}
+
+function counterDaybookToCsv(report) {
+    const lines = [
+        [
+            'Sno',
+            'Party',
+            'Department',
+            'Description',
+            'Datetime',
+            'Employee',
+            'Order No / Item',
+            'Tree',
+            'Purity',
+            'Qty',
+            'Receipt Weight',
+            'Issue Weight',
+            'Remaining Weight',
+            'Pure',
+        ].join(','),
+    ];
+    const esc = (v) => {
+        const s = String(v ?? '');
+        if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+        return s;
+    };
+    for (const e of report.events || []) {
+        lines.push(
+            [
+                e.sno,
+                e.party,
+                e.department,
+                e.description,
+                e.datetime,
+                e.employee || '-',
+                e.order_no,
+                e.tree || '-',
+                e.purity,
+                e.qty,
+                gm(e.receipt_gm).toFixed(3),
+                gm(e.issue_gm).toFixed(3),
+                gm(e.remaining_gm).toFixed(3),
+                gm(e.pure_gm).toFixed(3),
+            ]
+                .map(esc)
+                .join(','),
+        );
+    }
+    const t = report.totals || {};
+    lines.push(
+        [
+            'Total Weight',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            gm(t.issue_gm).toFixed(3),
+            gm(t.remaining_gm).toFixed(3),
+            '',
+        ].join(','),
+    );
+    // Match Excel footer shape: receipt total in receipt col if needed
+    lines[lines.length - 1] = [
+        'Total Weight',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        gm(t.receipt_gm).toFixed(3),
+        gm(t.issue_gm).toFixed(3),
+        gm(t.remaining_gm).toFixed(3),
+        '',
+    ].join(',');
+    return lines.join('\n');
+}
+
 function registerResellerErpCounterReportRoutes(app, { query, pool, checkAuth, requireJson, erpGate }) {
     ensureCounterOpeningSchema(pool).catch((e) => console.warn('counter openings schema:', e.message));
 
@@ -680,6 +1127,37 @@ function registerResellerErpCounterReportRoutes(app, { query, pool, checkAuth, r
         } catch (e) {
             console.error('counter-wise report:', e);
             res.status(500).json({ error: e.message || 'Failed to load counter report' });
+        }
+    });
+
+    app.get('/api/reseller/erp/ledger/reports/counter-wise-daybook', checkAuth, erpGate, async (req, res) => {
+        try {
+            if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
+                return res.status(403).json({ error: 'Turn on Ledger in metal under Print formats → Templates' });
+            }
+            const today = new Date().toISOString().slice(0, 10);
+            const from = isoDate(req.query.from, today);
+            const to = isoDate(req.query.to, today);
+            const jewelleryMetal = normalizeJewelleryMetal(
+                req.query.jewellery_metal || req.query.jewelleryMetal || req.query.metal,
+            );
+            const counter = String(req.query.counter || 'all').trim().toLowerCase() || 'all';
+            const report = await buildCounterDaybook(query, req.user.id, from, to, {
+                jewelleryMetal,
+                counter,
+            });
+            if (String(req.query.format || '').toLowerCase() === 'csv') {
+                res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+                res.setHeader(
+                    'Content-Disposition',
+                    `attachment; filename="counter-wise-daybook-${jewelleryMetal || 'all'}-${from}-${to}.csv"`,
+                );
+                return res.send(counterDaybookToCsv(report));
+            }
+            res.json(report);
+        } catch (e) {
+            console.error('counter-wise daybook:', e);
+            res.status(500).json({ error: e.message || 'Failed to load counter daybook' });
         }
     });
 
@@ -755,4 +1233,6 @@ module.exports = {
     stampApprovalLineDiff,
     parseSession,
     parseLines,
+    buildCounterDaybook,
+    counterDaybookToCsv,
 };

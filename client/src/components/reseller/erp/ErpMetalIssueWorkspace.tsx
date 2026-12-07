@@ -241,7 +241,7 @@ export function ErpMetalIssueWorkspace() {
             {bills.length === 0 ? (
               <tr>
                 <td colSpan={7} className="px-4 py-12 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
-                  No metal issues in this period. Issue metal from Ledger → Add payment → Metal issued to customer.
+                  No metal issues in this period.
                 </td>
               </tr>
             ) : (

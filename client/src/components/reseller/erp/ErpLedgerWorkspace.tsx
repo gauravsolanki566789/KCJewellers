@@ -1069,10 +1069,13 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           alert('Select purity % and enter gross weight')
           return
         }
-        const issueRate = Number(String(form.metal_rate).replace(/[,₹\s]/g, ''))
-        if (!(Number.isFinite(issueRate) && issueRate > 0)) {
-          alert('Enter metal rate (₹/g) for Metal Issue (SIV) bill')
-          return
+        // Rate is optional when Ledger in metal is on — SIV can be weight-only.
+        if (!metalLedgerShop) {
+          const issueRate = Number(String(form.metal_rate).replace(/[,₹\s]/g, ''))
+          if (!(Number.isFinite(issueRate) && issueRate > 0)) {
+            alert('Enter metal rate (₹/g) for Metal Issue (SIV) bill')
+            return
+          }
         }
       } else if (!Number.isFinite(metalGm) || Math.abs(metalGm) < 0.0005) {
         alert('Enter metal weight in grams')
@@ -2747,7 +2750,9 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                 <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                   Metal rate (₹/g)
                   {form.metal_kind === 'issued'
-                    ? ' — required for SIV'
+                    ? metalLedgerShop
+                      ? ' — optional'
+                      : ' — required for SIV'
                     : form.metal_kind === 'to_cash' || form.metal_kind === 'mc_adjust'
                       ? ''
                       : ' — optional'}
@@ -2759,9 +2764,11 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     placeholder={
                       form.metal_kind === 'to_cash' || form.metal_kind === 'mc_adjust'
                         ? 'Required, e.g. 230'
-                        : form.metal_kind === 'apply'
-                          ? 'Converts grams to ₹ payment'
-                          : 'Optional'
+                        : form.metal_kind === 'issued' && metalLedgerShop
+                          ? 'Optional'
+                          : form.metal_kind === 'apply'
+                            ? 'Converts grams to ₹ payment'
+                            : 'Optional'
                     }
                   />
                 </label>
@@ -3342,7 +3349,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               Amount (₹){metalLedgerShop ? ' — optional if metal mode' : ''}
               <input className={`${erpInputCls} mt-1 tabular-nums`} inputMode="decimal" value={pvForm.amount_inr} onChange={(e) => setPvForm({ ...pvForm, amount_inr: e.target.value.replace(/[^\d.]/g, '') })} />
             </label>
-            <label className="flex min-h-[44px] cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/40 px-3 py-2.5 text-sm text-[var(--color-jewelry-black,#1a1814)] sm:col-span-2 lg:col-span-3">
+            <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/40 px-3 py-2.5 text-sm text-[var(--color-jewelry-black,#1a1814)] sm:col-span-2 lg:col-span-3">
               <input
                 type="checkbox"
                 className="mt-0.5 size-4 shrink-0 accent-[var(--kc-accent,#c41e3a)]"
@@ -3351,13 +3358,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                   setPvForm({ ...pvForm, purchased_as_job_work: e.target.checked })
                 }
               />
-              <span>
-                <span className="font-semibold">Purchased as job work</span>
-                <span className="mt-0.5 block text-xs font-normal text-[var(--color-jewelry-black,#1a1814)]/60">
-                  When ticked, the amount is treated as GST-inclusive at 5% (2.5% CGST + 2.5% SGST, or 5% IGST) in
-                  GST filing reports.
-                </span>
-              </span>
+              <span className="font-semibold">Purchased as job work</span>
             </label>
             {pvJobWorkGstPreview ? (
               <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3 py-2.5 text-xs text-[#1a1814] sm:col-span-2 lg:col-span-3">

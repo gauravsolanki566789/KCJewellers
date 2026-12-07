@@ -105,7 +105,7 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
         gross_wt_gm: round3(grossGm),
         metal_pct: purity,
         metal_gm: round3(metalGm),
-        gstEnabled: true,
+        gstEnabled: rate > 0,
         taxable_inr: taxable,
         cgst_inr: half,
         sgst_inr: half,
@@ -118,7 +118,7 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
         `INSERT INTO reseller_erp_bills (
             reseller_user_id, bill_number, bill_type, customer_id, customer_name,
             total_inr, status, lines_json, notes, bill_date, session_json, gst_enabled
-         ) VALUES ($1,$2,'metal_issue',$3,$4,$5,'completed',$6::jsonb,$7,$8::date,$9::jsonb,true)
+         ) VALUES ($1,$2,'metal_issue',$3,$4,$5,'completed',$6::jsonb,$7,$8::date,$9::jsonb,$10)
          RETURNING id, bill_number`,
         [
             resellerUserId,
@@ -130,6 +130,7 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
             trimStr(opts.narration || entry.narration, 2000) || null,
             billDate,
             JSON.stringify(session),
+            rate > 0,
         ],
     );
     return rows[0] || null;

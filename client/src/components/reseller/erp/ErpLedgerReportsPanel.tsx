@@ -29,6 +29,7 @@ import {
 import { ErpLedgerSalesReportsSection } from '@/components/reseller/erp/ErpLedgerSalesReportsSection'
 import { ErpLedgerGstFilingSummarySection } from '@/components/reseller/erp/ErpLedgerGstFilingSummarySection'
 import { ErpCounterWiseReport } from '@/components/reseller/erp/ErpCounterWiseReport'
+import { ErpCounterWiseDaybookReport } from '@/components/reseller/erp/ErpCounterWiseDaybookReport'
 import { ErpMetalPurityStockReport } from '@/components/reseller/erp/ErpMetalPurityStockReport'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
 
@@ -40,6 +41,7 @@ type ReportId =
   | 'gst_filing_summary'
   | 'lane_all_bills_detail'
   | 'counter_wise'
+  | 'counter_wise_daybook'
   | 'metal_purity_stock'
 
 type ReportMeta = {
@@ -346,6 +348,12 @@ export function ErpLedgerReportsPanel({
               icon: FileText,
             },
             {
+              id: 'counter_wise_daybook' as const,
+              title: 'Counter wise daybook',
+              description: 'Line-by-line counter movements — party, grams, date; filter by counter',
+              icon: FileText,
+            },
+            {
               id: 'metal_purity_stock' as const,
               title: 'Metal purity stock',
               description: 'Gross & net grams on hand by purity % — live from ledger metal',
@@ -407,6 +415,16 @@ export function ErpLedgerReportsPanel({
   if (activeReport === 'counter_wise') {
     return (
       <ErpCounterWiseReport
+        defaultFrom={defaultFrom}
+        defaultTo={defaultTo}
+        onBack={() => setActiveReport(null)}
+      />
+    )
+  }
+
+  if (activeReport === 'counter_wise_daybook') {
+    return (
+      <ErpCounterWiseDaybookReport
         defaultFrom={defaultFrom}
         defaultTo={defaultTo}
         onBack={() => setActiveReport(null)}
