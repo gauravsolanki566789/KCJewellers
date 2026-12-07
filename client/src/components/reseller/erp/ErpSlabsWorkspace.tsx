@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import axios from '@/lib/axios'
-import { Check, Loader2, Plus, Search, Trash2 } from 'lucide-react'
+import { Check, Download, Loader2, Plus, Search, Trash2, Upload } from 'lucide-react'
 import {
   erpBtnGhost,
   erpBtnPrimary,
@@ -25,6 +25,10 @@ import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 import type { CustomerSlabRow } from '@/lib/erp-customer-slab'
 import { appAlert, appConfirm } from '@/lib/app-notice'
 import { DESIGN_METAL_TYPE_OPTIONS } from '@/lib/design-master-metal-type'
+import {
+  downloadCustomerSlabsSampleExcel,
+  readCustomerSlabsExcelFile,
+} from '@/lib/customer-slabs-excel-import'
 
 type DesignSku = { sku: string; product_name?: string | null; metal_type?: string | null }
 type DesignStyle = {
@@ -122,6 +126,9 @@ export function ErpSlabsWorkspace() {
   const [selectedSkus, setSelectedSkus] = useState<string[]>([])
   const [rates, setRates] = useState(emptyRates)
   const [custBusy, setCustBusy] = useState(false)
+  const [excelBusy, setExcelBusy] = useState(false)
+  const [excelMsg, setExcelMsg] = useState('')
+  const excelInputRef = useRef<HTMLInputElement>(null)
   const [savedRows, setSavedRows] = useState<CustomerSlabRow[]>([])
 
   useEffect(() => {
@@ -255,6 +262,45 @@ export function ErpSlabsWorkspace() {
     }
   }
 
+  const importCustomerSlabsExcel = async (file: File) => {
+    setExcelBusy(true)
+    setExcelMsg('')
+    try {
+      const slabSettings = {
+        enabled_keys: ERP_SLAB_KEYS.filter((k) => enabled[k]),
+        labels,
+      }
+      const { rows, skipped: parseSkipped } = await readCustomerSlabsExcelFile(file, slabSettings)
+      if (!rows.length) {
+        setExcelMsg(
+          'No rate rows found. Use CUSTOMER (or pick a customer below), METAL, STYLE, and columns named like your slabs (MC, MC SPOT, MC ADV, etc.). Empty cells are skipped.',
+        )
+        return
+      }
+      const res = await axios.post<{
+        slabRowsUpserted: number
+        excelRowsApplied: number
+        skipped: number
+        customersMissing: string[]
+      }>('/api/reseller/erp/customer-slabs/import', {
+        rows,
+        default_customer_id: selectedCustomer?.id,
+      })
+      const miss = res.data.customersMissing?.length
+        ? ` Unknown customer(s): ${res.data.customersMissing.slice(0, 5).join(', ')}.`
+        : ''
+      setExcelMsg(
+        `Excel: ${rows.length} style row(s) — ${res.data.slabRowsUpserted} SKU rate(s) saved, ${res.data.skipped + parseSkipped} skipped.${miss}`,
+      )
+      if (selectedCustomer) await loadCustomerSlabs(selectedCustomer.id)
+    } catch (e) {
+      setExcelMsg(erpErr(e))
+    } finally {
+      setExcelBusy(false)
+      if (excelInputRef.current) excelInputRef.current.value = ''
+    }
+  }
+
   const deleteRow = async (row: CustomerSlabRow) => {
     if (!canDeleteRecords || !row.id) return
     const ok = await appConfirm(`Delete customer slab for ${row.style_code} / ${row.sku}?`)
@@ -315,7 +361,53 @@ export function ErpSlabsWorkspace() {
           <p className="mt-0.5 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
             Rates set here override Design master only when this customer is chosen on the bill. If not set, Design master is used.
           </p>
+          <p className="mt-1 text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
+            Bulk Excel: optional <strong className="font-semibold text-[#1a1814]">CUSTOMER</strong> column (or select a customer below),{' '}
+            <strong className="font-semibold text-[#1a1814]">METAL</strong>,{' '}
+            <strong className="font-semibold text-[#1a1814]">STYLE</strong>, optional{' '}
+            <strong className="font-semibold text-[#1a1814]">SKU</strong>. Rate columns use your slab names above (e.g. MC, MC SPOT, MC ADV). Empty cells are left unchanged on re-upload.
+          </p>
         </div>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="sr-only"
+            aria-label="Upload customer slabs Excel"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void importCustomerSlabsExcel(f)
+            }}
+          />
+          <button
+            type="button"
+            className={erpBtnGhost}
+            disabled={excelBusy}
+            onClick={() =>
+              void downloadCustomerSlabsSampleExcel({
+                enabled_keys: ERP_SLAB_KEYS.filter((k) => enabled[k]),
+                labels,
+              })
+            }
+          >
+            <Download className="size-4" />
+            Sample Excel
+          </button>
+          <button
+            type="button"
+            className={erpBtnPrimary}
+            disabled={excelBusy}
+            onClick={() => excelInputRef.current?.click()}
+          >
+            {excelBusy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+            Upload customer slabs
+          </button>
+        </div>
+        {excelMsg ? (
+          <p className="text-xs text-[#1a1814] whitespace-pre-wrap">{excelMsg}</p>
+        ) : null}
 
         <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
           Customer

@@ -46,6 +46,197 @@ function numOrNull(v) {
     return Number.isFinite(n) ? n : null;
 }
 
+function metalBucket(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s.includes('gold')) return 'gold';
+    if (s.includes('silver')) return 'silver';
+    return s;
+}
+
+function metalMatches(stockMetal, wantMetal) {
+    const want = metalBucket(wantMetal);
+    const have = metalBucket(stockMetal);
+    if (!want) return true;
+    if (!have) return true;
+    return have === want;
+}
+
+function normalizeMetalLabel(raw) {
+    const m = String(raw || '').trim().slice(0, 32);
+    if (!m) return 'Silver';
+    const low = m.toLowerCase();
+    if (low.includes('gold')) return 'Gold';
+    if (low.includes('silver')) return 'Silver';
+    return m.charAt(0).toUpperCase() + m.slice(1);
+}
+
+async function resolveCustomerId(query, resellerUserId, rawName) {
+    const name = String(rawName || '').trim();
+    if (!name) return null;
+    const base = name.split(/\s*[-–]\s*/)[0].trim();
+    const rows = await query(
+        `SELECT id FROM reseller_erp_customers
+         WHERE reseller_user_id = $1
+           AND (
+                upper(trim(name)) = upper(trim($2))
+                OR upper(trim(name)) = upper(trim($3))
+           )
+         ORDER BY id
+         LIMIT 1`,
+        [resellerUserId, name, base],
+    );
+    if (rows[0]?.id) return rows[0].id;
+    const like = await query(
+        `SELECT id FROM reseller_erp_customers
+         WHERE reseller_user_id = $1 AND name ILIKE $2
+         ORDER BY id
+         LIMIT 1`,
+        [resellerUserId, base],
+    );
+    return like[0]?.id || null;
+}
+
+async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalType) {
+    const styleRows = await query(
+        `SELECT id, metal_type FROM reseller_erp_design_styles
+         WHERE reseller_user_id = $1 AND upper(trim(style_code)) = upper(trim($2))
+         LIMIT 1`,
+        [resellerUserId, styleCode],
+    );
+    const styleId = styleRows[0]?.id;
+    if (!styleId) return [];
+    const skuRows = await query(
+        `SELECT sku, metal_type FROM reseller_erp_design_skus
+         WHERE reseller_user_id = $1 AND style_id = $2
+         ORDER BY sku`,
+        [resellerUserId, styleId],
+    );
+    const styleMetal = styleRows[0]?.metal_type;
+    return skuRows
+        .filter((sk) => metalMatches(sk.metal_type || styleMetal, metalType))
+        .map((sk) => String(sk.sku).trim())
+        .filter(Boolean);
+}
+
+async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
+    const {
+        customerId,
+        metal,
+        style,
+        sku,
+        rates,
+    } = payload;
+    const rows = await query(
+        `INSERT INTO reseller_erp_customer_slabs (
+            reseller_user_id, customer_id, metal_type, style_code, sku,
+            wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
+            metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
+         ON CONFLICT (reseller_user_id, customer_id, metal_type, style_code, sku)
+         DO UPDATE SET
+            wastage_pct = COALESCE(EXCLUDED.wastage_pct, reseller_erp_customer_slabs.wastage_pct),
+            mc_rate = COALESCE(EXCLUDED.mc_rate, reseller_erp_customer_slabs.mc_rate),
+            mc_rate_slab_r = COALESCE(EXCLUDED.mc_rate_slab_r, reseller_erp_customer_slabs.mc_rate_slab_r),
+            mc_rate_slab_r1 = COALESCE(EXCLUDED.mc_rate_slab_r1, reseller_erp_customer_slabs.mc_rate_slab_r1),
+            mc_rate_slab_w = COALESCE(EXCLUDED.mc_rate_slab_w, reseller_erp_customer_slabs.mc_rate_slab_w),
+            mc_rate_slab_f = COALESCE(EXCLUDED.mc_rate_slab_f, reseller_erp_customer_slabs.mc_rate_slab_f),
+            metal_slab_r_pct = COALESCE(EXCLUDED.metal_slab_r_pct, reseller_erp_customer_slabs.metal_slab_r_pct),
+            metal_slab_r1_pct = COALESCE(EXCLUDED.metal_slab_r1_pct, reseller_erp_customer_slabs.metal_slab_r1_pct),
+            metal_slab_w_pct = COALESCE(EXCLUDED.metal_slab_w_pct, reseller_erp_customer_slabs.metal_slab_w_pct),
+            metal_slab_f_pct = COALESCE(EXCLUDED.metal_slab_f_pct, reseller_erp_customer_slabs.metal_slab_f_pct),
+            updated_at = NOW()
+         RETURNING id`,
+        [
+            resellerUserId,
+            customerId,
+            metal,
+            style,
+            sku,
+            numOrNull(rates.wastage_pct),
+            numOrNull(rates.mc_rate),
+            numOrNull(rates.mc_rate_slab_r),
+            numOrNull(rates.mc_rate_slab_r1),
+            numOrNull(rates.mc_rate_slab_w),
+            numOrNull(rates.mc_rate_slab_f),
+            numOrNull(rates.metal_slab_r_pct),
+            numOrNull(rates.metal_slab_r1_pct),
+            numOrNull(rates.metal_slab_w_pct),
+            numOrNull(rates.metal_slab_f_pct),
+        ],
+    );
+    return rows[0]?.id;
+}
+
+/**
+ * Bulk import customer slab rates from parsed Excel rows.
+ * Style-only rows apply to every SKU under that style (same as manual “select all SKUs”).
+ */
+async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts = {}) {
+    const defaultCustomerId = parseInt(String(opts.default_customer_id || ''), 10);
+    let slabRowsUpserted = 0;
+    let excelRowsApplied = 0;
+    let skipped = 0;
+    const customersMissing = new Set();
+
+    for (const raw of rawRows || []) {
+        if (!raw || typeof raw !== 'object') {
+            skipped += 1;
+            continue;
+        }
+        const style = String(raw.style_code || '').trim().slice(0, 128);
+        const metal = normalizeMetalLabel(raw.metal_type);
+        const rates = raw.rates && typeof raw.rates === 'object' ? raw.rates : raw;
+        const skuSingle = String(raw.sku || '').trim().slice(0, 128);
+        let customerId = parseInt(String(raw.customer_id || ''), 10);
+        if (!Number.isFinite(customerId) || customerId <= 0) {
+            customerId = await resolveCustomerId(query, resellerUserId, raw.customer_name);
+        }
+        if (!Number.isFinite(customerId) || customerId <= 0) {
+            if (Number.isFinite(defaultCustomerId) && defaultCustomerId > 0) customerId = defaultCustomerId;
+        }
+        if (!style) {
+            skipped += 1;
+            continue;
+        }
+        if (!Number.isFinite(customerId) || customerId <= 0) {
+            skipped += 1;
+            if (raw.customer_name) customersMissing.add(String(raw.customer_name).trim());
+            continue;
+        }
+
+        let skus = [];
+        if (skuSingle) {
+            skus = [skuSingle];
+        } else {
+            skus = await listDesignSkusForStyle(query, resellerUserId, style, metal);
+        }
+        if (!skus.length) {
+            skipped += 1;
+            continue;
+        }
+
+        for (const sku of skus) {
+            await upsertCustomerSlabPartial(query, resellerUserId, {
+                customerId,
+                metal,
+                style,
+                sku,
+                rates,
+            });
+            slabRowsUpserted += 1;
+        }
+        excelRowsApplied += 1;
+    }
+
+    return {
+        slabRowsUpserted,
+        excelRowsApplied,
+        skipped,
+        customersMissing: [...customersMissing],
+        rowCount: (rawRows || []).length,
+    };
+}
+
 function mapCustomerSlab(row) {
     if (!row) return null;
     return {
@@ -240,6 +431,28 @@ function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, re
         }
     });
 
+    app.post('/api/reseller/erp/customer-slabs/import', checkAuth, erpGate, requireJson, async (req, res) => {
+        try {
+            const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
+            if (!rows.length) {
+                return res.status(400).json({
+                    error: 'No rows to import. Use METAL, STYLE, and your slab column names (MC, MC SPOT, etc.).',
+                });
+            }
+            if (rows.length > 5000) {
+                return res.status(400).json({ error: 'Too many rows (max 5000 per upload).' });
+            }
+            const defaultCustomerId = parseInt(String(req.body.default_customer_id || ''), 10);
+            const result = await importCustomerSlabsFromRows(query, req.user.id, rows, {
+                default_customer_id: Number.isFinite(defaultCustomerId) ? defaultCustomerId : null,
+            });
+            res.json(result);
+        } catch (e) {
+            console.error('customer slabs import:', e);
+            res.status(500).json({ error: e.message || 'Failed to import customer slabs' });
+        }
+    });
+
     app.delete('/api/reseller/erp/customer-slabs/:id', checkAuth, erpGate, async (req, res) => {
         try {
             if (!isErpShopAdmin(req) || !req.session?.shadowUnlocked) {
@@ -262,5 +475,6 @@ module.exports = {
     SLAB_KEYS,
     DEFAULT_LABELS,
     loadSlabSettings,
+    importCustomerSlabsFromRows,
     registerResellerErpSlabSettingsRoutes,
 };

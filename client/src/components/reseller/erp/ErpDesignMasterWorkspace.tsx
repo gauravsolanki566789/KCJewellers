@@ -607,7 +607,7 @@ export function ErpDesignMasterWorkspace() {
           {metalLedgerOn ? (
             <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
               Excel columns: <strong>SKU</strong>, <strong>Style Code</strong>, <strong>Product name</strong>,{' '}
-              <strong>METAL</strong> (e.g. SILVER or GOLD).
+              <strong>METAL</strong> (e.g. SILVER or GOLD). Optional: <strong>MCTYPE</strong>, <strong>PURITY</strong>.
             </p>
           ) : (
             <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">

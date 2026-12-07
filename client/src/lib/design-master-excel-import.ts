@@ -5,6 +5,8 @@ export type DesignMasterExcelRow = {
   sku: string
   product_name: string
   metal_type?: string
+  mc_type?: string
+  purity?: number
 }
 
 const SAMPLE_ROWS: DesignMasterExcelRow[] = [
@@ -57,6 +59,14 @@ const STYLE_KEYS = ['style code', 'style', 'style_code', 'style name']
 const SKU_KEYS = ['sku', 'sku code', 'item code', 'itemcode']
 const PRODUCT_KEYS = ['product name', 'product_name', 'productname', 'name', 'product', 'design group']
 const METAL_KEYS = ['metal', 'metal type', 'metal_type', 'jewellery metal']
+const MCTYPE_KEYS = ['mctype', 'mc type', 'mc_type', 'making charge type']
+const PURITY_KEYS = ['purity', 'karat', 'kt']
+
+function numOrUndef(raw: unknown): number | undefined {
+  if (raw == null || raw === '') return undefined
+  const n = Number(String(raw).replace(/[,]/g, ''))
+  return Number.isFinite(n) ? n : undefined
+}
 
 export function parseDesignMasterExcelRows(
   rawRows: Record<string, unknown>[],
@@ -68,6 +78,8 @@ export function parseDesignMasterExcelRows(
     const sku = pickCell(row, SKU_KEYS).slice(0, 128)
     const product_name = pickCell(row, PRODUCT_KEYS).slice(0, 255)
     const metal_type = pickCell(row, METAL_KEYS).slice(0, 64)
+    const mc_type = pickCell(row, MCTYPE_KEYS).slice(0, 32) || undefined
+    const purity = numOrUndef(pickCell(row, PURITY_KEYS) || pickCell(row, ['purity ']))
     const styleLooksHeader =
       normalizeHeaderKey(style_code) === 'style code' || normalizeHeaderKey(style_code) === 'style'
     const skuLooksHeader = normalizeHeaderKey(sku) === 'sku'
@@ -79,7 +91,14 @@ export function parseDesignMasterExcelRows(
       skipped += 1
       continue
     }
-    out.push({ style_code, sku, product_name, metal_type: metal_type || undefined })
+    out.push({
+      style_code,
+      sku,
+      product_name,
+      metal_type: metal_type || undefined,
+      mc_type,
+      purity,
+    })
   }
   return { rows: out, skipped }
 }
@@ -102,6 +121,8 @@ export async function downloadDesignMasterSampleExcel(): Promise<void> {
     'Style Code': r.style_code,
     Product_name: r.product_name,
     METAL: r.metal_type || 'SILVER',
+    MCTYPE: 'MC/GM',
+    PURITY: 925,
   }))
   const ws = XLSX.utils.json_to_sheet(sheetRows)
   const wb = XLSX.utils.book_new()

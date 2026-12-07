@@ -968,14 +968,24 @@ async function seedDesignMasterFromStock(query, resellerUserId, opts = {}) {
     };
 }
 
+function numOrNullImport(v) {
+    if (v == null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+}
+
 function normalizeImportRow(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const style_code = String(raw.style_code || raw.style || '').trim().slice(0, 128);
     const sku = String(raw.sku || '').trim().slice(0, 128);
     const product_name = String(raw.product_name || raw.product || raw.name || '').trim().slice(0, 255);
     const metal_type = String(raw.metal_type || raw.metal || '').trim().slice(0, 64) || null;
+    const mc_type = raw.mc_type != null && String(raw.mc_type).trim() !== ''
+        ? String(raw.mc_type).trim().slice(0, 32)
+        : null;
+    const purity = numOrNullImport(raw.purity);
     if (!style_code || !sku) return null;
-    return { style_code, sku, product_name, metal_type };
+    return { style_code, sku, product_name, metal_type, mc_type, purity };
 }
 
 /**
@@ -1007,7 +1017,14 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
             skipped += 1;
             continue;
         }
-        const { style_code: styleCode, sku, product_name: productName, metal_type: rowMetal } = row;
+        const {
+            style_code: styleCode,
+            sku,
+            product_name: productName,
+            metal_type: rowMetal,
+            mc_type: rowMcType,
+            purity: rowPurity,
+        } = row;
         let styleMetal = normalizeMetal(rowMetal, null);
 
         let styleRows = await query(
@@ -1046,9 +1063,18 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
         if (!existingSku.length) {
             const ins = await query(
                 `INSERT INTO reseller_erp_design_skus (
-                    reseller_user_id, style_id, sku, product_name, product_names, metal_type
-                 ) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING id`,
-                [resellerUserId, styleId, sku, productName || null, productNamesJson, styleMetal],
+                    reseller_user_id, style_id, sku, product_name, product_names, metal_type, mc_type, purity
+                 ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8) RETURNING id`,
+                [
+                    resellerUserId,
+                    styleId,
+                    sku,
+                    productName || null,
+                    productNamesJson,
+                    styleMetal,
+                    rowMcType,
+                    rowPurity,
+                ],
             );
             designSkuId = ins[0].id;
             skusCreated += 1;
@@ -1067,9 +1093,11 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
                         WHEN NOT $4::boolean AND $2::jsonb IS NOT NULL THEN COALESCE(product_names, $2::jsonb)
                         ELSE product_names
                     END,
+                    mc_type = COALESCE($5, mc_type),
+                    purity = COALESCE($6, purity),
                     updated_at = CURRENT_TIMESTAMP
                  WHERE id = $3`,
-                [productName || null, productNamesJson, designSkuId, overwriteProductName],
+                [productName || null, productNamesJson, designSkuId, overwriteProductName, rowMcType, rowPurity],
             );
             skusUpdated += 1;
         }
