@@ -532,7 +532,12 @@ type DesignMasterStyle = {
   style_code: string
   style_name?: string | null
   metal_type?: string | null
-  skus: { sku: string; product_name?: string | null; metal_type?: string | null }[]
+  skus: {
+    sku: string
+    product_name?: string | null
+    metal_type?: string | null
+    purity?: number | null
+  }[]
 }
 
 function normDesignKey(v: string): string {
@@ -552,8 +557,12 @@ function metalMatchesPv(raw: string | null | undefined, pvMetal: string): boolea
 
 function stylesForPvMetal(tree: DesignMasterStyle[], pvMetal: string): DesignMasterStyle[] {
   return tree.filter((s) => {
-    if (metalMatchesPv(s.metal_type, pvMetal)) return true
-    return (s.skus || []).some((sk) => metalMatchesPv(sk.metal_type, pvMetal))
+    const styleOk = metalMatchesPv(s.metal_type, pvMetal) && !!String(s.metal_type || '').trim()
+    if (styleOk) return true
+    // Prefer styles whose SKUs match the selected metal (keeps gold vs silver separate).
+    const skus = s.skus || []
+    if (!skus.length) return metalMatchesPv(s.metal_type, pvMetal)
+    return skus.some((sk) => metalMatchesPv(sk.metal_type || s.metal_type, pvMetal))
   })
 }
 
@@ -661,24 +670,50 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     String(pvForm.pv_category || '').toLowerCase() === 'item' &&
     pvForm.metal_type !== 'GENERAL' &&
     pvForm.metal_type !== 'OTHER'
+  const pvStylesForMetal = useMemo(
+    () => stylesForPvMetal(designTree, pvForm.metal_type),
+    [designTree, pvForm.metal_type],
+  )
   const pvStyleOptions = useMemo(() => {
-    const styles = stylesForPvMetal(designTree, pvForm.metal_type)
-    return styles.map((s) => s.style_code).filter(Boolean)
-  }, [designTree, pvForm.metal_type])
+    return [...new Set(pvStylesForMetal.map((s) => s.style_code).filter(Boolean))]
+  }, [pvStylesForMetal])
   const pvSkuOptions = useMemo(() => {
-    const style = designTree.find((s) => normDesignKey(s.style_code) === normDesignKey(pvForm.style_code))
-    return (style?.skus || []).map((sk) => sk.sku).filter(Boolean)
-  }, [designTree, pvForm.style_code])
-  const pvAllSkuOptions = useMemo(() => {
-    const styles = stylesForPvMetal(designTree, pvForm.metal_type)
+    const styles = pvStylesForMetal.filter(
+      (s) => normDesignKey(s.style_code) === normDesignKey(pvForm.style_code),
+    )
     const out: string[] = []
-    for (const s of styles) {
+    for (const style of styles) {
+      for (const sk of style.skus || []) {
+        if (sk.sku) out.push(sk.sku)
+      }
+    }
+    return [...new Set(out)]
+  }, [pvStylesForMetal, pvForm.style_code])
+  const pvAllSkuOptions = useMemo(() => {
+    const out: string[] = []
+    for (const s of pvStylesForMetal) {
       for (const sk of s.skus || []) {
         if (sk.sku) out.push(sk.sku)
       }
     }
     return [...new Set(out)]
-  }, [designTree, pvForm.metal_type])
+  }, [pvStylesForMetal])
+  const pvPurityOptions = useMemo(() => {
+    if (!String(pvForm.metal_type || '').toUpperCase().startsWith('GOLD')) return []
+    const sku = normDesignKey(pvForm.sku)
+    if (!sku) return []
+    const styles = pvForm.style_code.trim()
+      ? pvStylesForMetal.filter((s) => normDesignKey(s.style_code) === normDesignKey(pvForm.style_code))
+      : pvStylesForMetal
+    const set = new Set<string>()
+    for (const s of styles) {
+      for (const sk of s.skus || []) {
+        if (normDesignKey(sk.sku) !== sku) continue
+        if (sk.purity != null && Number.isFinite(Number(sk.purity))) set.add(String(sk.purity))
+      }
+    }
+    return [...set].sort((a, b) => Number(b) - Number(a))
+  }, [pvStylesForMetal, pvForm.metal_type, pvForm.style_code, pvForm.sku])
   const categoryOptions = useMemo(
     () =>
       ledgerCategories.length
@@ -3206,11 +3241,49 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       onCommit={(v) => {
                         const code = normDesignKey(v)
                         const match = pvAllSkuOptions.find((s) => normDesignKey(s) === code) || v.trim()
-                        setPvForm({ ...pvForm, sku: match })
+                        const hitStyle = pvStylesForMetal.find((s) =>
+                          (s.skus || []).some((sk) => normDesignKey(sk.sku) === normDesignKey(match)),
+                        )
+                        const purities = (hitStyle?.skus || [])
+                          .filter((sk) => normDesignKey(sk.sku) === normDesignKey(match))
+                          .map((sk) => sk.purity)
+                          .filter((p): p is number => p != null && Number.isFinite(Number(p)))
+                        const only = purities.length === 1 ? String(purities[0]) : ''
+                        setPvForm({
+                          ...pvForm,
+                          sku: match,
+                          style_code: hitStyle?.style_code || pvForm.style_code,
+                          metal_pct: only || pvForm.metal_pct,
+                        })
                       }}
                     />
                   </div>
                 </label>
+                {pvPurityOptions.length > 0 ? (
+                  <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                    Purity %
+                    <div className="mt-1">
+                      <ErpBillingSuggestField
+                        value={pvForm.metal_pct}
+                        placeholder="91.7 / 75 / 37.5…"
+                        options={pvPurityOptions}
+                        emptyText="No purity on this SKU in design master"
+                        inputClassName={erpInputCls}
+                        onChange={(v) =>
+                          setPvForm({ ...pvForm, metal_pct: v.replace(/[^\d.]/g, '') })
+                        }
+                        onCommit={(v) => {
+                          const raw = v.replace(/[^\d.]/g, '')
+                          const hit =
+                            pvPurityOptions.find((p) => p === raw) ||
+                            pvPurityOptions.find((p) => Number(p) === Number(raw)) ||
+                            raw
+                          setPvForm({ ...pvForm, metal_pct: hit })
+                        }}
+                      />
+                    </div>
+                  </label>
+                ) : null}
                 {pvExtraLines.map((line) => (
                   <div
                     key={line.id}

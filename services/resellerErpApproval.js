@@ -277,16 +277,22 @@ function registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson,
                 if (!Number.isFinite(estimateId) || estimateId <= 0) {
                     return res.status(400).json({ error: 'Select an estimate' });
                 }
-                const narration = trimStr(req.body.narration, 255);
-                if (!narration) {
+                const baseNarration = trimStr(req.body.narration, 255);
+                if (!baseNarration) {
                     return res.status(400).json({ error: 'Select a narration before issuing approval' });
                 }
-                const okNarr = await narrationIsValid(query, req.user.id, narration);
+                const okNarr = await narrationIsValid(query, req.user.id, baseNarration);
                 if (!okNarr) {
                     return res.status(400).json({
                         error: 'Choose a narration from Approval issue narrations (Estimate narrations tab).',
                     });
                 }
+                const itemCustomerName = trimStr(req.body.item_customer_name, 120);
+                const staffName = trimStr(req.body.staff_name, 80);
+                let narration = baseNarration;
+                if (itemCustomerName) narration = `${narration} ${itemCustomerName}'s item`;
+                if (staffName) narration = `${narration} ${staffName}`;
+                narration = narration.replace(/\s+/g, ' ').trim().slice(0, 255);
                 const row = await loadBillRow(query, req.user.id, estimateId);
                 if (!row) return res.status(404).json({ error: 'Estimate not found' });
                 const type = String(row.bill_type || '').toLowerCase();

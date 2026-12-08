@@ -604,16 +604,11 @@ export function ErpDesignMasterWorkspace() {
             <Layers className="size-4 text-emerald-700" />
             Design master
           </p>
-          {metalLedgerOn ? (
-            <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-              Excel columns: <strong>SKU</strong>, <strong>Style Code</strong>, <strong>Product name</strong>,{' '}
-              <strong>METAL</strong> (e.g. SILVER or GOLD). Optional: <strong>MCTYPE</strong>, <strong>PURITY</strong>.
-            </p>
-          ) : (
+          {!metalLedgerOn ? (
             <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
               Set default MC, wastage &amp; metal slabs per Style + SKU.
             </p>
-          )}
+          ) : null}
         </div>
         <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
           {metalLedgerOn ? (
@@ -906,6 +901,11 @@ export function ErpDesignMasterWorkspace() {
                           }}
                         >
                           {sk.sku}
+                          {sk.purity != null ? (
+                            <span className="ml-1 text-[10px] font-medium text-[#1a1814]/55">
+                              · {sk.purity}%
+                            </span>
+                          ) : null}
                         </button>
                         <button
                           type="button"

@@ -558,32 +558,34 @@ export function ErpLedgerReportsPanel({
           {metalByType?.summary ? (
             <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white px-3 py-2">
-                <p className="text-[10px] font-bold uppercase text-[var(--color-jewelry-black,#1a1814)]/45">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-[#1a1814]/70">
                   Customers
                 </p>
-                <p className="text-lg font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                <p className="text-lg font-semibold tabular-nums text-[#1a1814]">
                   {metalByType.summary.customer_count}
                 </p>
               </div>
-              <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2">
-                <p className="text-[10px] font-bold uppercase text-amber-950/70">Total gold balance</p>
-                <p className="text-lg font-semibold tabular-nums text-amber-950">
+              <div className="rounded-xl border border-amber-200/80 bg-[#fff8e8] px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-[#1a1814]/70">
+                  Total gold balance
+                </p>
+                <p className="text-lg font-semibold tabular-nums text-[#1a1814]">
                   {formatMetalGm(metalByType.summary.total_gold_balance_gm)}
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2">
-                <p className="text-[10px] font-bold uppercase text-[var(--color-jewelry-black,#1a1814)]/55">
+              <div className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[#f3f6f9] px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-[#1a1814]/70">
                   Total silver balance
                 </p>
-                <p className="text-lg font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                <p className="text-lg font-semibold tabular-nums text-[#1a1814]">
                   {formatMetalGm(metalByType.summary.total_silver_balance_gm)}
                 </p>
               </div>
             </div>
           ) : null}
           <div className="overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white">
-            <table className="min-w-full text-left text-xs">
-              <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase text-[var(--color-jewelry-black,#1a1814)]/55">
+            <table className="min-w-full text-left text-xs text-[#1a1814]">
+              <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase tracking-wide text-[#1a1814]/70">
                 <tr>
                   <th className="px-3 py-2.5">Customer</th>
                   <th className="px-3 py-2.5">Mobile</th>
@@ -595,24 +597,22 @@ export function ErpLedgerReportsPanel({
               <tbody>
                 {!metalByType?.rows?.length && !busy ? (
                   <tr>
-                    <td colSpan={5} className="px-3 py-10 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
+                    <td colSpan={5} className="px-3 py-10 text-center text-[#1a1814]/65">
                       Run the report to see gold vs silver metal balances by customer.
                     </td>
                   </tr>
                 ) : (
                   metalByType?.rows.map((row) => (
                     <tr key={row.customer_id} className="border-t border-[var(--color-slate-700,#e8e4df)]/60">
-                      <td className="px-3 py-2.5 font-medium text-[var(--color-jewelry-black,#1a1814)]">
-                        {row.name}
-                      </td>
-                      <td className="px-3 py-2.5">{row.mobile || '—'}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-amber-950">
+                      <td className="px-3 py-2.5 font-medium text-[#1a1814]">{row.name}</td>
+                      <td className="px-3 py-2.5 text-[#1a1814]">{row.mobile || '—'}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-[#1a1814]">
                         {formatMetalGm(row.gold_balance_gm)}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-[var(--color-jewelry-black,#1a1814)]">
+                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-[#1a1814]">
                         {formatMetalGm(row.silver_balance_gm)}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
+                      <td className="px-3 py-2.5 text-right tabular-nums text-[#1a1814]">
                         {formatMetalGm(row.total_metal_balance_gm)}
                       </td>
                     </tr>

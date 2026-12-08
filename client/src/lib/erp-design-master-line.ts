@@ -32,10 +32,34 @@ function pickField(
   return lv as number | null | undefined
 }
 
+function customerWastageForSlab(
+  customer: CustomerSlabRow | null,
+  rateSlab?: string | null,
+): number | null {
+  if (!customer) return null
+  const s = String(rateSlab || '').trim().toUpperCase()
+  const bySlab =
+    s === 'R1'
+      ? customer.wastage_pct_slab_r1
+      : s === 'W'
+        ? customer.wastage_pct_slab_w
+        : s === 'F'
+          ? customer.wastage_pct_slab_f
+          : s === 'R'
+            ? customer.wastage_pct_slab_r
+            : null
+  if (bySlab != null && Number.isFinite(Number(bySlab))) return Number(bySlab)
+  if (customer.wastage_pct != null && Number.isFinite(Number(customer.wastage_pct))) {
+    return Number(customer.wastage_pct)
+  }
+  return null
+}
+
 export function mergeDesignMasterIntoBillLine(
   line: ErpBillLine,
   defaults: DesignMasterDefaults | null,
   customerRow: CustomerSlabRow | null,
+  rateSlab?: string | null,
 ): ErpBillLine {
   if (!defaults) return line
   const catalogMc = numFrom(defaults, 'mc_rate') ?? line.mc_rate_catalog ?? line.mc_rate
@@ -48,19 +72,18 @@ export function mergeDesignMasterIntoBillLine(
       ? String((defaults.product_names[0] as { name?: string }).name || '').trim()
       : '') ||
     line.name
+  const customerWast = customerWastageForSlab(customerRow, rateSlab)
   return {
     ...line,
     name: productName || line.name,
     purity: (numFrom(defaults, 'purity') ?? line.purity) as number | null | undefined,
     metal_type: String(defaults.metal_type || line.metal_type || 'silver'),
-    wastage_pct: pickField(
-      customerRow,
-      'wastage_pct',
-      defaults,
-      'wastage_pct',
-      line,
-      'wastage_pct',
-    ) as number | null | undefined,
+    wastage_pct: (customerWast != null
+      ? customerWast
+      : pickField(null, 'wastage_pct', defaults, 'wastage_pct', line, 'wastage_pct')) as
+      | number
+      | null
+      | undefined,
     mc_rate: pickField(customerRow, 'mc_rate', defaults, 'mc_rate', line, 'mc_rate') as number | null | undefined,
     mc_rate_catalog: catalogMc ?? line.mc_rate_catalog,
     mc_type: normalizeMcTypeInput(defaults.mc_type) ?? line.mc_type,

@@ -185,7 +185,11 @@ export function ErpEstimationsWorkspace() {
     })
   }
 
-  const issueApproval = async (narration: string) => {
+  const issueApproval = async (payload: {
+    narration: string
+    item_customer_name?: string
+    staff_name?: string
+  }) => {
     if (!issueBill) return
     const estimateNo = String(issueBill.bill_number || '').trim()
     setIssueBusy(true)
@@ -194,7 +198,9 @@ export function ErpEstimationsWorkspace() {
         '/api/reseller/erp/approvals/issue',
         {
           estimate_id: issueBill.id,
-          narration,
+          narration: payload.narration,
+          item_customer_name: payload.item_customer_name,
+          staff_name: payload.staff_name,
         },
       )
       const approvalNo = String(res.data.bill?.bill_number || '').trim()
@@ -663,7 +669,7 @@ export function ErpEstimationsWorkspace() {
         onClose={() => {
           if (!issueBusy) setIssueBill(null)
         }}
-        onConfirm={(n) => void issueApproval(n)}
+        onConfirm={(payload) => void issueApproval(payload)}
       />
     </div>
   )

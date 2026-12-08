@@ -96,26 +96,35 @@ async function resolveCustomerId(query, resellerUserId, rawName) {
     return like[0]?.id || null;
 }
 
-async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalType) {
+async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalType, purity) {
     const styleRows = await query(
         `SELECT id, metal_type FROM reseller_erp_design_styles
-         WHERE reseller_user_id = $1 AND upper(trim(style_code)) = upper(trim($2))
-         LIMIT 1`,
+         WHERE reseller_user_id = $1 AND upper(trim(style_code)) = upper(trim($2))`,
         [resellerUserId, styleCode],
     );
-    const styleId = styleRows[0]?.id;
-    if (!styleId) return [];
+    const style =
+        styleRows.find((r) => metalMatches(r.metal_type, metalType)) ||
+        (styleRows.length === 1 ? styleRows[0] : null);
+    if (!style?.id) return [];
     const skuRows = await query(
-        `SELECT sku, metal_type FROM reseller_erp_design_skus
+        `SELECT sku, metal_type, purity FROM reseller_erp_design_skus
          WHERE reseller_user_id = $1 AND style_id = $2
-         ORDER BY sku`,
-        [resellerUserId, styleId],
+         ORDER BY sku, purity NULLS LAST`,
+        [resellerUserId, style.id],
     );
-    const styleMetal = styleRows[0]?.metal_type;
+    const wantPurity = numOrNull(purity);
     return skuRows
-        .filter((sk) => metalMatches(sk.metal_type || styleMetal, metalType))
-        .map((sk) => String(sk.sku).trim())
-        .filter(Boolean);
+        .filter((sk) => metalMatches(sk.metal_type || style.metal_type, metalType))
+        .filter((sk) => {
+            if (wantPurity == null) return true;
+            const p = numOrNull(sk.purity);
+            return p != null && Math.abs(p - wantPurity) < 0.0001;
+        })
+        .map((sk) => ({
+            sku: String(sk.sku).trim(),
+            purity: numOrNull(sk.purity),
+        }))
+        .filter((sk) => sk.sku);
 }
 
 async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
@@ -124,45 +133,73 @@ async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
         metal,
         style,
         sku,
+        purity,
         rates,
     } = payload;
+    const purityVal = numOrNull(purity);
+    const existing = await query(
+        `SELECT id FROM reseller_erp_customer_slabs
+         WHERE reseller_user_id = $1 AND customer_id = $2
+           AND upper(trim(metal_type)) = upper(trim($3))
+           AND upper(trim(style_code)) = upper(trim($4))
+           AND upper(trim(sku)) = upper(trim($5))
+           AND coalesce(purity, -1) = coalesce($6::numeric, -1)
+         LIMIT 1`,
+        [resellerUserId, customerId, metal, style, sku, purityVal],
+    );
+    const fields = [
+        numOrNull(rates.wastage_pct),
+        numOrNull(rates.mc_rate),
+        numOrNull(rates.mc_rate_slab_r),
+        numOrNull(rates.mc_rate_slab_r1),
+        numOrNull(rates.mc_rate_slab_w),
+        numOrNull(rates.mc_rate_slab_f),
+        numOrNull(rates.metal_slab_r_pct),
+        numOrNull(rates.metal_slab_r1_pct),
+        numOrNull(rates.metal_slab_w_pct),
+        numOrNull(rates.metal_slab_f_pct),
+        numOrNull(rates.wastage_pct_slab_r),
+        numOrNull(rates.wastage_pct_slab_r1),
+        numOrNull(rates.wastage_pct_slab_w),
+        numOrNull(rates.wastage_pct_slab_f),
+        rates.mc_type != null && String(rates.mc_type).trim() !== ''
+            ? String(rates.mc_type).trim().slice(0, 32)
+            : null,
+    ];
+    if (existing[0]?.id) {
+        const rows = await query(
+            `UPDATE reseller_erp_customer_slabs SET
+                wastage_pct = COALESCE($1, wastage_pct),
+                mc_rate = COALESCE($2, mc_rate),
+                mc_rate_slab_r = COALESCE($3, mc_rate_slab_r),
+                mc_rate_slab_r1 = COALESCE($4, mc_rate_slab_r1),
+                mc_rate_slab_w = COALESCE($5, mc_rate_slab_w),
+                mc_rate_slab_f = COALESCE($6, mc_rate_slab_f),
+                metal_slab_r_pct = COALESCE($7, metal_slab_r_pct),
+                metal_slab_r1_pct = COALESCE($8, metal_slab_r1_pct),
+                metal_slab_w_pct = COALESCE($9, metal_slab_w_pct),
+                metal_slab_f_pct = COALESCE($10, metal_slab_f_pct),
+                wastage_pct_slab_r = COALESCE($11, wastage_pct_slab_r),
+                wastage_pct_slab_r1 = COALESCE($12, wastage_pct_slab_r1),
+                wastage_pct_slab_w = COALESCE($13, wastage_pct_slab_w),
+                wastage_pct_slab_f = COALESCE($14, wastage_pct_slab_f),
+                mc_type = COALESCE($15, mc_type),
+                updated_at = NOW()
+             WHERE id = $16
+             RETURNING id`,
+            [...fields, existing[0].id],
+        );
+        return rows[0]?.id;
+    }
     const rows = await query(
         `INSERT INTO reseller_erp_customer_slabs (
-            reseller_user_id, customer_id, metal_type, style_code, sku,
+            reseller_user_id, customer_id, metal_type, style_code, sku, purity,
             wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
-            metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
-         ON CONFLICT (reseller_user_id, customer_id, metal_type, style_code, sku)
-         DO UPDATE SET
-            wastage_pct = COALESCE(EXCLUDED.wastage_pct, reseller_erp_customer_slabs.wastage_pct),
-            mc_rate = COALESCE(EXCLUDED.mc_rate, reseller_erp_customer_slabs.mc_rate),
-            mc_rate_slab_r = COALESCE(EXCLUDED.mc_rate_slab_r, reseller_erp_customer_slabs.mc_rate_slab_r),
-            mc_rate_slab_r1 = COALESCE(EXCLUDED.mc_rate_slab_r1, reseller_erp_customer_slabs.mc_rate_slab_r1),
-            mc_rate_slab_w = COALESCE(EXCLUDED.mc_rate_slab_w, reseller_erp_customer_slabs.mc_rate_slab_w),
-            mc_rate_slab_f = COALESCE(EXCLUDED.mc_rate_slab_f, reseller_erp_customer_slabs.mc_rate_slab_f),
-            metal_slab_r_pct = COALESCE(EXCLUDED.metal_slab_r_pct, reseller_erp_customer_slabs.metal_slab_r_pct),
-            metal_slab_r1_pct = COALESCE(EXCLUDED.metal_slab_r1_pct, reseller_erp_customer_slabs.metal_slab_r1_pct),
-            metal_slab_w_pct = COALESCE(EXCLUDED.metal_slab_w_pct, reseller_erp_customer_slabs.metal_slab_w_pct),
-            metal_slab_f_pct = COALESCE(EXCLUDED.metal_slab_f_pct, reseller_erp_customer_slabs.metal_slab_f_pct),
-            updated_at = NOW()
+            metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct,
+            wastage_pct_slab_r, wastage_pct_slab_r1, wastage_pct_slab_w, wastage_pct_slab_f, mc_type, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW())
          RETURNING id`,
-        [
-            resellerUserId,
-            customerId,
-            metal,
-            style,
-            sku,
-            numOrNull(rates.wastage_pct),
-            numOrNull(rates.mc_rate),
-            numOrNull(rates.mc_rate_slab_r),
-            numOrNull(rates.mc_rate_slab_r1),
-            numOrNull(rates.mc_rate_slab_w),
-            numOrNull(rates.mc_rate_slab_f),
-            numOrNull(rates.metal_slab_r_pct),
-            numOrNull(rates.metal_slab_r1_pct),
-            numOrNull(rates.metal_slab_w_pct),
-            numOrNull(rates.metal_slab_f_pct),
-        ],
+        [resellerUserId, customerId, metal, style, sku, purityVal, ...fields],
     );
     return rows[0]?.id;
 }
@@ -185,7 +222,9 @@ async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts 
         }
         const style = String(raw.style_code || '').trim().slice(0, 128);
         const metal = normalizeMetalLabel(raw.metal_type);
-        const rates = raw.rates && typeof raw.rates === 'object' ? raw.rates : raw;
+        const rates = raw.rates && typeof raw.rates === 'object' ? { ...raw.rates } : { ...raw };
+        const purity = numOrNull(raw.purity ?? rates.purity);
+        if (rates.mc_type == null && raw.mc_type != null) rates.mc_type = raw.mc_type;
         const skuSingle = String(raw.sku || '').trim().slice(0, 128);
         let customerId = parseInt(String(raw.customer_id || ''), 10);
         if (!Number.isFinite(customerId) || customerId <= 0) {
@@ -204,23 +243,24 @@ async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts 
             continue;
         }
 
-        let skus = [];
+        let targets = [];
         if (skuSingle) {
-            skus = [skuSingle];
+            targets = [{ sku: skuSingle, purity }];
         } else {
-            skus = await listDesignSkusForStyle(query, resellerUserId, style, metal);
+            targets = await listDesignSkusForStyle(query, resellerUserId, style, metal, purity);
         }
-        if (!skus.length) {
+        if (!targets.length) {
             skipped += 1;
             continue;
         }
 
-        for (const sku of skus) {
+        for (const t of targets) {
             await upsertCustomerSlabPartial(query, resellerUserId, {
                 customerId,
                 metal,
                 style,
-                sku,
+                sku: t.sku,
+                purity: t.purity != null ? t.purity : purity,
                 rates,
             });
             slabRowsUpserted += 1;
@@ -247,7 +287,13 @@ function mapCustomerSlab(row) {
         metal_type: row.metal_type,
         style_code: row.style_code,
         sku: row.sku,
+        purity: row.purity != null ? Number(row.purity) : null,
+        mc_type: row.mc_type || null,
         wastage_pct: row.wastage_pct != null ? Number(row.wastage_pct) : null,
+        wastage_pct_slab_r: row.wastage_pct_slab_r != null ? Number(row.wastage_pct_slab_r) : null,
+        wastage_pct_slab_r1: row.wastage_pct_slab_r1 != null ? Number(row.wastage_pct_slab_r1) : null,
+        wastage_pct_slab_w: row.wastage_pct_slab_w != null ? Number(row.wastage_pct_slab_w) : null,
+        wastage_pct_slab_f: row.wastage_pct_slab_f != null ? Number(row.wastage_pct_slab_f) : null,
         mc_rate: row.mc_rate != null ? Number(row.mc_rate) : null,
         mc_rate_slab_r: row.mc_rate_slab_r != null ? Number(row.mc_rate_slab_r) : null,
         mc_rate_slab_r1: row.mc_rate_slab_r1 != null ? Number(row.mc_rate_slab_r1) : null,
@@ -290,7 +336,30 @@ async function ensureSlabSettingsSchema(pool) {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (reseller_user_id, customer_id, metal_type, style_code, sku)
         );
+        ALTER TABLE reseller_erp_customer_slabs ADD COLUMN IF NOT EXISTS purity NUMERIC(8, 2);
+        ALTER TABLE reseller_erp_customer_slabs ADD COLUMN IF NOT EXISTS mc_type VARCHAR(32);
+        ALTER TABLE reseller_erp_customer_slabs ADD COLUMN IF NOT EXISTS wastage_pct_slab_r NUMERIC(12, 4);
+        ALTER TABLE reseller_erp_customer_slabs ADD COLUMN IF NOT EXISTS wastage_pct_slab_r1 NUMERIC(12, 4);
+        ALTER TABLE reseller_erp_customer_slabs ADD COLUMN IF NOT EXISTS wastage_pct_slab_w NUMERIC(12, 4);
+        ALTER TABLE reseller_erp_customer_slabs ADD COLUMN IF NOT EXISTS wastage_pct_slab_f NUMERIC(12, 4);
     `);
+    try {
+        await pool.query(`
+            ALTER TABLE reseller_erp_customer_slabs
+                DROP CONSTRAINT IF EXISTS reseller_erp_customer_slabs_reseller_user_id_customer_id_metal_type_style_code_sku_key;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_customer_slabs_unique_purity
+                ON reseller_erp_customer_slabs (
+                    reseller_user_id,
+                    customer_id,
+                    upper(trim(metal_type)),
+                    upper(trim(style_code)),
+                    upper(trim(sku)),
+                    coalesce(purity, -1::numeric)
+                );
+        `);
+    } catch (e) {
+        console.warn('customer slabs purity uniqueness:', e.message);
+    }
 }
 
 async function loadSlabSettings(query, resellerUserId) {

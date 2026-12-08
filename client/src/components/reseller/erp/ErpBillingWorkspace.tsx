@@ -1595,6 +1595,7 @@ export function ErpBillingWorkspace() {
         line,
         designKey ? designDefaultsMap[designKey] ?? null : null,
         matchCustomerSlab(line, customerSlabs),
+        rateSlab,
       )
       line = applyBillingSlabToLine(line, rateSlab)
       if (metalLedgerOn) {
@@ -1635,6 +1636,7 @@ export function ErpBillingWorkspace() {
             line,
             designKey ? designDefaultsMap[designKey] ?? null : null,
             matchCustomerSlab(line, customerSlabs),
+            rateSlab,
           )
           line = applyBillingSlabToLine(line, rateSlab)
           line = recalcLine(line)
@@ -2136,6 +2138,7 @@ export function ErpBillingWorkspace() {
           l,
           key ? designDefaultsMap[key] ?? null : null,
           matchCustomerSlab(l, customerSlabs),
+          rateSlab,
         )
         next = applyBillingSlabToLine(next, rateSlab)
         if (metalLedgerOn && isLineRateUnfixed(next)) {

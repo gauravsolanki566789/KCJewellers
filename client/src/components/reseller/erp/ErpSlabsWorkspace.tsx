@@ -358,15 +358,6 @@ export function ErpSlabsWorkspace() {
       <div className={`${erpCardCls} space-y-4`}>
         <div>
           <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">Customer slabs</p>
-          <p className="mt-0.5 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-            Rates set here override Design master only when this customer is chosen on the bill. If not set, Design master is used.
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
-            Bulk Excel: optional <strong className="font-semibold text-[#1a1814]">CUSTOMER</strong> column (or select a customer below),{' '}
-            <strong className="font-semibold text-[#1a1814]">METAL</strong>,{' '}
-            <strong className="font-semibold text-[#1a1814]">STYLE</strong>, optional{' '}
-            <strong className="font-semibold text-[#1a1814]">SKU</strong>. Rate columns use your slab names above (e.g. MC, MC SPOT, MC ADV). Empty cells are left unchanged on re-upload.
-          </p>
         </div>
 
         <div className="flex flex-wrap gap-2">

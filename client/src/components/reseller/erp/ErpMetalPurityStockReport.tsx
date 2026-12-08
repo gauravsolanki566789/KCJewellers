@@ -96,10 +96,6 @@ export function ErpMetalPurityStockReport({ onBack }: { onBack: () => void }) {
       </div>
 
       <div className={`${erpCardCls} space-y-3`}>
-        <p className="text-xs leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/55">
-          Shop metal by purity % — gross grams and net (fine) grams currently on hand from ledger metal
-          receipts minus issues.
-        </p>
         <label className="block text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
           Metal
           <select

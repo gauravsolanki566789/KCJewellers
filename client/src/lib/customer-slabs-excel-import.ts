@@ -7,6 +7,10 @@ import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 
 export type CustomerSlabExcelRateFields = {
   wastage_pct?: number
+  wastage_pct_slab_r?: number
+  wastage_pct_slab_r1?: number
+  wastage_pct_slab_w?: number
+  wastage_pct_slab_f?: number
   mc_rate?: number
   mc_rate_slab_r?: number
   mc_rate_slab_r1?: number
@@ -16,6 +20,7 @@ export type CustomerSlabExcelRateFields = {
   metal_slab_r1_pct?: number
   metal_slab_w_pct?: number
   metal_slab_f_pct?: number
+  mc_type?: string
 }
 
 export type CustomerSlabExcelRow = {
@@ -23,6 +28,7 @@ export type CustomerSlabExcelRow = {
   metal_type: string
   style_code: string
   sku?: string
+  purity?: number
   rates: CustomerSlabExcelRateFields
 }
 
@@ -30,8 +36,9 @@ function normalizeHeaderKey(raw: string): string {
   return String(raw || '')
     .trim()
     .toLowerCase()
+    .replace(/%/g, ' %')
     .replace(/[_\s]+/g, ' ')
-    .replace(/\s+%/g, ' %')
+    .trim()
 }
 
 function numOrUndef(raw: unknown): number | undefined {
@@ -40,7 +47,7 @@ function numOrUndef(raw: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined
 }
 
-type RateFieldKey = keyof CustomerSlabExcelRateFields
+type RateFieldKey = keyof Omit<CustomerSlabExcelRateFields, 'mc_type'>
 
 function slabLabelNorm(settings: ErpSlabSettings, key: ErpRateSlab): string {
   const v = String(settings.labels[key] || DEFAULT_ERP_SLAB_LABELS[key]).trim()
@@ -67,9 +74,32 @@ export function customerSlabHeaderFieldMap(settings: ErpSlabSettings): Map<strin
   add([`mc w`, `mc slab w`, `mc adv`, `mc wholesale`, `mc ${w}`], 'mc_rate_slab_w')
   add([`mc f`, `mc slab f`, `mc ${f}`], 'mc_rate_slab_f')
 
+  add(
+    [`wastage % r`, `wast % r`, `wastage r`, `wastage % ${r}`, `wast % ${r}`],
+    'wastage_pct_slab_r',
+  )
+  add(
+    [`wastage % r1`, `wast % r1`, `wastage % spot`, `wast % spot`, `wastage spot`, `wastage % ${r1}`, `wast % ${r1}`],
+    'wastage_pct_slab_r1',
+  )
+  add(
+    [`wastage % w`, `wast % w`, `wastage % adv`, `wast % adv`, `wastage adv`, `wastage % ${w}`, `wast % ${w}`],
+    'wastage_pct_slab_w',
+  )
+  add(
+    [`wastage % f`, `wast % f`, `wastage % ${f}`, `wast % ${f}`],
+    'wastage_pct_slab_f',
+  )
+
   add([`met r %`, `metal r %`, `met ${r} %`, `metal ${r} %`], 'metal_slab_r_pct')
-  add([`met r1 %`, `metal r1 %`, `met spot %`, `metal spot %`, `met ${r1} %`, `metal ${r1} %`], 'metal_slab_r1_pct')
-  add([`met w %`, `metal w %`, `met adv %`, `metal adv %`, `met ${w} %`, `metal ${w} %`], 'metal_slab_w_pct')
+  add(
+    [`met r1 %`, `metal r1 %`, `met spot %`, `metal spot %`, `met ${r1} %`, `metal ${r1} %`],
+    'metal_slab_r1_pct',
+  )
+  add(
+    [`met w %`, `metal w %`, `met adv %`, `metal adv %`, `met ${w} %`, `metal ${w} %`],
+    'metal_slab_w_pct',
+  )
   add([`met f %`, `metal f %`, `met ${f} %`, `metal ${f} %`], 'metal_slab_f_pct')
 
   return map
@@ -79,6 +109,8 @@ const CUSTOMER_KEYS = ['customer', 'customer name', 'party', 'party name']
 const METAL_KEYS = ['metal', 'metal type']
 const STYLE_KEYS = ['style', 'style code', 'style name']
 const SKU_KEYS = ['sku', 'sku code', 'item code']
+const PURITY_KEYS = ['purity', 'karat', 'kt']
+const MCTYPE_KEYS = ['mctype', 'mc type', 'mc_type']
 
 function pickCell(row: Record<string, unknown>, keys: string[]): string {
   const map = new Map<string, unknown>()
@@ -103,11 +135,16 @@ function pickRates(row: Record<string, unknown>, settings: ErpSlabSettings): Cus
     const n = numOrUndef(val)
     if (n !== undefined) rates[field] = n
   }
+  const mcType = pickCell(row, MCTYPE_KEYS)
+  if (mcType) rates.mc_type = mcType.slice(0, 32)
   return rates
 }
 
 function rowHasAnyRate(rates: CustomerSlabExcelRateFields): boolean {
-  return Object.values(rates).some((v) => v != null && Number.isFinite(v))
+  return Object.entries(rates).some(([k, v]) => {
+    if (k === 'mc_type') return Boolean(v)
+    return v != null && Number.isFinite(v as number)
+  })
 }
 
 export function parseCustomerSlabsExcelRows(
@@ -121,7 +158,9 @@ export function parseCustomerSlabsExcelRows(
     const customer_name = pickCell(row, CUSTOMER_KEYS).slice(0, 255) || undefined
     const metalRaw = pickCell(row, METAL_KEYS)
     const sku = pickCell(row, SKU_KEYS).slice(0, 128) || undefined
-    const styleLooksHeader = normalizeHeaderKey(style_code) === 'style' || normalizeHeaderKey(style_code) === 'style code'
+    const purity = numOrUndef(pickCell(row, PURITY_KEYS))
+    const styleLooksHeader =
+      normalizeHeaderKey(style_code) === 'style' || normalizeHeaderKey(style_code) === 'style code'
     if (styleLooksHeader && !pickCell(row, SKU_KEYS)) {
       skipped += 1
       continue
@@ -136,7 +175,7 @@ export function parseCustomerSlabsExcelRows(
       continue
     }
     const metal_type = (metalRaw || 'Silver').slice(0, 32)
-    out.push({ customer_name, metal_type, style_code, sku, rates })
+    out.push({ customer_name, metal_type, style_code, sku, purity, rates })
   }
   return { rows: out, skipped }
 }
@@ -160,10 +199,14 @@ export function customerSlabsSampleColumnHeaders(settings: ErpSlabSettings): str
     'CUSTOMER',
     'METAL',
     'STYLE',
+    'PURITY',
     'WASTAGE %',
+    `WASTAGE% ${labels.R1 || 'SPOT'}`,
+    `WASTAGE% ${labels.W || 'ADV'}`,
     slabRelatedFieldLabel('mc_rate', labels),
     slabRelatedFieldLabel('mc_rate_slab_r1', labels),
     slabRelatedFieldLabel('mc_rate_slab_w', labels),
+    'MCTYPE',
     slabRelatedFieldLabel('metal_slab_r1_pct', labels),
     slabRelatedFieldLabel('metal_slab_w_pct', labels),
   ]
@@ -174,14 +217,18 @@ export async function downloadCustomerSlabsSampleExcel(settings: ErpSlabSettings
   const headers = customerSlabsSampleColumnHeaders(settings)
   const sample = {
     [headers[0]]: 'JP JEWELLERY',
-    [headers[1]]: 'SILVER',
+    [headers[1]]: 'GOLD',
     [headers[2]]: 'CASTING',
-    [headers[3]]: '',
-    [headers[4]]: 60,
-    [headers[5]]: 70,
-    [headers[6]]: 60,
+    [headers[3]]: 91.7,
+    [headers[4]]: 2,
+    [headers[5]]: 3,
+    [headers[6]]: 2,
     [headers[7]]: '',
     [headers[8]]: '',
+    [headers[9]]: '',
+    [headers[10]]: 'MC/GM',
+    [headers[11]]: '',
+    [headers[12]]: '',
   }
   const ws = XLSX.utils.json_to_sheet([sample])
   const wb = XLSX.utils.book_new()

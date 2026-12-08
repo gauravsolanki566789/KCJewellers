@@ -8,7 +8,13 @@ export type CustomerSlabRow = {
   metal_type: string
   style_code: string
   sku: string
+  purity?: number | null
+  mc_type?: string | null
   wastage_pct?: number | null
+  wastage_pct_slab_r?: number | null
+  wastage_pct_slab_r1?: number | null
+  wastage_pct_slab_w?: number | null
+  wastage_pct_slab_f?: number | null
   mc_rate?: number | null
   mc_rate_slab_r?: number | null
   mc_rate_slab_r1?: number | null
@@ -43,7 +49,7 @@ function metalKey(v: unknown): string {
 }
 
 export function matchCustomerSlab(
-  line: Pick<ErpBillLine, 'style_code' | 'sku' | 'metal_type'>,
+  line: Pick<ErpBillLine, 'style_code' | 'sku' | 'metal_type' | 'purity'>,
   rows: CustomerSlabRow[] | null | undefined,
 ): CustomerSlabRow | null {
   if (!rows?.length) return null
@@ -51,14 +57,21 @@ export function matchCustomerSlab(
   const sku = norm(line.sku)
   if (!style || !sku) return null
   const metal = metalKey(line.metal_type)
-  return (
-    rows.find(
-      (r) =>
-        norm(r.style_code) === style &&
-        skuMatches(sku, r.sku) &&
-        (!r.metal_type || metalKey(r.metal_type) === metal || metalKey(r.metal_type) === ''),
-    ) || null
+  const linePurity = line.purity != null && Number.isFinite(Number(line.purity)) ? Number(line.purity) : null
+  const candidates = rows.filter(
+    (r) =>
+      norm(r.style_code) === style &&
+      skuMatches(sku, r.sku) &&
+      (!r.metal_type || metalKey(r.metal_type) === metal || metalKey(r.metal_type) === ''),
   )
+  if (!candidates.length) return null
+  if (linePurity != null) {
+    const exact = candidates.find(
+      (r) => r.purity != null && Math.abs(Number(r.purity) - linePurity) < 0.0001,
+    )
+    if (exact) return exact
+  }
+  return candidates.find((r) => r.purity == null) || candidates[0] || null
 }
 
 function pickNum(override: number | null | undefined, fallback: number | null | undefined): number | null {
@@ -67,13 +80,29 @@ function pickNum(override: number | null | undefined, fallback: number | null | 
 }
 
 /** Customer slab wins when set; otherwise keep design-master / stock values. */
-export function applyCustomerSlabToLine(line: ErpBillLine, row: CustomerSlabRow | null): ErpBillLine {
+export function applyCustomerSlabToLine(
+  line: ErpBillLine,
+  row: CustomerSlabRow | null,
+  rateSlab?: string | null,
+): ErpBillLine {
   if (!row) return line
+  const slab = String(rateSlab || '').toUpperCase()
+  const wastageBySlab =
+    slab === 'R1'
+      ? row.wastage_pct_slab_r1
+      : slab === 'W'
+        ? row.wastage_pct_slab_w
+        : slab === 'F'
+          ? row.wastage_pct_slab_f
+          : slab === 'R'
+            ? row.wastage_pct_slab_r
+            : null
   return {
     ...line,
-    wastage_pct: pickNum(row.wastage_pct, line.wastage_pct),
+    wastage_pct: pickNum(wastageBySlab ?? row.wastage_pct, line.wastage_pct),
     mc_rate: pickNum(row.mc_rate, line.mc_rate),
     mc_rate_catalog: pickNum(row.mc_rate, line.mc_rate_catalog ?? line.mc_rate),
+    mc_type: row.mc_type || line.mc_type,
     mc_rate_slab_r: pickNum(row.mc_rate_slab_r, line.mc_rate_slab_r),
     mc_rate_slab_r1: pickNum(row.mc_rate_slab_r1, line.mc_rate_slab_r1),
     mc_rate_slab_w: pickNum(row.mc_rate_slab_w, line.mc_rate_slab_w),

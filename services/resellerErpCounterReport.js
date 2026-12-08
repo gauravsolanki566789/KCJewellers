@@ -12,6 +12,9 @@ const COUNTER_SESSION_KEYS = [
     'approvalIssuedGm',
     'approvalReturnedAt',
     'approvalReturnedGm',
+    'approvalHeldInStock',
+    'approvalIssueFromCounter',
+    'approvalCycles',
     'approvalClosedAt',
     'approvalNarration',
     'approvalSourceEstimateNumber',
@@ -212,23 +215,71 @@ function preserveCounterSessionFields(prevSession, incoming) {
     return next;
 }
 
+/** First issue: item→approval. After return-to-estimate: stock↔approval. */
+function counterApprovalSource(session) {
+    if (!session) return 'item';
+    if (String(session.approvalIssueFromCounter || '').toLowerCase() === 'stock') return 'stock';
+    if (session.approvalHeldInStock || session.approvalReturnedAt) return 'stock';
+    return 'item';
+}
+
 function stampApprovalIssuedSession(session, lines) {
     const next = { ...(session || {}) };
     const issuedAt = new Date().toISOString();
+    const gmTotal = (lines || []).reduce((s, l) => s + lineWeightGm(l), 0);
+    const fromStock = !!(next.approvalHeldInStock || next.approvalReturnedAt);
+    const fromCounter = fromStock ? 'stock' : 'item';
+    if (!Array.isArray(next.approvalCycles)) next.approvalCycles = [];
+    next.approvalCycles.push({
+        issuedAt,
+        fromCounter,
+        gm: gmTotal,
+    });
+    next.approvalIssueFromCounter = fromCounter;
     next.approvalIssuedAt = issuedAt;
-    next.approvalIssuedGm = (lines || []).reduce((s, l) => s + lineWeightGm(l), 0);
-    next.approvalReturnedAt = undefined;
-    next.approvalReturnedGm = undefined;
+    next.approvalIssuedGm = gmTotal;
     delete next.approvalReturnedAt;
     delete next.approvalReturnedGm;
+    delete next.approvalHeldInStock;
     return next;
 }
 
 function stampApprovalReturnedSession(session, lines) {
     const next = { ...(session || {}) };
-    next.approvalReturnedAt = new Date().toISOString();
-    next.approvalReturnedGm = (lines || []).reduce((s, l) => s + lineWeightGm(l), 0);
+    const returnedAt = new Date().toISOString();
+    const gmTotal = (lines || []).reduce((s, l) => s + lineWeightGm(l), 0);
+    next.approvalReturnedAt = returnedAt;
+    next.approvalReturnedGm = gmTotal;
+    next.approvalHeldInStock = true;
+    if (Array.isArray(next.approvalCycles) && next.approvalCycles.length) {
+        const last = next.approvalCycles[next.approvalCycles.length - 1];
+        if (last && !last.returnedAt) {
+            last.returnedAt = returnedAt;
+            last.returnedGm = gmTotal;
+        }
+    }
     return next;
+}
+
+function listApprovalCycles(session, type) {
+    const cycles = Array.isArray(session?.approvalCycles) ? session.approvalCycles.filter(Boolean) : [];
+    if (cycles.length) return cycles;
+    const issuedAt = session?.approvalIssuedAt;
+    const wasApproval = !!(
+        issuedAt ||
+        session?.approvalNarration ||
+        session?.approvalClosedAt ||
+        String(type || '').toLowerCase() === 'approval'
+    );
+    if (!wasApproval) return [];
+    return [
+        {
+            issuedAt,
+            returnedAt: session?.approvalReturnedAt,
+            fromCounter: counterApprovalSource(session),
+            gm: session?.approvalIssuedGm,
+        },
+    ];
 }
 
 function stampApprovalLineDiff(session, prevLines, nextLines) {
@@ -348,11 +399,6 @@ function estimateStockWeightByMetal(groups, adds, removes, opts = {}) {
     return out;
 }
 
-/** Approval (GAI) always issues from item counter. Stock holds open estimates only. */
-function counterApprovalSource() {
-    return 'item';
-}
-
 async function documentMovements(query, resellerUserId, from, to, jewelleryMetalFilter) {
     const jm = normalizeJewelleryMetal(jewelleryMetalFilter);
     const acc = emptyMoves();
@@ -417,17 +463,30 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
             continue;
         }
 
-        if (type === 'approval') {
-            const dayIssued = issuedAt || isoDay(b.bill_date) || created;
-            const fromCounter = counterApprovalSource();
-            for (const metal of ['gold', 'silver']) {
-                const w = groups[metal] || 0;
-                applyFiltered(acc, fromCounter, 'approval', w, dayIssued, from, to, metal, jm);
-            }
-            if (returnedAt) {
+        const cycles = listApprovalCycles(session, type);
+        if (type === 'approval' || (type === 'estimate' && cycles.length)) {
+            for (const cycle of cycles) {
+                const dayIssued = isoDay(cycle.issuedAt) || issuedAt || isoDay(b.bill_date) || created;
+                const fromCounter =
+                    String(cycle.fromCounter || '').toLowerCase() === 'stock' ? 'stock' : 'item';
                 for (const metal of ['gold', 'silver']) {
-                    const returnedW = groups[metal] || 0;
-                    applyFiltered(acc, 'approval', 'stock', returnedW, returnedAt, from, to, metal, jm);
+                    const w = groups[metal] || 0;
+                    applyFiltered(acc, fromCounter, 'approval', w, dayIssued, from, to, metal, jm);
+                }
+                const cycleReturned = isoDay(cycle.returnedAt);
+                if (cycleReturned) {
+                    for (const metal of ['gold', 'silver']) {
+                        const returnedW = groups[metal] || 0;
+                        applyFiltered(acc, 'approval', 'stock', returnedW, cycleReturned, from, to, metal, jm);
+                    }
+                }
+            }
+            // Open approval still out — no stock sit.
+            if (type === 'approval') continue;
+            // Estimate after approval return (or billed after return): stock issue only when billed.
+            if (type === 'estimate' && status === 'billed') {
+                for (const metal of ['gold', 'silver']) {
+                    applyFiltered(acc, 'stock', null, groups[metal] || 0, billedAt, from, to, metal, jm);
                 }
             }
             continue;
@@ -439,8 +498,6 @@ async function documentMovements(query, resellerUserId, from, to, jewelleryMetal
 
         // Empty abandoned drafts must not invent stock from stale session history.
         if (!billed && lineTotal < 0.0005) continue;
-
-        if (wasApproval || type === 'approval') continue;
 
         if (billed) {
             for (const metal of ['gold', 'silver']) {
@@ -771,49 +828,21 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
             continue;
         }
 
-        if (type === 'approval') {
-            const fromDept = counterApprovalSource();
-            for (const metal of ['gold', 'silver']) {
-                const w = groups[metal] || 0;
-                emitMetal(metal, () => {
-                    pushDaybookEvent(events, {
-                        party,
-                        department: fromDept,
-                        counter: fromDept,
-                        description: `Approval issue ${b.bill_number}`,
-                        datetime: issuedAt,
-                        order_no: b.bill_number,
-                        receipt_gm: 0,
-                        issue_gm: w,
-                        jewellery_metal: metal,
-                        source: 'approval',
-                        ref: b.bill_number,
-                    });
-                    pushDaybookEvent(events, {
-                        party,
-                        department: 'approval',
-                        counter: 'approval',
-                        description: `Approval received ${b.bill_number}`,
-                        datetime: issuedAt,
-                        order_no: b.bill_number,
-                        receipt_gm: w,
-                        issue_gm: 0,
-                        jewellery_metal: metal,
-                        source: 'approval',
-                        ref: b.bill_number,
-                    });
-                });
-            }
-            if (returnedAt) {
+        const cycles = listApprovalCycles(session, type);
+        if (type === 'approval' || (type === 'estimate' && cycles.length)) {
+            for (const cycle of cycles) {
+                const dayIssued = isoDay(cycle.issuedAt) || issuedAt;
+                const fromDept =
+                    String(cycle.fromCounter || '').toLowerCase() === 'stock' ? 'stock' : 'item';
                 for (const metal of ['gold', 'silver']) {
                     const w = groups[metal] || 0;
                     emitMetal(metal, () => {
                         pushDaybookEvent(events, {
                             party,
-                            department: 'approval',
-                            counter: 'approval',
-                            description: `Approval return ${b.bill_number}`,
-                            datetime: returnedAt,
+                            department: fromDept,
+                            counter: fromDept,
+                            description: `Approval issue ${b.bill_number}`,
+                            datetime: dayIssued,
                             order_no: b.bill_number,
                             receipt_gm: 0,
                             issue_gm: w,
@@ -823,10 +852,10 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
                         });
                         pushDaybookEvent(events, {
                             party,
-                            department: 'stock',
-                            counter: 'stock',
-                            description: `Return to stock ${b.bill_number}`,
-                            datetime: returnedAt,
+                            department: 'approval',
+                            counter: 'approval',
+                            description: `Approval received ${b.bill_number}`,
+                            datetime: dayIssued,
                             order_no: b.bill_number,
                             receipt_gm: w,
                             issue_gm: 0,
@@ -836,12 +865,65 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
                         });
                     });
                 }
+                const cycleReturned = isoDay(cycle.returnedAt);
+                if (cycleReturned) {
+                    for (const metal of ['gold', 'silver']) {
+                        const w = groups[metal] || 0;
+                        emitMetal(metal, () => {
+                            pushDaybookEvent(events, {
+                                party,
+                                department: 'approval',
+                                counter: 'approval',
+                                description: `Approval return ${b.bill_number}`,
+                                datetime: cycleReturned,
+                                order_no: b.bill_number,
+                                receipt_gm: 0,
+                                issue_gm: w,
+                                jewellery_metal: metal,
+                                source: 'approval',
+                                ref: b.bill_number,
+                            });
+                            pushDaybookEvent(events, {
+                                party,
+                                department: 'stock',
+                                counter: 'stock',
+                                description: `Return to stock ${b.bill_number}`,
+                                datetime: cycleReturned,
+                                order_no: b.bill_number,
+                                receipt_gm: w,
+                                issue_gm: 0,
+                                jewellery_metal: metal,
+                                source: 'approval',
+                                ref: b.bill_number,
+                            });
+                        });
+                    }
+                }
+            }
+            if (type === 'estimate' && status === 'billed') {
+                for (const metal of ['gold', 'silver']) {
+                    const w = groups[metal] || 0;
+                    emitMetal(metal, () =>
+                        pushDaybookEvent(events, {
+                            party,
+                            department: 'stock',
+                            counter: 'stock',
+                            description: `Estimate billed ${b.bill_number}`,
+                            datetime: billedAt,
+                            order_no: b.bill_number,
+                            receipt_gm: 0,
+                            issue_gm: w,
+                            jewellery_metal: metal,
+                            source: 'estimate',
+                            ref: b.bill_number,
+                        }),
+                    );
+                }
             }
             continue;
         }
 
         if (type !== 'estimate') continue;
-        if (wasApproval) continue;
         const billed = status === 'billed';
         if (!billed && lineTotal < 0.0005) continue;
 

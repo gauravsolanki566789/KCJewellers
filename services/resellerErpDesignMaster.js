@@ -70,6 +70,42 @@ async function ensureDesignMasterSchema(pool) {
         CREATE INDEX IF NOT EXISTS idx_reseller_erp_design_sku_sizes_sku
             ON reseller_erp_design_sku_sizes (sku_id);
     `);
+    try {
+        await pool.query(`
+            ALTER TABLE reseller_erp_design_styles
+                DROP CONSTRAINT IF EXISTS reseller_erp_design_styles_reseller_user_id_style_code_key;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_design_styles_reseller_code_metal
+                ON reseller_erp_design_styles (
+                    reseller_user_id,
+                    upper(trim(style_code)),
+                    (
+                        CASE
+                            WHEN lower(coalesce(metal_type, '')) LIKE '%gold%' THEN 'gold'
+                            WHEN lower(coalesce(metal_type, '')) LIKE '%silver%' THEN 'silver'
+                            ELSE lower(trim(coalesce(metal_type, '')))
+                        END
+                    )
+                );
+            ALTER TABLE reseller_erp_design_skus
+                DROP CONSTRAINT IF EXISTS reseller_erp_design_skus_reseller_user_id_style_id_sku_key;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_design_skus_style_sku_purity
+                ON reseller_erp_design_skus (
+                    reseller_user_id,
+                    style_id,
+                    upper(trim(sku)),
+                    coalesce(purity, -1::numeric)
+                );
+        `);
+    } catch (e) {
+        console.warn('design master purity uniqueness:', e.message);
+    }
+}
+
+function metalBucketKey(raw) {
+    const m = String(raw || '').trim().toLowerCase();
+    if (m.includes('gold')) return 'gold';
+    if (m.includes('silver')) return 'silver';
+    return m;
 }
 
 function parseProductNames(raw) {
@@ -1027,12 +1063,19 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
         } = row;
         let styleMetal = normalizeMetal(rowMetal, null);
 
+        const metalKey = metalBucketKey(styleMetal);
         let styleRows = await query(
-            `SELECT id FROM reseller_erp_design_styles
+            `SELECT id, metal_type FROM reseller_erp_design_styles
              WHERE reseller_user_id = $1 AND upper(trim(style_code)) = upper(trim($2))`,
             [resellerUserId, styleCode],
         );
-        let styleId = styleRows[0]?.id;
+        let styleId = null;
+        if (metalKey) {
+            const hit = styleRows.find((r) => metalBucketKey(r.metal_type) === metalKey);
+            if (hit) styleId = hit.id;
+        } else if (styleRows[0]) {
+            styleId = styleRows[0].id;
+        }
         if (!styleId) {
             const ins = await query(
                 `INSERT INTO reseller_erp_design_styles (reseller_user_id, style_code, style_name, metal_type)
@@ -1055,8 +1098,9 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
 
         const existingSku = await query(
             `SELECT id, product_name FROM reseller_erp_design_skus
-             WHERE reseller_user_id = $1 AND style_id = $2 AND upper(trim(sku)) = upper(trim($3))`,
-            [resellerUserId, styleId, sku],
+             WHERE reseller_user_id = $1 AND style_id = $2 AND upper(trim(sku)) = upper(trim($3))
+               AND coalesce(purity, -1) = coalesce($4::numeric, -1)`,
+            [resellerUserId, styleId, sku, rowPurity],
         );
 
         let designSkuId;
