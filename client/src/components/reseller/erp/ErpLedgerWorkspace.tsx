@@ -698,22 +698,26 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     }
     return [...new Set(out)]
   }, [pvStylesForMetal])
-  const pvPurityOptions = useMemo(() => {
-    if (!String(pvForm.metal_type || '').toUpperCase().startsWith('GOLD')) return []
-    const sku = normDesignKey(pvForm.sku)
-    if (!sku) return []
-    const styles = pvForm.style_code.trim()
-      ? pvStylesForMetal.filter((s) => normDesignKey(s.style_code) === normDesignKey(pvForm.style_code))
-      : pvStylesForMetal
-    const set = new Set<string>()
-    for (const s of styles) {
-      for (const sk of s.skus || []) {
-        if (normDesignKey(sk.sku) !== sku) continue
-        if (sk.purity != null && Number.isFinite(Number(sk.purity))) set.add(String(sk.purity))
+  const pvPurityOptionsForSku = useCallback(
+    (skuRaw: string) => {
+      if (!String(pvForm.metal_type || '').toUpperCase().startsWith('GOLD')) return [] as string[]
+      const sku = normDesignKey(skuRaw)
+      if (!sku) return []
+      const set = new Set<string>()
+      for (const s of pvStylesForMetal) {
+        for (const sk of s.skus || []) {
+          if (normDesignKey(sk.sku) !== sku) continue
+          if (sk.purity != null && Number.isFinite(Number(sk.purity))) set.add(String(sk.purity))
+        }
       }
-    }
-    return [...set].sort((a, b) => Number(b) - Number(a))
-  }, [pvStylesForMetal, pvForm.metal_type, pvForm.style_code, pvForm.sku])
+      return [...set].sort((a, b) => Number(b) - Number(a))
+    },
+    [pvStylesForMetal, pvForm.metal_type],
+  )
+  const pvPurityOptions = useMemo(
+    () => pvPurityOptionsForSku(pvForm.sku),
+    [pvPurityOptionsForSku, pvForm.sku],
+  )
   const categoryOptions = useMemo(
     () =>
       ledgerCategories.length
@@ -1849,6 +1853,16 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       if (pv_lines.some((l) => !l.sku)) {
         alert('Each item line needs a SKU from design master')
         return
+      }
+      if (String(pvForm.metal_type || '').toUpperCase().startsWith('GOLD')) {
+        const missingPurity = !String(pvForm.metal_pct || '').trim()
+          ? true
+          : pvExtraLines.some((l) => l.sku.trim() && !String(l.metal_pct || '').trim())
+        // Primary line purity is required; extra lines that have SKU also need purity.
+        if (missingPurity || pv_lines.some((l) => l.metal_pct == null)) {
+          alert('Choose purity % for each gold SKU line (91.7 / 75 / 37.5)')
+          return
+        }
       }
     } else if (
       metalLedgerShop &&
@@ -3244,44 +3258,34 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         const hitStyle = pvStylesForMetal.find((s) =>
                           (s.skus || []).some((sk) => normDesignKey(sk.sku) === normDesignKey(match)),
                         )
-                        const purities = (hitStyle?.skus || [])
-                          .filter((sk) => normDesignKey(sk.sku) === normDesignKey(match))
-                          .map((sk) => sk.purity)
-                          .filter((p): p is number => p != null && Number.isFinite(Number(p)))
-                        const only = purities.length === 1 ? String(purities[0]) : ''
                         setPvForm({
                           ...pvForm,
                           sku: match,
                           style_code: hitStyle?.style_code || pvForm.style_code,
-                          metal_pct: only || pvForm.metal_pct,
+                          // Leave purity blank until user picks (gold has multiple variants).
+                          metal_pct: '',
                         })
                       }}
                     />
                   </div>
                 </label>
-                {pvPurityOptions.length > 0 ? (
+                {String(pvForm.metal_type || '')
+                  .toUpperCase()
+                  .startsWith('GOLD') ? (
                   <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                     Purity %
-                    <div className="mt-1">
-                      <ErpBillingSuggestField
-                        value={pvForm.metal_pct}
-                        placeholder="91.7 / 75 / 37.5…"
-                        options={pvPurityOptions}
-                        emptyText="No purity on this SKU in design master"
-                        inputClassName={erpInputCls}
-                        onChange={(v) =>
-                          setPvForm({ ...pvForm, metal_pct: v.replace(/[^\d.]/g, '') })
-                        }
-                        onCommit={(v) => {
-                          const raw = v.replace(/[^\d.]/g, '')
-                          const hit =
-                            pvPurityOptions.find((p) => p === raw) ||
-                            pvPurityOptions.find((p) => Number(p) === Number(raw)) ||
-                            raw
-                          setPvForm({ ...pvForm, metal_pct: hit })
-                        }}
-                      />
-                    </div>
+                    <select
+                      className={`${erpInputCls} mt-1`}
+                      value={pvForm.metal_pct}
+                      onChange={(e) => setPvForm({ ...pvForm, metal_pct: e.target.value })}
+                    >
+                      <option value="">Select purity…</option>
+                      {(pvPurityOptions.length ? pvPurityOptions : ['91.7', '75', '37.5']).map((p) => (
+                        <option key={p} value={p}>
+                          {p}%
+                        </option>
+                      ))}
+                    </select>
                   </label>
                 ) : null}
                 {pvExtraLines.map((line) => (
@@ -3324,26 +3328,6 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         />
                       </label>
                       <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-                        Metal %{' '}
-                        <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">optional</span>
-                        <input
-                          className={`${erpInputCls} mt-1 tabular-nums`}
-                          inputMode="decimal"
-                          value={line.metal_pct}
-                          onChange={(e) => {
-                            const metal_pct = e.target.value.replace(/[^\d.]/g, '')
-                            const autoWt = fineGmFromGrossPct(line.gross_wt_gm, metal_pct)
-                            setPvExtraLines((rows) =>
-                              rows.map((r) =>
-                                r.id === line.id
-                                  ? { ...r, metal_pct, weight_gm: autoWt || r.weight_gm }
-                                  : r,
-                              ),
-                            )
-                          }}
-                        />
-                      </label>
-                      <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                         Weight (grams)
                         <input
                           className={`${erpInputCls} mt-1 tabular-nums`}
@@ -3377,12 +3361,67 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                               const match =
                                 pvAllSkuOptions.find((s) => normDesignKey(s) === code) || v.trim()
                               setPvExtraLines((rows) =>
-                                rows.map((r) => (r.id === line.id ? { ...r, sku: match } : r)),
+                                rows.map((r) =>
+                                  r.id === line.id ? { ...r, sku: match, metal_pct: '' } : r,
+                                ),
                               )
                             }}
                           />
                         </div>
                       </label>
+                      {String(pvForm.metal_type || '')
+                        .toUpperCase()
+                        .startsWith('GOLD') ? (
+                        <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                          Purity %
+                          <select
+                            className={`${erpInputCls} mt-1`}
+                            value={line.metal_pct}
+                            onChange={(e) => {
+                              const metal_pct = e.target.value
+                              const autoWt = fineGmFromGrossPct(line.gross_wt_gm, metal_pct)
+                              setPvExtraLines((rows) =>
+                                rows.map((r) =>
+                                  r.id === line.id
+                                    ? { ...r, metal_pct, weight_gm: autoWt || r.weight_gm }
+                                    : r,
+                                ),
+                              )
+                            }}
+                          >
+                            <option value="">Select purity…</option>
+                            {(pvPurityOptionsForSku(line.sku).length
+                              ? pvPurityOptionsForSku(line.sku)
+                              : ['91.7', '75', '37.5']
+                            ).map((p) => (
+                              <option key={p} value={p}>
+                                {p}%
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                          Metal %{' '}
+                          <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">optional</span>
+                          <input
+                            className={`${erpInputCls} mt-1 tabular-nums`}
+                            inputMode="decimal"
+                            value={line.metal_pct}
+                            onChange={(e) => {
+                              const metal_pct = e.target.value.replace(/[^\d.]/g, '')
+                              const autoWt = fineGmFromGrossPct(line.gross_wt_gm, metal_pct)
+                              setPvExtraLines((rows) =>
+                                rows.map((r) =>
+                                  r.id === line.id
+                                    ? { ...r, metal_pct, weight_gm: autoWt || r.weight_gm }
+                                    : r,
+                                ),
+                              )
+                            }}
+                          />
+                        </label>
+                      )}
                     </div>
                   </div>
                 ))}

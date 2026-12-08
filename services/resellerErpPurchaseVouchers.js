@@ -782,8 +782,10 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                             req.user.id,
                             line.sku,
                             metalType,
+                            line.metal_pct,
                         );
                         if (def?.style_code) line.style_code = def.style_code;
+                        if (def?.metal_type && !line.metal_type) line.metal_type = def.metal_type;
                     } catch {
                         /* optional */
                     }

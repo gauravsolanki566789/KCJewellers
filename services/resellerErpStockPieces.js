@@ -50,6 +50,15 @@ function pickProductNameFromDesignDefaults(defaults) {
     return null;
 }
 
+function normalizePvMetalLabel(raw) {
+    const m = String(raw || '').trim();
+    if (!m) return '';
+    const low = m.toLowerCase();
+    if (low.includes('gold')) return 'GOLD';
+    if (low.includes('silver')) return 'SILVER';
+    return m.toUpperCase().slice(0, 64);
+}
+
 function fillPieceFromPvDesign(piece, pv) {
     if (!piece || !pv) return piece;
     const pieceSku = String(piece.sku || '').trim().toUpperCase();
@@ -59,22 +68,29 @@ function fillPieceFromPvDesign(piece, pv) {
         : null;
     const style = String(lineHit?.style_code || pv.style_code || '').trim();
     const sku = String(lineHit?.sku || pv.sku || '').trim();
-    const metal = String(pv.metal_type || '').trim();
+    const metal = normalizePvMetalLabel(pv.metal_type);
     if (!String(piece.style_code || '').trim() && style) piece.style_code = style;
     if (!String(piece.sku || '').trim() && sku) piece.sku = sku;
-    if (!String(piece.metal_type || '').trim() && metal) piece.metal_type = metal;
+    // PV metal always wins — stock under a gold PV must not become silver from Excel/design defaults.
+    if (metal) piece.metal_type = metal;
+    const pct = lineHit?.metal_pct != null ? Number(lineHit.metal_pct) : null;
+    if (Number.isFinite(pct) && pct > 0) piece.purity = pct;
     return piece;
 }
 
 async function applyDesignMasterToPiece(query, resellerUserId, piece) {
     if (!piece) return piece;
+    const lockedMetal = String(piece.metal_type || '').trim();
+    const lockedPurity =
+        piece.purity != null && Number.isFinite(Number(piece.purity)) ? Number(piece.purity) : null;
     if (!String(piece.style_code || '').trim() && piece.sku) {
         try {
             const bySku = await lookupDesignDefaultsBySku(
                 query,
                 resellerUserId,
                 piece.sku,
-                piece.metal_type,
+                lockedMetal || piece.metal_type,
+                lockedPurity,
             );
             if (bySku) {
                 if (bySku.style_code) piece.style_code = bySku.style_code;
@@ -91,7 +107,11 @@ async function applyDesignMasterToPiece(query, resellerUserId, piece) {
             /* optional */
         }
     }
-    if (!piece.style_code || !piece.sku) return piece;
+    if (!piece.style_code || !piece.sku) {
+        if (lockedMetal) piece.metal_type = lockedMetal;
+        if (lockedPurity != null) piece.purity = lockedPurity;
+        return piece;
+    }
     try {
         await upsertDesignSkuCostsFromExcel(query, resellerUserId, piece);
     } catch {
@@ -103,11 +123,16 @@ async function applyDesignMasterToPiece(query, resellerUserId, piece) {
             resellerUserId,
             piece.style_code,
             piece.sku,
+            lockedMetal || piece.metal_type,
+            lockedPurity,
         );
         applyDesignDefaultsToPiece(piece, defaults);
     } catch {
         /* design master lookup is best-effort */
     }
+    // Re-assert PV metal/purity after design-master fill.
+    if (lockedMetal) piece.metal_type = lockedMetal;
+    if (lockedPurity != null) piece.purity = lockedPurity;
     return piece;
 }
 
