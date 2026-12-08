@@ -127,6 +127,54 @@ async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalTyp
         .filter((sk) => sk.sku);
 }
 
+async function dropLegacyCustomerSlabUniqueRules(query) {
+    await query(`
+        ALTER TABLE reseller_erp_customer_slabs
+            DROP CONSTRAINT IF EXISTS reseller_erp_customer_slabs_reseller_user_id_customer_id_metal_type_style_code_sku_key;
+        ALTER TABLE reseller_erp_customer_slabs
+            DROP CONSTRAINT IF EXISTS reseller_erp_customer_slabs_reseller_user_id_customer_id_me_key;
+    `);
+    await query(`
+        DO $drop$
+        DECLARE r record;
+        BEGIN
+          FOR r IN
+            SELECT c.conname
+            FROM pg_constraint c
+            JOIN pg_class t ON t.oid = c.conrelid
+            WHERE t.relname = 'reseller_erp_customer_slabs'
+              AND c.contype = 'u'
+              AND pg_get_constraintdef(c.oid) NOT ILIKE '%purity%'
+              AND (
+                c.conname LIKE 'reseller_erp_customer_slabs_reseller_user_id_customer_id%'
+                OR pg_get_constraintdef(c.oid) ~* 'unique\\s*\\([^)]*sku[^)]*\\)'
+              )
+          LOOP
+            EXECUTE format(
+              'ALTER TABLE reseller_erp_customer_slabs DROP CONSTRAINT IF EXISTS %I',
+              r.conname
+            );
+          END LOOP;
+        END
+        $drop$;
+    `);
+}
+
+async function ensureCustomerSlabPurityUniqueIndex(query) {
+    await dropLegacyCustomerSlabUniqueRules(query);
+    await query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_customer_slabs_unique_purity
+            ON reseller_erp_customer_slabs (
+                reseller_user_id,
+                customer_id,
+                upper(trim(metal_type)),
+                upper(trim(style_code)),
+                upper(trim(sku)),
+                coalesce(purity, -1::numeric)
+            );
+    `);
+}
+
 async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
     const {
         customerId,
@@ -191,17 +239,33 @@ async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
         );
         return rows[0]?.id;
     }
-    const rows = await query(
-        `INSERT INTO reseller_erp_customer_slabs (
-            reseller_user_id, customer_id, metal_type, style_code, sku, purity,
-            wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
-            metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct,
-            wastage_pct_slab_r, wastage_pct_slab_r1, wastage_pct_slab_w, wastage_pct_slab_f, mc_type, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW())
-         RETURNING id`,
-        [resellerUserId, customerId, metal, style, sku, purityVal, ...fields],
-    );
-    return rows[0]?.id;
+    try {
+        const rows = await query(
+            `INSERT INTO reseller_erp_customer_slabs (
+                reseller_user_id, customer_id, metal_type, style_code, sku, purity,
+                wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
+                metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct,
+                wastage_pct_slab_r, wastage_pct_slab_r1, wastage_pct_slab_w, wastage_pct_slab_f, mc_type, updated_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW())
+             RETURNING id`,
+            [resellerUserId, customerId, metal, style, sku, purityVal, ...fields],
+        );
+        return rows[0]?.id;
+    } catch (e) {
+        if (e.code !== '23505' && !String(e.message || '').includes('unique')) throw e;
+        await ensureCustomerSlabPurityUniqueIndex(query);
+        const rows = await query(
+            `INSERT INTO reseller_erp_customer_slabs (
+                reseller_user_id, customer_id, metal_type, style_code, sku, purity,
+                wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
+                metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct,
+                wastage_pct_slab_r, wastage_pct_slab_r1, wastage_pct_slab_w, wastage_pct_slab_f, mc_type, updated_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW())
+             RETURNING id`,
+            [resellerUserId, customerId, metal, style, sku, purityVal, ...fields],
+        );
+        return rows[0]?.id;
+    }
 }
 
 /**
@@ -209,6 +273,7 @@ async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
  * Style-only rows apply to every SKU under that style (same as manual “select all SKUs”).
  */
 async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts = {}) {
+    await ensureCustomerSlabPurityUniqueIndex(query);
     const defaultCustomerId = parseInt(String(opts.default_customer_id || ''), 10);
     let slabRowsUpserted = 0;
     let excelRowsApplied = 0;
@@ -344,19 +409,7 @@ async function ensureSlabSettingsSchema(pool) {
         ALTER TABLE reseller_erp_customer_slabs ADD COLUMN IF NOT EXISTS wastage_pct_slab_f NUMERIC(12, 4);
     `);
     try {
-        await pool.query(`
-            ALTER TABLE reseller_erp_customer_slabs
-                DROP CONSTRAINT IF EXISTS reseller_erp_customer_slabs_reseller_user_id_customer_id_metal_type_style_code_sku_key;
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_customer_slabs_unique_purity
-                ON reseller_erp_customer_slabs (
-                    reseller_user_id,
-                    customer_id,
-                    upper(trim(metal_type)),
-                    upper(trim(style_code)),
-                    upper(trim(sku)),
-                    coalesce(purity, -1::numeric)
-                );
-        `);
+        await ensureCustomerSlabPurityUniqueIndex((sql, params) => pool.query(sql, params));
     } catch (e) {
         console.warn('customer slabs purity uniqueness:', e.message);
     }
@@ -402,6 +455,7 @@ function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, re
     app.get('/api/reseller/erp/customer-slabs', checkAuth, erpGate, async (req, res) => {
         try {
             const customerId = parseInt(String(req.query.customer_id || ''), 10);
+            const metalFilter = String(req.query.metal_type || '').trim();
             const params = [req.user.id];
             let sql = `
                 SELECT cs.*, c.name AS customer_name, c.mobile AS customer_mobile
@@ -410,9 +464,22 @@ function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, re
                 WHERE cs.reseller_user_id = $1`;
             if (Number.isFinite(customerId) && customerId > 0) {
                 params.push(customerId);
-                sql += ` AND cs.customer_id = $2`;
+                sql += ` AND cs.customer_id = $${params.length}`;
             }
-            sql += ` ORDER BY c.name, cs.metal_type, cs.style_code, cs.sku`;
+            if (metalFilter) {
+                const bucket = metalBucket(metalFilter);
+                if (bucket === 'gold') {
+                    params.push('gold');
+                    sql += ` AND lower(trim(cs.metal_type)) LIKE '%' || $${params.length} || '%'`;
+                } else if (bucket === 'silver') {
+                    params.push('silver');
+                    sql += ` AND lower(trim(cs.metal_type)) LIKE '%' || $${params.length} || '%'`;
+                } else {
+                    params.push(metalFilter);
+                    sql += ` AND upper(trim(cs.metal_type)) = upper(trim($${params.length}))`;
+                }
+            }
+            sql += ` ORDER BY c.name, cs.metal_type, cs.style_code, cs.sku, cs.purity NULLS LAST`;
             const rows = await query(sql, params);
             res.json({ rows: rows.map(mapCustomerSlab) });
         } catch (e) {
@@ -456,43 +523,37 @@ function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, re
                 return res.status(400).json({ error: 'Select a customer' });
             }
             if (!style || !sku) return res.status(400).json({ error: 'Select style and SKU' });
+            await ensureCustomerSlabPurityUniqueIndex(query);
+            const slabId = await upsertCustomerSlabPartial(query, req.user.id, {
+                customerId,
+                metal,
+                style,
+                sku,
+                purity: req.body.purity,
+                rates: {
+                    wastage_pct: req.body.wastage_pct,
+                    mc_rate: req.body.mc_rate,
+                    mc_rate_slab_r: req.body.mc_rate_slab_r,
+                    mc_rate_slab_r1: req.body.mc_rate_slab_r1,
+                    mc_rate_slab_w: req.body.mc_rate_slab_w,
+                    mc_rate_slab_f: req.body.mc_rate_slab_f,
+                    metal_slab_r_pct: req.body.metal_slab_r_pct,
+                    metal_slab_r1_pct: req.body.metal_slab_r1_pct,
+                    metal_slab_w_pct: req.body.metal_slab_w_pct,
+                    metal_slab_f_pct: req.body.metal_slab_f_pct,
+                    wastage_pct_slab_r: req.body.wastage_pct_slab_r,
+                    wastage_pct_slab_r1: req.body.wastage_pct_slab_r1,
+                    wastage_pct_slab_w: req.body.wastage_pct_slab_w,
+                    wastage_pct_slab_f: req.body.wastage_pct_slab_f,
+                    mc_type: req.body.mc_type,
+                },
+            });
             const rows = await query(
-                `INSERT INTO reseller_erp_customer_slabs (
-                    reseller_user_id, customer_id, metal_type, style_code, sku,
-                    wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
-                    metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct, updated_at
-                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
-                 ON CONFLICT (reseller_user_id, customer_id, metal_type, style_code, sku)
-                 DO UPDATE SET
-                    wastage_pct = EXCLUDED.wastage_pct,
-                    mc_rate = EXCLUDED.mc_rate,
-                    mc_rate_slab_r = EXCLUDED.mc_rate_slab_r,
-                    mc_rate_slab_r1 = EXCLUDED.mc_rate_slab_r1,
-                    mc_rate_slab_w = EXCLUDED.mc_rate_slab_w,
-                    mc_rate_slab_f = EXCLUDED.mc_rate_slab_f,
-                    metal_slab_r_pct = EXCLUDED.metal_slab_r_pct,
-                    metal_slab_r1_pct = EXCLUDED.metal_slab_r1_pct,
-                    metal_slab_w_pct = EXCLUDED.metal_slab_w_pct,
-                    metal_slab_f_pct = EXCLUDED.metal_slab_f_pct,
-                    updated_at = NOW()
-                 RETURNING *`,
-                [
-                    req.user.id,
-                    customerId,
-                    metal,
-                    style,
-                    sku,
-                    numOrNull(req.body.wastage_pct),
-                    numOrNull(req.body.mc_rate),
-                    numOrNull(req.body.mc_rate_slab_r),
-                    numOrNull(req.body.mc_rate_slab_r1),
-                    numOrNull(req.body.mc_rate_slab_w),
-                    numOrNull(req.body.mc_rate_slab_f),
-                    numOrNull(req.body.metal_slab_r_pct),
-                    numOrNull(req.body.metal_slab_r1_pct),
-                    numOrNull(req.body.metal_slab_w_pct),
-                    numOrNull(req.body.metal_slab_f_pct),
-                ],
+                `SELECT cs.*, c.name AS customer_name, c.mobile AS customer_mobile
+                 FROM reseller_erp_customer_slabs cs
+                 LEFT JOIN reseller_erp_customers c ON c.id = cs.customer_id
+                 WHERE cs.id = $1 AND cs.reseller_user_id = $2`,
+                [slabId, req.user.id],
             );
             res.json({ row: mapCustomerSlab(rows[0]) });
         } catch (e) {

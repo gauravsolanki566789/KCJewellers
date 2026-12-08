@@ -3274,18 +3274,25 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                   .startsWith('GOLD') ? (
                   <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                     Purity %
-                    <select
-                      className={`${erpInputCls} mt-1`}
-                      value={pvForm.metal_pct}
-                      onChange={(e) => setPvForm({ ...pvForm, metal_pct: e.target.value })}
-                    >
-                      <option value="">Select purity…</option>
-                      {(pvPurityOptions.length ? pvPurityOptions : ['91.7', '75', '37.5']).map((p) => (
-                        <option key={p} value={p}>
-                          {p}%
-                        </option>
-                      ))}
-                    </select>
+                    <div className="mt-1">
+                      <ErpBillingSuggestField
+                        value={pvForm.metal_pct}
+                        placeholder="91.7 / 75 / 37.5…"
+                        options={pvPurityOptions.length ? pvPurityOptions : ['91.7', '75', '37.5']}
+                        emptyText="Type or pick purity"
+                        inputClassName={erpInputCls}
+                        onChange={(v) => setPvForm({ ...pvForm, metal_pct: v })}
+                        onCommit={(v) => {
+                          const metal_pct = v.replace(/[^\d.]/g, '')
+                          const autoWt = fineGmFromGrossPct(pvForm.gross_wt_gm, metal_pct)
+                          setPvForm({
+                            ...pvForm,
+                            metal_pct,
+                            weight_gm: autoWt || pvForm.weight_gm,
+                          })
+                        }}
+                      />
+                    </div>
                   </label>
                 ) : null}
                 {pvExtraLines.map((line) => (
@@ -3372,33 +3379,38 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       {String(pvForm.metal_type || '')
                         .toUpperCase()
                         .startsWith('GOLD') ? (
-                        <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                        <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2 lg:col-span-1">
                           Purity %
-                          <select
-                            className={`${erpInputCls} mt-1`}
-                            value={line.metal_pct}
-                            onChange={(e) => {
-                              const metal_pct = e.target.value
-                              const autoWt = fineGmFromGrossPct(line.gross_wt_gm, metal_pct)
-                              setPvExtraLines((rows) =>
-                                rows.map((r) =>
-                                  r.id === line.id
-                                    ? { ...r, metal_pct, weight_gm: autoWt || r.weight_gm }
-                                    : r,
-                                ),
-                              )
-                            }}
-                          >
-                            <option value="">Select purity…</option>
-                            {(pvPurityOptionsForSku(line.sku).length
-                              ? pvPurityOptionsForSku(line.sku)
-                              : ['91.7', '75', '37.5']
-                            ).map((p) => (
-                              <option key={p} value={p}>
-                                {p}%
-                              </option>
-                            ))}
-                          </select>
+                          <div className="mt-1">
+                            <ErpBillingSuggestField
+                              value={line.metal_pct}
+                              placeholder="91.7 / 75 / 37.5…"
+                              options={
+                                pvPurityOptionsForSku(line.sku).length
+                                  ? pvPurityOptionsForSku(line.sku)
+                                  : ['91.7', '75', '37.5']
+                              }
+                              emptyText="Type or pick purity"
+                              inputClassName={erpInputCls}
+                              onChange={(v) => {
+                                const metal_pct = v
+                                setPvExtraLines((rows) =>
+                                  rows.map((r) => (r.id === line.id ? { ...r, metal_pct } : r)),
+                                )
+                              }}
+                              onCommit={(v) => {
+                                const metal_pct = v.replace(/[^\d.]/g, '')
+                                const autoWt = fineGmFromGrossPct(line.gross_wt_gm, metal_pct)
+                                setPvExtraLines((rows) =>
+                                  rows.map((r) =>
+                                    r.id === line.id
+                                      ? { ...r, metal_pct, weight_gm: autoWt || r.weight_gm }
+                                      : r,
+                                  ),
+                                )
+                              }}
+                            />
+                          </div>
                         </label>
                       ) : (
                         <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">

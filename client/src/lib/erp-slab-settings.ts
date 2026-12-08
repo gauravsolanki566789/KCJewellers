@@ -70,10 +70,20 @@ const MC_FIELD_TO_SLAB: Record<string, ErpRateSlab> = {
   metal_slab_r1_pct: 'R1',
   metal_slab_w_pct: 'W',
   metal_slab_f_pct: 'F',
+  wastage_pct_slab_r: 'R',
+  wastage_pct_slab_r1: 'R1',
+  wastage_pct_slab_w: 'W',
+  wastage_pct_slab_f: 'F',
 }
 
 export function isSlabRelatedFieldKey(fieldKey: string): boolean {
-  return fieldKey in MC_FIELD_TO_SLAB || fieldKey === 'wastage_pct' || fieldKey === 'mc_rate'
+  return (
+    fieldKey in MC_FIELD_TO_SLAB ||
+    fieldKey === 'wastage_pct' ||
+    fieldKey === 'mc_rate' ||
+    fieldKey === 'mc_type' ||
+    fieldKey === 'purity'
+  )
 }
 
 export function slabRelatedFieldLabel(fieldKey: string, labels?: Record<string, string> | null): string {
@@ -81,9 +91,12 @@ export function slabRelatedFieldLabel(fieldKey: string, labels?: Record<string, 
   if (!slab) {
     if (fieldKey === 'wastage_pct') return 'Wast %'
     if (fieldKey === 'mc_rate') return 'MC'
+    if (fieldKey === 'mc_type') return 'MC type'
+    if (fieldKey === 'purity') return 'Purity %'
     return fieldKey
   }
   const name = slabLabel(slab, labels)
+  if (fieldKey.startsWith('wastage_pct_slab_')) return `Wast % ${name}`
   if (fieldKey.startsWith('metal_')) return `Met ${name}%`
   return `MC ${name}`
 }

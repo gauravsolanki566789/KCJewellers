@@ -30,7 +30,12 @@ import {
   readCustomerSlabsExcelFile,
 } from '@/lib/customer-slabs-excel-import'
 
-type DesignSku = { sku: string; product_name?: string | null; metal_type?: string | null }
+type DesignSku = {
+  sku: string
+  product_name?: string | null
+  metal_type?: string | null
+  purity?: number | null
+}
 type DesignStyle = {
   style_code: string
   style_name?: string | null
@@ -50,6 +55,24 @@ const RATE_KEYS = [
   'metal_slab_w_pct',
   'metal_slab_f_pct',
 ] as const
+
+const WASTAGE_SLAB_KEYS = [
+  'wastage_pct_slab_r',
+  'wastage_pct_slab_r1',
+  'wastage_pct_slab_w',
+  'wastage_pct_slab_f',
+] as const
+
+const FORM_FIELD_KEYS = [...RATE_KEYS, ...WASTAGE_SLAB_KEYS] as const
+
+function slabFieldEnabled(key: (typeof FORM_FIELD_KEYS)[number], enabled: Record<ErpRateSlab, boolean>): boolean {
+  if (key === 'wastage_pct' || key === 'mc_rate') return true
+  if (key === 'mc_rate_slab_r' || key === 'metal_slab_r_pct' || key === 'wastage_pct_slab_r') return enabled.R
+  if (key === 'mc_rate_slab_r1' || key === 'metal_slab_r1_pct' || key === 'wastage_pct_slab_r1') return enabled.R1
+  if (key === 'mc_rate_slab_w' || key === 'metal_slab_w_pct' || key === 'wastage_pct_slab_w') return enabled.W
+  if (key === 'mc_rate_slab_f' || key === 'metal_slab_f_pct' || key === 'wastage_pct_slab_f') return enabled.F
+  return true
+}
 
 function designMetalBucket(raw: string | null | undefined): 'gold' | 'silver' | null {
   const m = String(raw || '').trim().toLowerCase()
@@ -82,7 +105,7 @@ function styleMatchesMetal(style: DesignStyle, want: string): boolean {
   return skus.some((sk) => metalMatch(sk.metal_type, want))
 }
 
-function emptyRates(): Record<(typeof RATE_KEYS)[number], string> {
+function emptyRates(): Record<(typeof FORM_FIELD_KEYS)[number], string> {
   return {
     wastage_pct: '',
     mc_rate: '',
@@ -94,6 +117,10 @@ function emptyRates(): Record<(typeof RATE_KEYS)[number], string> {
     metal_slab_r1_pct: '',
     metal_slab_w_pct: '',
     metal_slab_f_pct: '',
+    wastage_pct_slab_r: '',
+    wastage_pct_slab_r1: '',
+    wastage_pct_slab_w: '',
+    wastage_pct_slab_f: '',
   }
 }
 
@@ -125,6 +152,8 @@ export function ErpSlabsWorkspace() {
   const [styleCode, setStyleCode] = useState('')
   const [selectedSkus, setSelectedSkus] = useState<string[]>([])
   const [rates, setRates] = useState(emptyRates)
+  const [slabPurity, setSlabPurity] = useState('')
+  const [mcType, setMcType] = useState('')
   const [custBusy, setCustBusy] = useState(false)
   const [excelBusy, setExcelBusy] = useState(false)
   const [excelMsg, setExcelMsg] = useState('')
@@ -164,10 +193,10 @@ export function ErpSlabsWorkspace() {
     return () => clearTimeout(t)
   }, [customerQ, loadCustomers])
 
-  const loadCustomerSlabs = useCallback(async (customerId: number) => {
+  const loadCustomerSlabs = useCallback(async (customerId: number, metal?: string) => {
     try {
       const res = await axios.get<{ rows: CustomerSlabRow[] }>('/api/reseller/erp/customer-slabs', {
-        params: { customer_id: customerId },
+        params: { customer_id: customerId, metal_type: metal || undefined },
       })
       setSavedRows(res.data.rows || [])
     } catch {
@@ -183,9 +212,32 @@ export function ErpSlabsWorkspace() {
   const styleRow = stylesForMetal.find(
     (s) => s.style_code.trim().toUpperCase() === styleCode.trim().toUpperCase(),
   )
-  const skuOptions = (styleRow?.skus || [])
-    .filter((sk) => metalMatch(sk.metal_type, metalType))
-    .map((sk) => sk.sku)
+  const skuOptions = useMemo(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const sk of styleRow?.skus || []) {
+      if (!metalMatch(sk.metal_type || styleRow?.metal_type, metalType)) continue
+      const code = String(sk.sku || '').trim()
+      if (!code) continue
+      const key = code.toUpperCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(code)
+    }
+    return out
+  }, [styleRow, metalType])
+
+  const isGoldMetal = wantMetalBucket(metalType) === 'gold'
+
+  const purityOptions = useMemo(() => {
+    if (!isGoldMetal || !styleRow) return []
+    const set = new Set<string>()
+    for (const sk of styleRow.skus || []) {
+      if (!metalMatch(sk.metal_type || styleRow.metal_type, metalType)) continue
+      if (sk.purity != null && Number.isFinite(Number(sk.purity))) set.add(String(sk.purity))
+    }
+    return [...set].sort((a, b) => Number(b) - Number(a))
+  }, [styleRow, metalType, isGoldMetal])
 
   useEffect(() => {
     if (!styleRow) {
@@ -195,6 +247,14 @@ export function ErpSlabsWorkspace() {
     setSelectedSkus(skuOptions)
     // Selecting a style selects every SKU under it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [styleCode, metalType])
+
+  useEffect(() => {
+    if (selectedCustomer) void loadCustomerSlabs(selectedCustomer.id, metalType)
+  }, [metalType, selectedCustomer, loadCustomerSlabs])
+
+  useEffect(() => {
+    setSlabPurity('')
   }, [styleCode, metalType])
 
   const saveShopSlabs = async () => {
@@ -221,7 +281,7 @@ export function ErpSlabsWorkspace() {
     setSelectedCustomer(c)
     setCustomerQ('')
     setCustomerPickIdx(-1)
-    void loadCustomerSlabs(c.id)
+    void loadCustomerSlabs(c.id, metalType)
   }
 
   const saveCustomerSlabs = async () => {
@@ -233,12 +293,18 @@ export function ErpSlabsWorkspace() {
       alert('Choose a style and at least one SKU')
       return
     }
+    if (isGoldMetal && !String(slabPurity).trim() && purityOptions.length) {
+      alert('Choose purity % for gold slabs (91.7 / 75 / 37.5)')
+      return
+    }
     setCustBusy(true)
     try {
       const payload = {
         customer_id: selectedCustomer.id,
         metal_type: metalType,
         style_code: styleCode.trim(),
+        purity: isGoldMetal ? numOrUndef(slabPurity) : undefined,
+        mc_type: mcType.trim() || undefined,
         wastage_pct: numOrUndef(rates.wastage_pct),
         mc_rate: numOrUndef(rates.mc_rate),
         mc_rate_slab_r: numOrUndef(rates.mc_rate_slab_r),
@@ -249,11 +315,15 @@ export function ErpSlabsWorkspace() {
         metal_slab_r1_pct: numOrUndef(rates.metal_slab_r1_pct),
         metal_slab_w_pct: numOrUndef(rates.metal_slab_w_pct),
         metal_slab_f_pct: numOrUndef(rates.metal_slab_f_pct),
+        wastage_pct_slab_r: numOrUndef(rates.wastage_pct_slab_r),
+        wastage_pct_slab_r1: numOrUndef(rates.wastage_pct_slab_r1),
+        wastage_pct_slab_w: numOrUndef(rates.wastage_pct_slab_w),
+        wastage_pct_slab_f: numOrUndef(rates.wastage_pct_slab_f),
       }
       for (const sku of selectedSkus) {
         await axios.put('/api/reseller/erp/customer-slabs', { ...payload, sku })
       }
-      await loadCustomerSlabs(selectedCustomer.id)
+      await loadCustomerSlabs(selectedCustomer.id, metalType)
       appAlert('Customer slab rates saved. They apply in Scan & bill when this customer is chosen.', 'success')
     } catch (e) {
       alert(erpErr(e))
@@ -289,12 +359,14 @@ export function ErpSlabsWorkspace() {
       const miss = res.data.customersMissing?.length
         ? ` Unknown customer(s): ${res.data.customersMissing.slice(0, 5).join(', ')}.`
         : ''
-      setExcelMsg(
-        `Excel: ${rows.length} style row(s) — ${res.data.slabRowsUpserted} SKU rate(s) saved, ${res.data.skipped + parseSkipped} skipped.${miss}`,
-      )
-      if (selectedCustomer) await loadCustomerSlabs(selectedCustomer.id)
+      const okMsg = `Excel: ${rows.length} style row(s) — ${res.data.slabRowsUpserted} SKU rate(s) saved, ${res.data.skipped + parseSkipped} skipped.${miss}`
+      setExcelMsg(okMsg)
+      appAlert(okMsg, 'success')
+      if (selectedCustomer) await loadCustomerSlabs(selectedCustomer.id, metalType)
     } catch (e) {
-      setExcelMsg(erpErr(e))
+      const msg = erpErr(e)
+      setExcelMsg(msg)
+      appAlert(msg, 'error')
     } finally {
       setExcelBusy(false)
       if (excelInputRef.current) excelInputRef.current.value = ''
@@ -397,7 +469,9 @@ export function ErpSlabsWorkspace() {
           </button>
         </div>
         {excelMsg ? (
-          <p className="text-xs text-[#1a1814] whitespace-pre-wrap">{excelMsg}</p>
+          <p className="rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)] px-3 py-2 text-xs text-[#1a1814] whitespace-pre-wrap">
+            {excelMsg}
+          </p>
         ) : null}
 
         <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
@@ -477,6 +551,7 @@ export function ErpSlabsWorkspace() {
                 setMetalType(e.target.value)
                 setStyleCode('')
                 setSelectedSkus([])
+                setSlabPurity('')
               }}
             >
               {DESIGN_METAL_TYPE_OPTIONS.map((m) => (
@@ -499,6 +574,37 @@ export function ErpSlabsWorkspace() {
                 onCommit={(v) => setStyleCode(v)}
               />
             </div>
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {isGoldMetal ? (
+            <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+              Purity %
+              <div className="mt-1">
+                <ErpBillingSuggestField
+                  value={slabPurity}
+                  placeholder="91.7 / 75 / 37.5…"
+                  options={
+                    purityOptions.length ? purityOptions : ['91.7', '75', '37.5']
+                  }
+                  emptyText="Enter purity or pick from list"
+                  inputClassName={erpInputCls}
+                  onChange={setSlabPurity}
+                  onCommit={(v) => setSlabPurity(v.replace(/[^\d.]/g, ''))}
+                />
+              </div>
+            </label>
+          ) : null}
+          <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+            MC type{' '}
+            <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">optional</span>
+            <input
+              className={`${erpInputCls} mt-1`}
+              value={mcType}
+              onChange={(e) => setMcType(e.target.value.slice(0, 32))}
+              placeholder="MC/GM, MC/PC…"
+            />
           </label>
         </div>
 
@@ -542,13 +648,7 @@ export function ErpSlabsWorkspace() {
         ) : null}
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {RATE_KEYS.filter((key) => {
-            if (key === 'mc_rate_slab_r' || key === 'metal_slab_r_pct') return enabled.R
-            if (key === 'mc_rate_slab_r1' || key === 'metal_slab_r1_pct') return enabled.R1
-            if (key === 'mc_rate_slab_w' || key === 'metal_slab_w_pct') return enabled.W
-            if (key === 'mc_rate_slab_f' || key === 'metal_slab_f_pct') return enabled.F
-            return true
-          }).map((key) => (
+          {FORM_FIELD_KEYS.filter((key) => slabFieldEnabled(key, enabled)).map((key) => (
             <label key={key} className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
               {slabRelatedFieldLabel(key, labels)}
               <input
@@ -574,13 +674,9 @@ export function ErpSlabsWorkspace() {
                   <th className="whitespace-nowrap px-3 py-2.5">Style</th>
                   <th className="whitespace-nowrap px-3 py-2.5">SKU</th>
                   <th className="whitespace-nowrap px-3 py-2.5">Metal</th>
-                  {RATE_KEYS.filter((key) => {
-                    if (key === 'mc_rate_slab_r' || key === 'metal_slab_r_pct') return enabled.R
-                    if (key === 'mc_rate_slab_r1' || key === 'metal_slab_r1_pct') return enabled.R1
-                    if (key === 'mc_rate_slab_w' || key === 'metal_slab_w_pct') return enabled.W
-                    if (key === 'mc_rate_slab_f' || key === 'metal_slab_f_pct') return enabled.F
-                    return true
-                  }).map((key) => (
+                  <th className="whitespace-nowrap px-3 py-2.5">Purity</th>
+                  <th className="whitespace-nowrap px-3 py-2.5">MC type</th>
+                  {FORM_FIELD_KEYS.filter((key) => slabFieldEnabled(key, enabled)).map((key) => (
                     <th key={key} className="whitespace-nowrap px-3 py-2.5 text-right">
                       {slabRelatedFieldLabel(key, labels)}
                     </th>
@@ -590,19 +686,22 @@ export function ErpSlabsWorkspace() {
               </thead>
               <tbody>
                 {savedRows.map((row) => (
-                  <tr key={`${row.style_code}-${row.sku}-${row.id}`} className="border-t border-[var(--color-slate-700,#e8e4df)]/60">
+                  <tr
+                    key={`${row.style_code}-${row.sku}-${row.purity ?? 'x'}-${row.id}`}
+                    className="border-t border-[var(--color-slate-700,#e8e4df)]/60"
+                  >
                     <td className="whitespace-nowrap px-3 py-2.5 font-medium text-[var(--color-jewelry-black,#1a1814)]">
                       {row.style_code}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5">{row.sku}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-[var(--color-jewelry-black,#1a1814)]">
+                      {row.sku}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-2.5">{row.metal_type}</td>
-                    {RATE_KEYS.filter((key) => {
-                      if (key === 'mc_rate_slab_r' || key === 'metal_slab_r_pct') return enabled.R
-                      if (key === 'mc_rate_slab_r1' || key === 'metal_slab_r1_pct') return enabled.R1
-                      if (key === 'mc_rate_slab_w' || key === 'metal_slab_w_pct') return enabled.W
-                      if (key === 'mc_rate_slab_f' || key === 'metal_slab_f_pct') return enabled.F
-                      return true
-                    }).map((key) => (
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+                      {row.purity != null ? row.purity : '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5">{row.mc_type || '—'}</td>
+                    {FORM_FIELD_KEYS.filter((key) => slabFieldEnabled(key, enabled)).map((key) => (
                       <td key={key} className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
                         {formatSlabRateValue(row[key])}
                       </td>
