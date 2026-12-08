@@ -8,6 +8,76 @@ function normKey(v) {
         .toUpperCase();
 }
 
+/** Drop style+SKU uniques that omit purity (incl. uq_reseller_erp_design_skus_style_upper on prod). */
+async function dropLegacyDesignSkuUniqueRules(query) {
+    await query(`
+        ALTER TABLE reseller_erp_design_skus
+            DROP CONSTRAINT IF EXISTS reseller_erp_design_skus_reseller_user_id_style_id_sku_key;
+        ALTER TABLE reseller_erp_design_skus
+            DROP CONSTRAINT IF EXISTS uq_reseller_erp_design_skus_style_upper;
+        DROP INDEX IF EXISTS uq_reseller_erp_design_skus_style_upper;
+        DROP INDEX IF EXISTS idx_reseller_erp_design_skus_ci;
+        DROP INDEX IF EXISTS idx_reseller_erp_design_skus_style_sku_ci;
+    `);
+    await query(`
+        DO $drop$
+        DECLARE r record;
+        BEGIN
+          FOR r IN
+            SELECT indexname
+            FROM pg_indexes
+            WHERE schemaname = ANY (current_schemas(false))
+              AND tablename = 'reseller_erp_design_skus'
+              AND indexname NOT LIKE '%pkey'
+              AND indexname <> 'idx_erp_design_skus_style_sku_purity'
+              AND (
+                indexname = 'uq_reseller_erp_design_skus_style_upper'
+                OR indexname ILIKE '%style%upper%'
+                OR indexname ILIKE '%\\_ci' ESCAPE '\\'
+                OR indexname ILIKE '%\\_ci\\_%' ESCAPE '\\'
+                OR indexname LIKE 'reseller_erp_design_skus_reseller_user_id_style_id_sku%'
+              )
+          LOOP
+            EXECUTE format('DROP INDEX IF EXISTS %I', r.indexname);
+          END LOOP;
+
+          FOR r IN
+            SELECT c.conname
+            FROM pg_constraint c
+            JOIN pg_class t ON t.oid = c.conrelid
+            WHERE t.relname = 'reseller_erp_design_skus'
+              AND c.contype = 'u'
+              AND pg_get_constraintdef(c.oid) NOT ILIKE '%purity%'
+              AND (
+                c.conname = 'uq_reseller_erp_design_skus_style_upper'
+                OR c.conname ILIKE '%style%upper%'
+                OR pg_get_constraintdef(c.oid) ILIKE '%upper(trim(sku))%'
+                OR pg_get_constraintdef(c.oid) ~* 'unique\\s*\\([^)]*style_id[^)]*sku[^)]*\\)'
+              )
+          LOOP
+            EXECUTE format(
+              'ALTER TABLE reseller_erp_design_skus DROP CONSTRAINT IF EXISTS %I',
+              r.conname
+            );
+          END LOOP;
+        END
+        $drop$;
+    `);
+}
+
+async function ensureDesignSkuPurityUniqueIndex(query) {
+    await dropLegacyDesignSkuUniqueRules(query);
+    await query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_design_skus_style_sku_purity
+            ON reseller_erp_design_skus (
+                reseller_user_id,
+                style_id,
+                upper(trim(sku)),
+                coalesce(purity, -1::numeric)
+            );
+    `);
+}
+
 async function ensureDesignMasterSchema(pool) {
     await pool.query(`
         CREATE TABLE IF NOT EXISTS reseller_erp_design_styles (
@@ -72,8 +142,6 @@ async function ensureDesignMasterSchema(pool) {
     `);
     try {
         await pool.query(`
-            DROP INDEX IF EXISTS idx_reseller_erp_design_skus_ci;
-            DROP INDEX IF EXISTS idx_reseller_erp_design_skus_style_sku_ci;
             ALTER TABLE reseller_erp_design_styles
                 DROP CONSTRAINT IF EXISTS reseller_erp_design_styles_reseller_user_id_style_code_key;
             CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_design_styles_reseller_code_metal
@@ -88,16 +156,8 @@ async function ensureDesignMasterSchema(pool) {
                         END
                     )
                 );
-            ALTER TABLE reseller_erp_design_skus
-                DROP CONSTRAINT IF EXISTS reseller_erp_design_skus_reseller_user_id_style_id_sku_key;
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_design_skus_style_sku_purity
-                ON reseller_erp_design_skus (
-                    reseller_user_id,
-                    style_id,
-                    upper(trim(sku)),
-                    coalesce(purity, -1::numeric)
-                );
         `);
+        await ensureDesignSkuPurityUniqueIndex((sql, params) => pool.query(sql, params));
     } catch (e) {
         console.warn('design master purity uniqueness:', e.message);
     }
@@ -1048,21 +1108,8 @@ function normalizeImportRow(raw) {
  * Sets product_names to a single catalogue entry when product_name is provided.
  */
 async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {}) {
-    // Ensure multi-purity uniqueness is active before bulk insert (drops legacy style+sku unique).
     try {
-        await query(`
-            DROP INDEX IF EXISTS idx_reseller_erp_design_skus_ci;
-            DROP INDEX IF EXISTS idx_reseller_erp_design_skus_style_sku_ci;
-            ALTER TABLE reseller_erp_design_skus
-                DROP CONSTRAINT IF EXISTS reseller_erp_design_skus_reseller_user_id_style_id_sku_key;
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_design_skus_style_sku_purity
-                ON reseller_erp_design_skus (
-                    reseller_user_id,
-                    style_id,
-                    upper(trim(sku)),
-                    coalesce(purity, -1::numeric)
-                );
-        `);
+        await ensureDesignSkuPurityUniqueIndex(query);
     } catch (e) {
         console.warn('design master import uniqueness prep:', e.message);
     }
@@ -1163,22 +1210,22 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
             } catch (insErr) {
                 const msg = String(insErr.message || '');
                 if (insErr.code !== '23505' && !msg.includes('unique')) throw insErr;
-                // Drop legacy style+sku unique (blocks 91.7/75/37.5 variants) and retry once.
                 try {
-                    await query(`DROP INDEX IF EXISTS idx_reseller_erp_design_skus_ci`);
-                    await query(`DROP INDEX IF EXISTS idx_reseller_erp_design_skus_style_sku_ci`);
-                    await query(`
-                        ALTER TABLE reseller_erp_design_skus
-                            DROP CONSTRAINT IF EXISTS reseller_erp_design_skus_reseller_user_id_style_id_sku_key
-                    `);
-                    await query(`
-                        CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_design_skus_style_sku_purity
-                            ON reseller_erp_design_skus (
-                                reseller_user_id, style_id, upper(trim(sku)), coalesce(purity, -1::numeric)
-                            )
-                    `);
+                    await ensureDesignSkuPurityUniqueIndex(query);
                 } catch {
                     /* continue to retry */
+                }
+                const dup = await query(
+                    `SELECT id FROM reseller_erp_design_skus
+                     WHERE reseller_user_id = $1 AND style_id = $2 AND upper(trim(sku)) = upper(trim($3))
+                       AND coalesce(purity, -1) = coalesce($4::numeric, -1)`,
+                    [resellerUserId, styleId, sku, rowPurity],
+                );
+                if (dup.length) {
+                    designSkuId = dup[0].id;
+                    skusUpdated += 1;
+                    stockPiecesUpdated += await propagateDesignSkuToStock(query, resellerUserId, designSkuId);
+                    continue;
                 }
                 const retry = await query(
                     `INSERT INTO reseller_erp_design_skus (
