@@ -71,6 +71,44 @@ function pvAllowedSkuSet(pv) {
     return set;
 }
 
+const PV_SKU_WEIGHT_EPSILON_GM = 0.0001;
+
+function roundStockGm(n) {
+    if (!Number.isFinite(n)) return 0;
+    return Math.round(n * 10000) / 10000;
+}
+
+function pvSkuWeightLimitGmMap(pv) {
+    const m = new Map();
+    if (!pv) return m;
+    for (const l of parsePvLinesJson(pv)) {
+        const k = String(l.sku || '').trim().toUpperCase();
+        const w = roundStockGm(Number(l.weight_gm));
+        if (k && w > 0) m.set(k, w);
+    }
+    const topSku = String(pv.sku || '').trim().toUpperCase();
+    const topWt = roundStockGm(Number(pv.weight_gm || 0));
+    if (topSku && topWt > 0 && !m.has(topSku)) m.set(topSku, topWt);
+    return m;
+}
+
+async function sumBatchSkuWeightsGm(query, resellerUserId, batchId) {
+    const rows = await query(
+        `SELECT UPPER(TRIM(sku)) AS sku_key, COALESCE(SUM(avg_weight), 0)::float8 AS sum_gm
+         FROM reseller_erp_stock_pieces
+         WHERE reseller_user_id = $1 AND stock_batch_id = $2::uuid
+           AND sku IS NOT NULL AND TRIM(sku) <> ''
+         GROUP BY UPPER(TRIM(sku))`,
+        [resellerUserId, batchId],
+    );
+    const m = new Map();
+    for (const r of rows) {
+        const k = String(r.sku_key || '').trim();
+        if (k) m.set(k, roundStockGm(Number(r.sum_gm)));
+    }
+    return m;
+}
+
 function fillPieceFromPvDesign(piece, pv) {
     if (!piece || !pv) return piece;
     const pieceSku = String(piece.sku || '').trim().toUpperCase();
@@ -2102,6 +2140,12 @@ function registerStockPieceRoutes(app, deps) {
             const duplicateInFile = [];
             const rejectedRows = [];
             const allowedSkus = pvAllowedSkuSet(pvDesign);
+            const skuWeightLimits = pvSkuWeightLimitGmMap(pvDesign);
+            let existingSkuGm = new Map();
+            let fileSkuRunningGm = new Map();
+            if (appendBatchId && skuWeightLimits.size > 0) {
+                existingSkuGm = await sumBatchSkuWeightsGm(query, req.user.id, appendBatchId);
+            }
             const barcodeSettings = await loadStockBarcodeSettings(query, req.user.id);
             let runningTagSet = new Set();
             try {
@@ -2129,6 +2173,34 @@ function registerStockPieceRoutes(app, deps) {
                             reason: `SKU not on this PV (allowed: ${[...allowedSkus].join(', ')})`,
                         });
                         continue;
+                    }
+                }
+                const pieceWt = roundStockGm(Number(p.avg_weight) || 0);
+                if (!pieceWt || pieceWt <= 0) {
+                    rejectedRows.push({
+                        sku: p.sku,
+                        weight_gm: p.avg_weight,
+                        reason: 'Invalid or missing weight',
+                    });
+                    continue;
+                }
+                if (skuKey && skuWeightLimits.size > 0) {
+                    const limit = skuWeightLimits.get(skuKey);
+                    if (limit != null) {
+                        const base = existingSkuGm.get(skuKey) || 0;
+                        const prior = fileSkuRunningGm.get(skuKey) || 0;
+                        const totalAfter = roundStockGm(base + prior + pieceWt);
+                        if (totalAfter - limit > PV_SKU_WEIGHT_EPSILON_GM) {
+                            rejectedRows.push({
+                                sku: p.sku,
+                                weight_gm: pieceWt,
+                                reason:
+                                    `${skuKey}: ${totalAfter}g exceeds PV max ${limit}g` +
+                                    (base > 0 ? ` (already ${base}g in batch)` : ''),
+                            });
+                            continue;
+                        }
+                        fileSkuRunningGm.set(skuKey, roundStockGm(prior + pieceWt));
                     }
                 }
                 fillPieceFromPvDesign(p, pvDesign);
@@ -2172,7 +2244,7 @@ function registerStockPieceRoutes(app, deps) {
                     return res.status(400).json({
                         error:
                             `No rows accepted for this PV. ${rejectedRows.length} row(s) rejected — ` +
-                            `only PV SKUs (${[...allowedSkus].join(', ') || 'none'}) are allowed.`,
+                            `match PV SKUs and per-SKU weights (${[...allowedSkus].join(', ') || 'none'}).`,
                         rejected_rows: rejectedRows.slice(0, 100),
                         allowed_skus: [...allowedSkus],
                     });

@@ -116,3 +116,106 @@ export function pvAllowedSkuSet(pv: {
   if (top) set.add(top)
   return set
 }
+
+/** Max overshoot allowed vs PV line weight (grams). */
+export const PV_SKU_WEIGHT_EPSILON_GM = 0.0001
+
+export function roundStockGm(n: number): number {
+  if (!Number.isFinite(n)) return 0
+  return Math.round(n * 10000) / 10000
+}
+
+export function pvSkuWeightLimitGmMap(
+  pv: ({ sku?: string | null; weight_gm?: number | null; pv_lines?: PvLineLike[] | null } | null) | undefined,
+): Map<string, number> {
+  const m = new Map<string, number>()
+  if (!pv) return m
+  for (const l of pv.pv_lines || []) {
+    const k = String(l.sku || '').trim().toUpperCase()
+    const w = roundStockGm(Number(l.weight_gm))
+    if (k && w > 0) m.set(k, w)
+  }
+  const topSku = String(pv.sku || '').trim().toUpperCase()
+  const topWt = roundStockGm(Number(pv.weight_gm ?? 0))
+  if (topSku && topWt > 0 && !m.has(topSku)) m.set(topSku, topWt)
+  return m
+}
+
+export function parsePreviewWeightGm(weight: string): number {
+  const raw = String(weight || '')
+    .trim()
+    .replace(/,/g, '')
+  const n = Number(raw)
+  return roundStockGm(n)
+}
+
+function formatReasonGm(gm: number): string {
+  const r = roundStockGm(gm)
+  return Number.isInteger(r) ? String(r) : String(r)
+}
+
+export type PvPreviewRowLike = {
+  sku: string
+  weight: string
+  accepted?: boolean
+  reason?: string
+}
+
+/** PV SKU allowlist + per-SKU cumulative weight vs PV line limits (incl. batch already uploaded). */
+export function revalidatePvPreviewRows<T extends PvPreviewRowLike>(
+  rows: T[],
+  pv: PvLabelSource | null | undefined,
+  existingGmBySku: Record<string, number> = {},
+): T[] {
+  const allowed = pvAllowedSkuSet(pv)
+  const limits = pvSkuWeightLimitGmMap(pv)
+  const checkWeight = limits.size > 0
+  const runningInFile: Record<string, number> = {}
+
+  return rows.map((row) => {
+    const skuKey = String(row.sku || '').trim().toUpperCase()
+    const wt = parsePreviewWeightGm(row.weight)
+
+    if (allowed.size > 0) {
+      if (!skuKey) {
+        return { ...row, accepted: false, reason: 'Missing SKU' }
+      }
+      if (!allowed.has(skuKey)) {
+        return {
+          ...row,
+          accepted: false,
+          reason: `Not on PV (allowed: ${[...allowed].join(', ')})`,
+        }
+      }
+    }
+
+    if (!Number.isFinite(wt) || wt <= 0) {
+      return { ...row, accepted: false, reason: 'Invalid or missing weight' }
+    }
+
+    if (checkWeight && skuKey) {
+      const limit = limits.get(skuKey)
+      if (limit != null) {
+        const base = roundStockGm(existingGmBySku[skuKey] || 0)
+        const prior = roundStockGm(runningInFile[skuKey] || 0)
+        const totalAfter = roundStockGm(base + prior + wt)
+        if (totalAfter - limit > PV_SKU_WEIGHT_EPSILON_GM) {
+          const extra =
+            base > 0
+              ? ` (already ${formatReasonGm(base)}g in batch + ${formatReasonGm(prior + wt)}g in file)`
+              : prior > 0
+                ? ` (${formatReasonGm(prior + wt)}g in file)`
+                : ''
+          return {
+            ...row,
+            accepted: false,
+            reason: `${skuKey}: ${formatReasonGm(totalAfter)}g exceeds PV max ${formatReasonGm(limit)}g${extra}`,
+          }
+        }
+        runningInFile[skuKey] = roundStockGm(prior + wt)
+      }
+    }
+
+    return { ...row, accepted: true, reason: 'OK — matches PV' }
+  })
+}

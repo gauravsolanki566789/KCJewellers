@@ -20,7 +20,12 @@ import { useErpOperator } from '@/context/ErpOperatorContext'
 import { appAlert, appConfirm } from '@/lib/app-notice'
 import { formatPvGrams, formatPvWeightGrams } from '@/lib/erp-pv-weight'
 import { formatPvCategoryLabel } from '@/lib/erp-pv-category'
-import { formatPvDisplaySummary, pvAllowedSkuSet } from '@/lib/erp-pv-label'
+import {
+  formatPvDisplaySummary,
+  pvAllowedSkuSet,
+  revalidatePvPreviewRows,
+  roundStockGm,
+} from '@/lib/erp-pv-label'
 
 type PvLine = {
   sku?: string | null
@@ -308,34 +313,34 @@ export function ErpProductsWorkspace() {
   const pickExcelPurity = (row: Record<string, unknown>) =>
     String(row.Purity || row.purity || '').trim()
 
+  const existingSkuGmInBatch = useCallback((): Record<string, number> => {
+    const m: Record<string, number> = {}
+    for (const p of pieces) {
+      const k = String(p.sku || '')
+        .trim()
+        .toUpperCase()
+      if (!k) continue
+      m[k] = roundStockGm((m[k] || 0) + (Number(p.avg_weight) || 0))
+    }
+    return m
+  }, [pieces])
+
   const buildPvPreviewRows = (rawRows: Record<string, unknown>[], pv: ActivePv | null): ExcelPreviewRow[] => {
-    const allowed = pvAllowedSkuSet(pv)
-    return rawRows.map((raw, i) => {
-      const sku = pickExcelSku(raw)
-      const skuKey = sku.toUpperCase()
-      let accepted = true
-      let reason = 'OK — matches PV'
-      if (allowed.size > 0) {
-        if (!skuKey) {
-          accepted = false
-          reason = 'Missing SKU'
-        } else if (!allowed.has(skuKey)) {
-          accepted = false
-          reason = `Not on PV (allowed: ${[...allowed].join(', ')})`
-        }
-      }
-      return {
-        id: `r${i}`,
-        sku,
-        weight: pickExcelWeight(raw),
-        metal: pickExcelMetal(raw),
-        purity: pickExcelPurity(raw),
-        accepted,
-        reason,
-        raw,
-      }
-    })
+    const base = rawRows.map((raw, i) => ({
+      id: `r${i}`,
+      sku: pickExcelSku(raw),
+      weight: pickExcelWeight(raw),
+      metal: pickExcelMetal(raw),
+      purity: pickExcelPurity(raw),
+      accepted: true,
+      reason: 'OK — matches PV',
+      raw,
+    }))
+    return revalidatePvPreviewRows(base, pv, existingSkuGmInBatch())
   }
+
+  const syncPreviewRows = (rows: ExcelPreviewRow[]) =>
+    revalidatePvPreviewRows(rows, activePv, existingSkuGmInBatch())
 
   const uploadRowsToServer = async (
     rows: Record<string, unknown>[],
@@ -374,7 +379,7 @@ export function ErpProductsWorkspace() {
     if (res.data.duplicate_in_file?.length)
       detail += ` · ${res.data.duplicate_in_file.length} duplicate(s) in file`
     if (res.data.rejected_rows?.length)
-      detail += ` · ${res.data.rejected_rows.length} row(s) rejected (SKU not on PV)`
+      detail += ` · ${res.data.rejected_rows.length} row(s) rejected (PV SKU / weight rules)`
     if (res.data.marked_sold) detail += ` · ${res.data.marked_sold} tagged as sold`
     if (res.data.weight_tallied) {
       detail += ' · Weight tallied — stock taken in successfully!'
@@ -384,8 +389,8 @@ export function ErpProductsWorkspace() {
     setMsg(detail)
     if (res.data.rejected_rows?.length) {
       appAlert(
-        `${res.data.rejected_rows.length} row(s) were not uploaded — SKU not on this PV${
-          res.data.allowed_skus?.length ? ` (allowed: ${res.data.allowed_skus.join(', ')})` : ''
+        `${res.data.rejected_rows.length} row(s) were not uploaded — fix SKU / weight to match this PV${
+          res.data.allowed_skus?.length ? ` (SKUs: ${res.data.allowed_skus.join(', ')})` : ''
         }.`,
         'error',
       )
@@ -444,7 +449,7 @@ export function ErpProductsWorkspace() {
     if (!excelPreview || previewBusy) return
     const accepted = excelPreview.rows.filter((r) => r.accepted)
     if (!accepted.length) {
-      appAlert('No accepted rows — fix SKUs to match this PV (green rows) before uploading.', 'error')
+      appAlert('No accepted rows — fix SKU and weight to match this PV before uploading.', 'error')
       return
     }
     setPreviewBusy(true)
@@ -454,6 +459,13 @@ export function ErpProductsWorkspace() {
         if (r.sku) {
           next.SKU = r.sku
           next.sku = r.sku
+        }
+        const w = String(r.weight || '').trim()
+        if (w) {
+          next.AvgWeight = w
+          next.avg_weight = w
+          next.Gross = w
+          next.gross_weight = w
         }
         return next
       })
@@ -945,8 +957,7 @@ export function ErpProductsWorkspace() {
               <div className="border-b border-[var(--color-slate-700,#e8e4df)] px-4 py-3">
                 <p className="text-sm font-semibold text-[#1a1814]">PV upload preview</p>
                 <p className="mt-0.5 text-xs text-[#1a1814]/70">
-                  Green = SKU on this PV (will upload). Red = not on PV (fix SKU here or it will be skipped).
-                  {activePv ? ` Allowed: ${[...pvAllowedSkuSet(activePv)].join(', ')}` : ''}
+                  Edit SKU or weight, then upload accepted rows only.
                 </p>
               </div>
               <div className="max-h-[55vh] overflow-auto">
@@ -978,33 +989,34 @@ export function ErpProductsWorkspace() {
                               const sku = e.target.value
                               setExcelPreview((prev) => {
                                 if (!prev) return prev
-                                const allowed = pvAllowedSkuSet(activePv)
-                                return {
-                                  ...prev,
-                                  rows: prev.rows.map((r) => {
-                                    if (r.id !== row.id) return r
-                                    const key = sku.trim().toUpperCase()
-                                    const accepted = !allowed.size || (!!key && allowed.has(key))
-                                    return {
-                                      ...r,
-                                      sku,
-                                      accepted,
-                                      reason: accepted
-                                        ? 'OK — matches PV'
-                                        : key
-                                          ? `Not on PV (allowed: ${[...allowed].join(', ')})`
-                                          : 'Missing SKU',
-                                    }
-                                  }),
-                                }
+                                const next = prev.rows.map((r) => (r.id === row.id ? { ...r, sku } : r))
+                                return { ...prev, rows: syncPreviewRows(next) }
                               })
                             }}
                           />
                         </td>
-                        <td className="px-3 py-2 tabular-nums">{row.weight || '—'}</td>
+                        <td className="px-3 py-2">
+                          <input
+                            className={`${erpInputCls} !min-h-[36px] w-20 py-1 text-xs tabular-nums`}
+                            inputMode="decimal"
+                            value={row.weight}
+                            onChange={(e) => {
+                              const weight = e.target.value
+                              setExcelPreview((prev) => {
+                                if (!prev) return prev
+                                const next = prev.rows.map((r) =>
+                                  r.id === row.id ? { ...r, weight } : r,
+                                )
+                                return { ...prev, rows: syncPreviewRows(next) }
+                              })
+                            }}
+                          />
+                        </td>
                         <td className="px-3 py-2">{row.metal || '—'}</td>
                         <td className="px-3 py-2 tabular-nums">{row.purity || '—'}</td>
-                        <td className="px-3 py-2 font-medium text-[#1a1814]">{row.reason}</td>
+                        <td className="max-w-[11rem] px-3 py-2 text-[11px] font-medium leading-snug text-[#1a1814] sm:max-w-none">
+                          {row.reason}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
