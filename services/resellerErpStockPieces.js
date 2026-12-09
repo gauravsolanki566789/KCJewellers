@@ -59,6 +59,18 @@ function normalizePvMetalLabel(raw) {
     return m.toUpperCase().slice(0, 64);
 }
 
+function pvAllowedSkuSet(pv) {
+    const set = new Set();
+    if (!pv) return set;
+    for (const l of parsePvLinesJson(pv)) {
+        const s = String(l.sku || '').trim().toUpperCase();
+        if (s) set.add(s);
+    }
+    const top = String(pv.sku || '').trim().toUpperCase();
+    if (top) set.add(top);
+    return set;
+}
+
 function fillPieceFromPvDesign(piece, pv) {
     if (!piece || !pv) return piece;
     const pieceSku = String(piece.sku || '').trim().toUpperCase();
@@ -66,13 +78,12 @@ function fillPieceFromPvDesign(piece, pv) {
     const lineHit = pieceSku
         ? pvLines.find((l) => String(l.sku || '').trim().toUpperCase() === pieceSku)
         : null;
-    const style = String(lineHit?.style_code || pv.style_code || '').trim();
-    const sku = String(lineHit?.sku || pv.sku || '').trim();
+    const style = String(lineHit?.style_code || (!pieceSku ? pv.style_code : '') || '').trim();
     const metal = normalizePvMetalLabel(pv.metal_type);
     if (!String(piece.style_code || '').trim() && style) piece.style_code = style;
-    if (!String(piece.sku || '').trim() && sku) piece.sku = sku;
     // PV metal always wins — stock under a gold PV must not become silver from Excel/design defaults.
     if (metal) piece.metal_type = metal;
+    // Line purity from PV (gold % chosen on purchase) wins over empty Excel purity.
     const pct = lineHit?.metal_pct != null ? Number(lineHit.metal_pct) : null;
     if (Number.isFinite(pct) && pct > 0) piece.purity = pct;
     return piece;
@@ -1996,7 +2007,11 @@ function registerStockPieceRoutes(app, deps) {
                      WHERE p.batch_id = b.id) AS piece_count,
                     pv.pv_category,
                     pv.metal_type AS pv_metal_type,
-                    pv.status AS pv_status
+                    pv.status AS pv_status,
+                    pv.pv_number AS pv_number,
+                    pv.style_code AS pv_style_code,
+                    pv.sku AS pv_sku,
+                    pv.pv_lines_json AS pv_lines_json
                  FROM reseller_erp_stock_batches b
                  LEFT JOIN reseller_erp_purchase_vouchers pv ON pv.id = b.purchase_voucher_id
                  WHERE b.reseller_user_id = $1
@@ -2004,7 +2019,27 @@ function registerStockPieceRoutes(app, deps) {
                  LIMIT 100`,
                 [req.user.id],
             );
-            res.json({ batches: rows });
+            const batches = rows.map((r) => {
+                let pv_lines = [];
+                const raw = r.pv_lines_json;
+                if (Array.isArray(raw)) pv_lines = raw;
+                else if (typeof raw === 'string') {
+                    try {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed)) pv_lines = parsed;
+                    } catch {
+                        pv_lines = [];
+                    }
+                }
+                const { pv_lines_json, ...rest } = r;
+                return {
+                    ...rest,
+                    pv_lines,
+                    style_code: r.pv_style_code || null,
+                    sku: r.pv_sku || null,
+                };
+            });
+            res.json({ batches });
         } catch (e) {
             console.error('erp stock batches:', e);
             res.status(500).json({ error: e.message || 'Failed to list batches' });
@@ -2065,6 +2100,8 @@ function registerStockPieceRoutes(app, deps) {
             const pieces = [];
             const usedBarcodes = new Set();
             const duplicateInFile = [];
+            const rejectedRows = [];
+            const allowedSkus = pvAllowedSkuSet(pvDesign);
             const barcodeSettings = await loadStockBarcodeSettings(query, req.user.id);
             let runningTagSet = new Set();
             try {
@@ -2075,6 +2112,25 @@ function registerStockPieceRoutes(app, deps) {
             for (const row of rawRows) {
                 let p = applyNetWeightToPiece(parseExcelRowToPiece(row));
                 if (!p) continue;
+                const skuKey = String(p.sku || '').trim().toUpperCase();
+                if (allowedSkus.size > 0) {
+                    if (!skuKey) {
+                        rejectedRows.push({
+                            sku: '',
+                            weight_gm: p.avg_weight,
+                            reason: 'SKU missing — this PV only accepts its listed SKUs',
+                        });
+                        continue;
+                    }
+                    if (!allowedSkus.has(skuKey)) {
+                        rejectedRows.push({
+                            sku: p.sku,
+                            weight_gm: p.avg_weight,
+                            reason: `SKU not on this PV (allowed: ${[...allowedSkus].join(', ')})`,
+                        });
+                        continue;
+                    }
+                }
                 fillPieceFromPvDesign(p, pvDesign);
                 await applyDesignMasterToPiece(query, req.user.id, p);
                 if (p.barcode) {
@@ -2111,7 +2167,18 @@ function registerStockPieceRoutes(app, deps) {
                 }
                 pieces.push(p);
             }
-            if (!pieces.length) return res.status(400).json({ error: 'No valid rows found' });
+            if (!pieces.length) {
+                if (rejectedRows.length) {
+                    return res.status(400).json({
+                        error:
+                            `No rows accepted for this PV. ${rejectedRows.length} row(s) rejected — ` +
+                            `only PV SKUs (${[...allowedSkus].join(', ') || 'none'}) are allowed.`,
+                        rejected_rows: rejectedRows.slice(0, 100),
+                        allowed_skus: [...allowedSkus],
+                    });
+                }
+                return res.status(400).json({ error: 'No valid rows found' });
+            }
 
             const sourceFilename = String(
                 req.body.source_filename || req.body.sourceFilename || 'Excel import',
@@ -2487,6 +2554,8 @@ function registerStockPieceRoutes(app, deps) {
                 updated,
                 duplicate_skipped: duplicateSkipped,
                 duplicate_in_file: duplicateInFile.slice(0, 50),
+                rejected_rows: rejectedRows.slice(0, 100),
+                allowed_skus: allowedSkus.size ? [...allowedSkus] : undefined,
                 inserted_pieces: insertedPieces,
                 total: pieces.length,
                 marked_sold: markedSold,

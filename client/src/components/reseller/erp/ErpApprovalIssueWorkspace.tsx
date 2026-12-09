@@ -445,8 +445,12 @@ export function ErpApprovalIssueWorkspace() {
                     <td className="px-3 py-2.5 tabular-nums">
                       {formatErpDateDdMmYyyy(b.created_at ?? b.bill_date)}
                     </td>
-                    <td className="max-w-[140px] truncate px-3 py-2.5">{b.customer_name || '—'}</td>
-                    <td className="max-w-[180px] truncate px-3 py-2.5">{narration || '—'}</td>
+                    <td className="max-w-[160px] whitespace-normal break-words px-3 py-2.5 align-top">
+                      {b.customer_name || '—'}
+                    </td>
+                    <td className="min-w-[14rem] max-w-[28rem] whitespace-normal break-words px-3 py-2.5 align-top text-[var(--color-jewelry-black,#1a1814)]">
+                      {narration || '—'}
+                    </td>
                     <td className="px-3 py-2.5 tabular-nums">{b.lines?.length ?? 0}</td>
                     <td className="px-3 py-2.5 tabular-nums text-[#1a1814]">
                       {formatMetalGm(billWeightGm(b)) || '0.000 g'}

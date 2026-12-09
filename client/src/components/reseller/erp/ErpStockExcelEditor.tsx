@@ -148,6 +148,7 @@ export function ErpStockExcelEditor({
   printRepeatByPcs = false,
   onSelectedIdsChange,
   syncSelectedIds,
+  pvAllowedSkus,
 }: {
   batchId: string
   pieces: ErpStockPiece[]
@@ -159,6 +160,8 @@ export function ErpStockExcelEditor({
   onSelectedIdsChange?: (ids: number[]) => void
   /** When parent bulk-selects (e.g. by Excel upload), apply to row checkboxes. */
   syncSelectedIds?: number[]
+  /** When set (PV batch), highlight rows whose SKU is not on the voucher. */
+  pvAllowedSkus?: string[] | Set<string> | null
 }) {
   const { canDeleteRecords } = useErpOperator()
   const { settings: shopSlabSettings } = useErpSlabSettings()
@@ -1037,12 +1040,31 @@ export function ErpStockExcelEditor({
             {drafts.map((row, idx) => {
               const isDirty = baseline[idx] && !draftsEqual(row, baseline[idx])
               const readOnly = row.status === 'sold' || !!row.locked
+              const skuKey = String(row.values.sku || '').trim().toUpperCase()
+              const allowed =
+                !pvAllowedSkus ||
+                (Array.isArray(pvAllowedSkus) ? pvAllowedSkus.length === 0 : pvAllowedSkus.size === 0)
+                  ? null
+                  : Array.isArray(pvAllowedSkus)
+                    ? pvAllowedSkus.map((s) => s.toUpperCase()).includes(skuKey)
+                    : pvAllowedSkus.has(skuKey)
+              const pvRowCls =
+                allowed === false
+                  ? 'bg-rose-100/90'
+                  : allowed === true
+                    ? 'bg-emerald-50/80'
+                    : ''
               return (
                 <tr
                   key={row.id}
-                  className={`border-b border-[var(--color-slate-700,#e8e4df)]/60 ${isDirty ? 'bg-[var(--kc-accent,#c41e3a)]/[0.04]' : ''} ${row.status === 'sold' ? 'opacity-60' : ''}`}
+                  title={
+                    allowed === false
+                      ? 'SKU is not on this PV — fix the SKU or remove the row'
+                      : undefined
+                  }
+                  className={`border-b border-[var(--color-slate-700,#e8e4df)]/60 ${pvRowCls} ${isDirty && allowed == null ? 'bg-[var(--kc-accent,#c41e3a)]/[0.04]' : ''} ${row.status === 'sold' ? 'opacity-60' : ''}`}
                 >
-                  <td className="sticky left-0 z-10 bg-white px-2 py-1">
+                  <td className={`sticky left-0 z-10 px-2 py-1 ${pvRowCls || 'bg-white'}`}>
                     {!readOnly ? (
                       <input
                         type="checkbox"
@@ -1052,7 +1074,9 @@ export function ErpStockExcelEditor({
                       />
                     ) : null}
                   </td>
-                  <td className="sticky left-8 z-10 bg-white px-2 py-1 tabular-nums text-[var(--color-jewelry-black,#1a1814)]/45">
+                  <td
+                    className={`sticky left-8 z-10 px-2 py-1 tabular-nums text-[var(--color-jewelry-black,#1a1814)]/45 ${pvRowCls || 'bg-white'}`}
+                  >
                     {idx + 1}
                   </td>
                   <td className="px-2 py-1 capitalize text-[var(--color-jewelry-black,#1a1814)]/55">{row.status.replace('_', ' ')}</td>

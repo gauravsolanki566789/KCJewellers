@@ -39,8 +39,8 @@ import {
   formatErpDateTime,
   formatErpDateDdMmYyyy,
 } from '@/lib/erp-date-format'
-import { formatPvWeightGrams } from '@/lib/erp-pv-weight'
-import { formatPvCategoryLabel, PV_CATEGORY_OPTIONS } from '@/lib/erp-pv-category'
+import { PV_CATEGORY_OPTIONS } from '@/lib/erp-pv-category'
+import { formatPvDisplaySummary } from '@/lib/erp-pv-label'
 import { type LedgerCategoryRow } from '@/components/reseller/erp/ErpLedgerCategoriesSection'
 import { formatLedgerTransactionKind } from '@/lib/erp-ledger-labels'
 import { computeInclusiveGstFromTotal, JOB_WORK_GST_PCT } from '@/lib/erp-metal-bill'
@@ -623,6 +623,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       pending_weight_kg: number
       status: string
       entry_date: string
+      metal_type?: string | null
       pv_category?: string | null
       customer_id?: number | null
       customer_name?: string | null
@@ -631,7 +632,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       customer_address?: string | null
       style_code?: string | null
       sku?: string | null
-      pv_lines?: { sku: string; style_code?: string | null; weight_gm: number }[]
+      pv_lines?: { sku: string; style_code?: string | null; weight_gm: number; metal_pct?: number | null }[]
       purchased_as_job_work?: boolean
     }[]
   >([])
@@ -725,11 +726,6 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         : [...PV_CATEGORY_OPTIONS],
     [ledgerCategories],
   )
-  const categoryLabel = (slug?: string | null) => {
-    const s = String(slug || '').toLowerCase()
-    return categoryOptions.find((o) => o.value === s)?.label || formatPvCategoryLabel(slug)
-  }
-
   useEffect(() => {
     const d = loadLedgerDraft(laneMode)
     if (d) {
@@ -3537,15 +3533,22 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         ) : null}
                       </p>
                       <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
-                        {pv.vendor_name || 'Vendor'}
-                        {pv.pv_category ? ` · ${categoryLabel(pv.pv_category)}` : ''}
-                        {pv.pv_lines && pv.pv_lines.length > 1
-                          ? ` · ${pv.pv_lines.map((l) => `${l.sku} ${l.weight_gm}g`).join(' · ')}`
-                          : pv.pv_lines?.length === 1
-                            ? ` · ${pv.pv_lines[0].style_code ? `${pv.pv_lines[0].style_code} / ` : ''}${pv.pv_lines[0].sku}`
-                            : `${pv.style_code ? ` · ${pv.style_code}` : ''}${pv.sku ? ` / ${pv.sku}` : ''}`}{' '}
-                        · {formatPvWeightGrams(pv.weight_kg)} · pending {formatPvWeightGrams(pv.pending_weight_kg)} ·{' '}
-                        {pv.status} · {formatErpDateDdMmYyyy(pv.entry_date)}
+                        {formatPvDisplaySummary(
+                          {
+                            vendor_name: pv.vendor_name || 'Vendor',
+                            metal_type: pv.metal_type,
+                            pv_category: pv.pv_category,
+                            style_code: pv.style_code,
+                            sku: pv.sku,
+                            status: pv.status,
+                            weight_kg: pv.weight_kg,
+                            pending_weight_kg: pv.pending_weight_kg,
+                            pv_lines: pv.pv_lines,
+                          },
+                          { includeVendor: true, includePending: true },
+                        )}
+                        {' · '}
+                        {formatErpDateDdMmYyyy(pv.entry_date)}
                       </p>
                       {pv.customer_name ? (
                         <p className="text-[10px] text-emerald-800">

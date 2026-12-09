@@ -17,9 +17,17 @@ import { parseStockExcelRows, downloadStockPiecesExcel } from '@/lib/reseller-er
 import { formatErpDateDdMmYyyy, formatErpDateTime } from '@/lib/erp-date-format'
 import { ArrowLeft, Download, FileSpreadsheet, Loader2, Pencil, Printer, ScanBarcode, Trash2, Upload } from 'lucide-react'
 import { useErpOperator } from '@/context/ErpOperatorContext'
-import { appConfirm } from '@/lib/app-notice'
+import { appAlert, appConfirm } from '@/lib/app-notice'
 import { formatPvGrams, formatPvWeightGrams } from '@/lib/erp-pv-weight'
 import { formatPvCategoryLabel } from '@/lib/erp-pv-category'
+import { formatPvDisplaySummary, pvAllowedSkuSet } from '@/lib/erp-pv-label'
+
+type PvLine = {
+  sku?: string | null
+  style_code?: string | null
+  weight_gm?: number | null
+  metal_pct?: number | null
+}
 
 type ActivePv = {
   pv_number: string
@@ -34,6 +42,19 @@ type ActivePv = {
   metal_type?: string | null
   style_code?: string | null
   sku?: string | null
+  vendor_name?: string | null
+  pv_lines?: PvLine[] | null
+}
+
+type ExcelPreviewRow = {
+  id: string
+  sku: string
+  weight: string
+  metal: string
+  purity: string
+  accepted: boolean
+  reason: string
+  raw: Record<string, unknown>
 }
 
 function PvWeightTally({ pv }: { pv: ActivePv }) {
@@ -73,6 +94,10 @@ type Batch = {
   pv_category?: string | null
   pv_metal_type?: string | null
   pv_status?: string | null
+  pv_number?: string | null
+  style_code?: string | null
+  sku?: string | null
+  pv_lines?: PvLine[] | null
 }
 
 type ImportBatch = {
@@ -111,6 +136,12 @@ export function ErpProductsWorkspace() {
   const [dupScanBusy, setDupScanBusy] = useState(false)
   const [selectedPieceIds, setSelectedPieceIds] = useState<number[]>([])
   const [printRepeatByPcs, setPrintRepeatByPcs] = useState(false)
+  const [excelPreview, setExcelPreview] = useState<{
+    rows: ExcelPreviewRow[]
+    fileName: string
+    appendToBatchId?: string
+  } | null>(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
 
   const inStockSelectableIdsForImport = useCallback(
     (importId: string) =>
@@ -268,6 +299,104 @@ export function ErpProductsWorkspace() {
     void loadBatches().catch(() => setBatches([]))
   }, [loadBatches])
 
+  const pickExcelSku = (row: Record<string, unknown>) =>
+    String(row.SKU || row.sku || row.Sku || '').trim()
+  const pickExcelWeight = (row: Record<string, unknown>) =>
+    String(row.AvgWeight || row.avg_weight || row.Gross || row.gross_weight || '').trim()
+  const pickExcelMetal = (row: Record<string, unknown>) =>
+    String(row.MetalType || row.metal_type || row.Metal || '').trim()
+  const pickExcelPurity = (row: Record<string, unknown>) =>
+    String(row.Purity || row.purity || '').trim()
+
+  const buildPvPreviewRows = (rawRows: Record<string, unknown>[], pv: ActivePv | null): ExcelPreviewRow[] => {
+    const allowed = pvAllowedSkuSet(pv)
+    return rawRows.map((raw, i) => {
+      const sku = pickExcelSku(raw)
+      const skuKey = sku.toUpperCase()
+      let accepted = true
+      let reason = 'OK — matches PV'
+      if (allowed.size > 0) {
+        if (!skuKey) {
+          accepted = false
+          reason = 'Missing SKU'
+        } else if (!allowed.has(skuKey)) {
+          accepted = false
+          reason = `Not on PV (allowed: ${[...allowed].join(', ')})`
+        }
+      }
+      return {
+        id: `r${i}`,
+        sku,
+        weight: pickExcelWeight(raw),
+        metal: pickExcelMetal(raw),
+        purity: pickExcelPurity(raw),
+        accepted,
+        reason,
+        raw,
+      }
+    })
+  }
+
+  const uploadRowsToServer = async (
+    rows: Record<string, unknown>[],
+    fileName: string,
+    appendToBatchId?: string,
+  ) => {
+    const isAppend = !!appendToBatchId
+    const res = await axios.post<{
+      batch_id: string
+      inserted: number
+      updated: number
+      duplicate_skipped?: number
+      duplicate_in_file?: string[]
+      rejected_rows?: { sku?: string; reason?: string }[]
+      allowed_skus?: string[]
+      total: number
+      weight_tallied?: boolean
+      purchase_voucher?: ActivePv
+      excel_weight_gm?: number
+      marked_sold?: number
+    }>(
+      '/api/reseller/erp/stock-pieces/bulk',
+      isAppend
+        ? {
+            rows,
+            batch_id: appendToBatchId,
+            source_filename: fileName,
+          }
+        : { rows, batch_label: `Stock ${fileName.replace(/\.[^.]+$/, '')}`, source_filename: fileName },
+    )
+    setMsgTone('ok')
+    let detail = isAppend
+      ? `Added ${res.data.inserted} piece(s) to batch`
+      : `Uploaded ${res.data.inserted} new piece(s)`
+    if (res.data.duplicate_skipped) detail += ` · ${res.data.duplicate_skipped} duplicate barcode(s) skipped`
+    if (res.data.duplicate_in_file?.length)
+      detail += ` · ${res.data.duplicate_in_file.length} duplicate(s) in file`
+    if (res.data.rejected_rows?.length)
+      detail += ` · ${res.data.rejected_rows.length} row(s) rejected (SKU not on PV)`
+    if (res.data.marked_sold) detail += ` · ${res.data.marked_sold} tagged as sold`
+    if (res.data.weight_tallied) {
+      detail += ' · Weight tallied — stock taken in successfully!'
+    } else if (res.data.purchase_voucher) {
+      detail += ` · PV ${res.data.purchase_voucher.pv_number}: pending ${formatPvWeightGrams(res.data.purchase_voucher.pending_weight_kg)}`
+    }
+    setMsg(detail)
+    if (res.data.rejected_rows?.length) {
+      appAlert(
+        `${res.data.rejected_rows.length} row(s) were not uploaded — SKU not on this PV${
+          res.data.allowed_skus?.length ? ` (allowed: ${res.data.allowed_skus.join(', ')})` : ''
+        }.`,
+        'error',
+      )
+    } else {
+      appAlert(detail, 'success')
+    }
+    await loadBatches()
+    await loadBatch(res.data.batch_id)
+    if (isAppend) await loadImports(res.data.batch_id)
+  }
+
   const onFile = async (file: File, appendToBatchId?: string) => {
     const isAppend = !!appendToBatchId
     if (isAppend) setAppendBusy(true)
@@ -277,47 +406,21 @@ export function ErpProductsWorkspace() {
       const buf = await file.arrayBuffer()
       const rows = parseStockExcelRows(buf)
       if (!rows.length) throw new Error('No rows in file')
-      const res = await axios.post<{
-        batch_id: string
-        inserted: number
-        updated: number
-        duplicate_skipped?: number
-        duplicate_in_file?: string[]
-        total: number
-        weight_tallied?: boolean
-        purchase_voucher?: ActivePv
-        excel_weight_gm?: number
-        marked_sold?: number
-      }>(
-        '/api/reseller/erp/stock-pieces/bulk',
-        isAppend
-          ? {
-              rows,
-              batch_id: appendToBatchId,
-              source_filename: file.name,
-            }
-          : { rows, batch_label: `Stock ${file.name.replace(/\.[^.]+$/, '')}`, source_filename: file.name },
-      )
-      setMsgTone('ok')
-      let detail = isAppend
-        ? `Added ${res.data.inserted} piece(s) to batch`
-        : `Uploaded ${res.data.inserted} new piece(s)`
-      if (res.data.duplicate_skipped) detail += ` · ${res.data.duplicate_skipped} duplicate barcode(s) skipped`
-      if (res.data.duplicate_in_file?.length)
-        detail += ` · ${res.data.duplicate_in_file.length} duplicate(s) in file`
-      if (res.data.marked_sold) detail += ` · ${res.data.marked_sold} tagged as sold`
-      if (res.data.weight_tallied) {
-        detail += ' · Weight tallied — stock taken in successfully!'
-      } else if (res.data.purchase_voucher) {
-        detail += ` · PV ${res.data.purchase_voucher.pv_number}: pending ${formatPvWeightGrams(res.data.purchase_voucher.pending_weight_kg)}`
+      const pvForCheck = isAppend ? activePv : null
+      const allowed = pvAllowedSkuSet(pvForCheck)
+      if (isAppend && allowed.size > 0) {
+        setExcelPreview({
+          rows: buildPvPreviewRows(rows, pvForCheck),
+          fileName: file.name,
+          appendToBatchId,
+        })
+        return
       }
-      setMsg(detail)
-      await loadBatches()
-      await loadBatch(res.data.batch_id)
-      if (isAppend) await loadImports(res.data.batch_id)
+      await uploadRowsToServer(rows, file.name, appendToBatchId)
     } catch (e) {
       setMsgTone('err')
       setMsg(erpErr(e))
+      appAlert(erpErr(e), 'error')
       const targetBatchId = appendToBatchId || activeBatchId
       if (targetBatchId) {
         try {
@@ -334,6 +437,34 @@ export function ErpProductsWorkspace() {
         setBusy(false)
         if (fileRef.current) fileRef.current.value = ''
       }
+    }
+  }
+
+  const confirmExcelPreview = async () => {
+    if (!excelPreview || previewBusy) return
+    const accepted = excelPreview.rows.filter((r) => r.accepted)
+    if (!accepted.length) {
+      appAlert('No accepted rows — fix SKUs to match this PV (green rows) before uploading.', 'error')
+      return
+    }
+    setPreviewBusy(true)
+    try {
+      const rows = accepted.map((r) => {
+        const next = { ...r.raw }
+        if (r.sku) {
+          next.SKU = r.sku
+          next.sku = r.sku
+        }
+        return next
+      })
+      await uploadRowsToServer(rows, excelPreview.fileName, excelPreview.appendToBatchId)
+      setExcelPreview(null)
+    } catch (e) {
+      setMsgTone('err')
+      setMsg(erpErr(e))
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setPreviewBusy(false)
     }
   }
 
@@ -622,13 +753,20 @@ export function ErpProductsWorkspace() {
               {activePv ? (
                 <div className="mt-2">
                   <p className="text-xs font-semibold text-[var(--color-jewelry-black,#1a1814)]">
-                    {activePv.pv_number}
-                    {activePv.pv_category ? ` · ${formatPvCategoryLabel(activePv.pv_category)}` : ''}
-                    {activePv.metal_type ? ` · ${String(activePv.metal_type).toLowerCase() === 'gold' ? 'Gold' : 'Silver'}` : ''}
-                    {activePv.style_code ? ` · ${activePv.style_code}` : ''}
-                    {activePv.sku ? ` / ${activePv.sku}` : ''}
-                    {' · '}
-                    {activePv.status}
+                    {formatPvDisplaySummary(
+                      {
+                        pv_number: activePv.pv_number,
+                        metal_type: activePv.metal_type,
+                        pv_category: activePv.pv_category,
+                        style_code: activePv.style_code,
+                        sku: activePv.sku,
+                        status: activePv.status,
+                        weight_gm: activePv.weight_gm,
+                        weight_kg: activePv.weight_kg,
+                        pv_lines: activePv.pv_lines,
+                      },
+                      { includeVendor: false, includePending: false },
+                    )}
                   </p>
                   <PvWeightTally pv={activePv} />
                 </div>
@@ -798,7 +936,108 @@ export function ErpProductsWorkspace() {
           printRepeatByPcs={printRepeatByPcs}
           onSelectedIdsChange={setSelectedPieceIds}
           syncSelectedIds={selectedPieceIds}
+          pvAllowedSkus={[...pvAllowedSkuSet(activePv)]}
         />
+
+        {excelPreview ? (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center">
+            <div className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-2xl border border-[var(--color-slate-700,#e8e4df)] bg-white shadow-xl">
+              <div className="border-b border-[var(--color-slate-700,#e8e4df)] px-4 py-3">
+                <p className="text-sm font-semibold text-[#1a1814]">PV upload preview</p>
+                <p className="mt-0.5 text-xs text-[#1a1814]/70">
+                  Green = SKU on this PV (will upload). Red = not on PV (fix SKU here or it will be skipped).
+                  {activePv ? ` Allowed: ${[...pvAllowedSkuSet(activePv)].join(', ')}` : ''}
+                </p>
+              </div>
+              <div className="max-h-[55vh] overflow-auto">
+                <table className="min-w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase text-[#1a1814]/55">
+                    <tr>
+                      <th className="px-3 py-2">#</th>
+                      <th className="px-3 py-2">SKU</th>
+                      <th className="px-3 py-2">Wt</th>
+                      <th className="px-3 py-2">Metal</th>
+                      <th className="px-3 py-2">Purity</th>
+                      <th className="px-3 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {excelPreview.rows.map((row, i) => (
+                      <tr
+                        key={row.id}
+                        className={`border-t border-[var(--color-slate-700,#e8e4df)]/60 ${
+                          row.accepted ? 'bg-emerald-50' : 'bg-rose-100'
+                        }`}
+                      >
+                        <td className="px-3 py-2 tabular-nums text-[#1a1814]/55">{i + 1}</td>
+                        <td className="px-3 py-2">
+                          <input
+                            className={`${erpInputCls} !min-h-[36px] py-1 text-xs`}
+                            value={row.sku}
+                            onChange={(e) => {
+                              const sku = e.target.value
+                              setExcelPreview((prev) => {
+                                if (!prev) return prev
+                                const allowed = pvAllowedSkuSet(activePv)
+                                return {
+                                  ...prev,
+                                  rows: prev.rows.map((r) => {
+                                    if (r.id !== row.id) return r
+                                    const key = sku.trim().toUpperCase()
+                                    const accepted = !allowed.size || (!!key && allowed.has(key))
+                                    return {
+                                      ...r,
+                                      sku,
+                                      accepted,
+                                      reason: accepted
+                                        ? 'OK — matches PV'
+                                        : key
+                                          ? `Not on PV (allowed: ${[...allowed].join(', ')})`
+                                          : 'Missing SKU',
+                                    }
+                                  }),
+                                }
+                              })
+                            }}
+                          />
+                        </td>
+                        <td className="px-3 py-2 tabular-nums">{row.weight || '—'}</td>
+                        <td className="px-3 py-2">{row.metal || '—'}</td>
+                        <td className="px-3 py-2 tabular-nums">{row.purity || '—'}</td>
+                        <td className="px-3 py-2 font-medium text-[#1a1814]">{row.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-slate-700,#e8e4df)] px-4 py-3">
+                <p className="text-xs text-[#1a1814]/65">
+                  {excelPreview.rows.filter((r) => r.accepted).length} accepted ·{' '}
+                  {excelPreview.rows.filter((r) => !r.accepted).length} rejected
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className={erpBtnGhost}
+                    disabled={previewBusy}
+                    onClick={() => setExcelPreview(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className={erpBtnPrimary}
+                    disabled={previewBusy}
+                    onClick={() => void confirmExcelPreview()}
+                  >
+                    {previewBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+                    Upload accepted rows
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -933,8 +1172,20 @@ export function ErpProductsWorkspace() {
                   <p className="font-semibold text-[var(--color-jewelry-black,#1a1814)]">{b.batch_label}</p>
                   <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                     {b.piece_count ?? b.row_count} pieces · {formatErpDateDdMmYyyy(b.created_at)}
-                    {b.pv_category ? ` · ${formatPvCategoryLabel(b.pv_category)}` : ''}
-                    {b.pv_status ? ` · ${b.pv_status}` : ''}
+                    {b.pv_number || b.pv_category || b.pv_metal_type
+                      ? ` · ${formatPvDisplaySummary(
+                          {
+                            pv_number: b.pv_number || b.batch_label,
+                            metal_type: b.pv_metal_type,
+                            pv_category: b.pv_category,
+                            style_code: b.style_code,
+                            sku: b.sku,
+                            status: b.pv_status,
+                            pv_lines: b.pv_lines,
+                          },
+                          { includeVendor: false, includePending: false },
+                        )}`
+                      : ''}
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-[var(--kc-accent,#c41e3a)]">Open</span>
