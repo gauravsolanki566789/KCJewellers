@@ -152,10 +152,20 @@ function LedgerStatementDocument({
             </Text>
           </View>
         ) : null}
+        {account.summary.has_silver_metal ? (
+          <View style={styles.row}>
+            <Text style={styles.label}>Silver metal</Text>
+            <Text>
+              {formatMetalGm(account.summary.silver_metal_balance_gm)} (
+              {metalBalanceHint(account.summary.silver_metal_balance_gm || 0)})
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.tableOuter}>
           <View style={styles.tableHeader} fixed>
             <Text style={[styles.th, styles.c1]}>Date</Text>
             <Text style={[styles.th, styles.c2]}>Type</Text>
+            {meta.laneLedger ? <Text style={[styles.th, { width: '8%' }]}>Metal</Text> : null}
             <Text style={[styles.th, styles.c3]}>Ref</Text>
             <Text style={[styles.th, styles.c4]}>Description</Text>
             <Text style={[styles.th, styles.cW, styles.tdRight]}>Weight</Text>
@@ -174,6 +184,15 @@ function LedgerStatementDocument({
             <View key={`${t.ref}-${i}`} style={styles.tableRow}>
               <Text style={[styles.td, styles.c1]}>{pdfDateLabel(t.date)}</Text>
               <Text style={[styles.td, styles.c2]}>{formatLedgerTransactionKind(t.kind)}</Text>
+              {meta.laneLedger ? (
+                <Text style={[styles.td, { width: '8%' }]}>
+                  {t.jewellery_metal === 'gold'
+                    ? 'Gold'
+                    : t.jewellery_metal === 'silver'
+                      ? 'Silver'
+                      : '—'}
+                </Text>
+              ) : null}
               <Text style={[styles.td, styles.c3, styles.tdWrap]}>{pdfLedgerRef(t.ref)}</Text>
               <Text style={[styles.td, styles.c4, styles.tdWrap]}>{pdfLedgerDescription(t.description)}</Text>
               <Text style={[styles.td, styles.cW, styles.tdRight]}>

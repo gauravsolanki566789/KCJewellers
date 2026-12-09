@@ -522,6 +522,31 @@ function newPvExtraLine(): PvExtraLine {
   }
 }
 
+type PaymentMetalExtraLine = {
+  id: string
+  gross_wt_gm: string
+  metal_pct: string
+  metal_gm: string
+}
+
+function newPaymentMetalExtraLine(): PaymentMetalExtraLine {
+  return {
+    id:
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    gross_wt_gm: '',
+    metal_pct: '',
+    metal_gm: '',
+  }
+}
+
+function paymentLineFineGm(gross_wt_gm: string, metal_pct: string, metal_gm: string): number {
+  const fromGross = fineGmFromGrossPct(gross_wt_gm, metal_pct)
+  if (fromGross) return Number(fromGross)
+  return Number(String(metal_gm).replace(/[,gG\s]/g, ''))
+}
+
 function pvLineFineGm(weight_gm: string, gross_wt_gm: string, metal_pct: string): number {
   const fromGross = fineGmFromGrossPct(gross_wt_gm, metal_pct)
   if (fromGross) return Number(fromGross)
@@ -645,6 +670,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
   const [employees, setEmployees] = useState<{ id: number; name: string; mobile?: string | null }[]>([])
   const [pvForm, setPvForm] = useState(() => emptyPvForm(false))
   const [pvExtraLines, setPvExtraLines] = useState<PvExtraLine[]>([])
+  const [payExtraLines, setPayExtraLines] = useState<PaymentMetalExtraLine[]>([])
   const [expenseForm, setExpenseForm] = useState(emptyExpenseForm)
   const [shopOpeningInr, setShopOpeningInr] = useState('')
   const [shopOpeningGm, setShopOpeningGm] = useState('')
@@ -944,6 +970,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     setImportFiles([])
     setLastBatchId(null)
     setForm(emptyPaymentForm(metalLedgerShop))
+    setPayExtraLines([])
     setInlineDraft(emptyInlineDraft())
     setPvForm(emptyPvForm(metalLedgerShop))
     setExpenseForm(emptyExpenseForm())
@@ -1066,6 +1093,9 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     let isMetal = form.currency === 'metal' || form.payment_mode === 'metal' || convertInrToGm
     let saveAmount = amount
     let saveNarration = form.narration
+    const multiMetalKinds = new Set(['received', 'fixed_asset_receive'])
+    const canMultiMetal =
+      isMetal && !convertInrToGm && multiMetalKinds.has(form.metal_kind)
     if (convertInrToGm) {
       if (!(Number.isFinite(amount) && amount > 0 && Number.isFinite(rate) && rate > 0)) {
         alert('Enter amount (₹) and metal rate (₹/g) to convert rupees to grams')
@@ -1074,11 +1104,33 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       metalGm = Math.round((amount / rate) * 1000) / 1000
       saveAmount = 0
       isMetal = true
-      const metalWord = form.jewellery_metal === 'gold' ? 'Gold metal' : 'Metal'
       const bit = `Converted ₹${amount.toFixed(2)} @ ₹${rate}/g → ${metalGm.toFixed(3)} g`
       saveNarration = saveNarration.trim() ? `${saveNarration.trim()} · ${bit}` : bit
     }
-    if (isMetal && !convertInrToGm) {
+    type MetalLineSave = { gross_wt_gm: string; metal_pct: string; metal_gm: number }
+    let metalLines: MetalLineSave[] | null = null
+    if (canMultiMetal) {
+      const rawLines = [
+        {
+          gross_wt_gm: form.gross_wt_gm,
+          metal_pct: form.metal_pct,
+          metal_gm: form.metal_gm,
+        },
+        ...payExtraLines,
+      ]
+      metalLines = rawLines
+        .map((l) => ({
+          gross_wt_gm: String(l.gross_wt_gm || '').trim(),
+          metal_pct: String(l.metal_pct || '').trim(),
+          metal_gm: paymentLineFineGm(l.gross_wt_gm, l.metal_pct, l.metal_gm),
+        }))
+        .filter((l) => Number.isFinite(l.metal_gm) && Math.abs(l.metal_gm) >= 0.0005)
+      if (!metalLines.length) {
+        alert('Enter metal weight on at least one line (gross × % or Weight g)')
+        return
+      }
+      metalGm = metalLines[0].metal_gm
+    } else if (isMetal && !convertInrToGm) {
       if (form.metal_kind === 'mc_adjust') {
         if (
           !(Number.isFinite(metalGm) && Math.abs(metalGm) >= 0.0005) &&
@@ -1163,18 +1215,13 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
             ? 'shop_owes'
             : 'customer_owes'
           : undefined
-      const saveRes = await axios.post<{
-        success?: boolean
-        metal_issue?: { bill_number?: string } | null
-      }>('/api/reseller/erp/ledger/entries', {
-        entry_date: form.entry_date,
-        entry_type: form.is_suspense
-          ? 'suspense_in'
-          : convertInrToGm
-            ? form.entry_type === 'payment_out'
-              ? 'payment_out'
-              : 'payment_in'
-            : isMetal
+      const entryType = form.is_suspense
+        ? 'suspense_in'
+        : convertInrToGm
+          ? form.entry_type === 'payment_out'
+            ? 'payment_out'
+            : 'payment_in'
+          : isMetal
             ? form.metal_kind === 'opening_credit' || form.metal_kind === 'opening_debit'
               ? 'opening'
               : form.metal_kind === 'issued'
@@ -1184,9 +1231,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     form.metal_kind === 'to_cash'
                   ? 'adjustment'
                   : 'payment_in'
-            : form.entry_type,
-        amount_inr: Number.isFinite(saveAmount) && saveAmount > 0 ? saveAmount : 0,
-        metal_gm: isMetal ? metalGm : undefined,
+            : form.entry_type
+      const basePayload = {
+        entry_date: form.entry_date,
+        entry_type: entryType,
         metal_kind: metalKind,
         jewellery_metal: isMetal ? form.jewellery_metal : undefined,
         convert_side: convertSide,
@@ -1201,10 +1249,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           (form.metal_kind === 'received' || form.metal_kind === 'apply'),
         customer_id: form.customer_id ? Number(form.customer_id) : null,
         payment_mode: isMetal ? 'metal' : form.payment_mode,
-        reference_no: form.reference_no,
         bank_name: form.bank_name,
         counterparty_name: form.counterparty_name,
-        narration: saveNarration,
         is_suspense: form.is_suspense,
         ledger_scope: laneMode ? 'lane' : 'official',
         opening_side:
@@ -1216,22 +1262,59 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               : 'credit'
             : undefined,
         ledger_category: form.ledger_category || null,
-        gross_wt_gm: isMetal && form.gross_wt_gm.trim() ? form.gross_wt_gm : undefined,
-        metal_pct: isMetal && form.metal_pct.trim() ? form.metal_pct : undefined,
-      })
+      }
+      const linesToSave: MetalLineSave[] =
+        metalLines && metalLines.length
+          ? metalLines
+          : [
+              {
+                gross_wt_gm: form.gross_wt_gm,
+                metal_pct: form.metal_pct,
+                metal_gm: metalGm,
+              },
+            ]
+      let lastSivNo: string | undefined
+      for (let i = 0; i < linesToSave.length; i++) {
+        const line = linesToSave[i]
+        const lineNarration =
+          i === 0
+            ? saveNarration
+            : saveNarration.trim()
+              ? `${saveNarration.trim()} · line ${i + 1}`
+              : `Line ${i + 1}`
+        const saveRes = await axios.post<{
+          success?: boolean
+          metal_issue?: { bill_number?: string } | null
+        }>('/api/reseller/erp/ledger/entries', {
+          ...basePayload,
+          amount_inr:
+            i === 0 && Number.isFinite(saveAmount) && saveAmount > 0 ? saveAmount : 0,
+          metal_gm: isMetal ? line.metal_gm : undefined,
+          reference_no: i === 0 ? form.reference_no : '',
+          narration: lineNarration,
+          gross_wt_gm: isMetal && line.gross_wt_gm ? line.gross_wt_gm : undefined,
+          metal_pct: isMetal && line.metal_pct ? line.metal_pct : undefined,
+        })
+        if (saveRes.data?.metal_issue?.bill_number) {
+          lastSivNo = saveRes.data.metal_issue.bill_number
+        }
+      }
       setForm(emptyPaymentForm(metalLedgerShop))
+      setPayExtraLines([])
       setMetalPools([])
       setIssueMaxGrossG(0)
       setPayCustomerQ('')
       setPayCustomerLabel('')
       setPayCustomerResults([])
       setPayBalances(null)
-      const sivNo = saveRes.data?.metal_issue?.bill_number
+      const lineCount = isMetal && metalLines ? metalLines.length : 1
       appAlert(
         isMetal
-          ? sivNo
-            ? `Metal issued · ${sivNo} created (see Metal Issue tab).`
-            : 'Metal entry recorded.'
+          ? lastSivNo
+            ? `Metal issued · ${lastSivNo} created (see Metal Issue tab).`
+            : lineCount > 1
+              ? `${lineCount} metal entries recorded (separate MT refs).`
+              : 'Metal entry recorded.'
           : 'Payment recorded.',
         'success',
       )
@@ -1727,6 +1810,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         is_suspense: editDraft.is_suspense,
         employee_id: editDraft.employee_id ?? null,
         weight_kg: editDraft.weight_kg ?? null,
+        jewellery_metal: editDraft.jewellery_metal || undefined,
       })
       cancelEdit()
       void axios
@@ -2000,10 +2084,18 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
 
   const renderEntryRow = (e: ErpLedgerEntry, editing: boolean) => {
     const d = editing ? editDraft : e
+    const metalTypeLabel =
+      String(e.jewellery_metal || '').toLowerCase() === 'gold'
+        ? 'Gold'
+        : String(e.jewellery_metal || '').toLowerCase() === 'silver'
+          ? 'Silver'
+          : ledgerEntryMetalGm(e) > 0 || String(e.payment_mode || '').toLowerCase() === 'metal'
+            ? 'Silver'
+            : '—'
     if (editing) {
       return (
         <tr key={e.id} className="border-t border-[var(--color-slate-700,#e8e4df)]/60 bg-blue-50/40">
-          <td className="px-2 py-2">
+          <td className="px-2 py-2.5">
             <ErpDateInput
               className={`${erpInputCls} min-w-[110px] py-1.5 text-xs`}
               value={String(d.entry_date || '')}
@@ -2012,7 +2104,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               title={dateLockTitle}
             />
           </td>
-          <td className="px-2 py-2">
+          <td className="px-2 py-2.5">
             <select
               className={`${erpInputCls} py-1.5 text-xs`}
               value={d.entry_type || 'payment_in'}
@@ -2025,7 +2117,24 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               ))}
             </select>
           </td>
-          <td className="px-2 py-2">
+          {metalLedgerShop ? (
+            <td className="px-2 py-2.5">
+              <select
+                className={`${erpInputCls} py-1.5 text-xs`}
+                value={String(d.jewellery_metal || e.jewellery_metal || 'silver')}
+                onChange={(ev) =>
+                  setEditDraft({
+                    ...editDraft,
+                    jewellery_metal: ev.target.value as 'gold' | 'silver',
+                  })
+                }
+              >
+                <option value="silver">Silver</option>
+                <option value="gold">Gold</option>
+              </select>
+            </td>
+          ) : null}
+          <td className="px-2 py-2.5">
             <select
               className={`${erpInputCls} mb-1 min-w-[120px] py-1.5 text-xs`}
               value={d.customer_id ? String(d.customer_id) : ''}
@@ -2050,7 +2159,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               onChange={(ev) => setEditDraft({ ...editDraft, counterparty_name: ev.target.value })}
             />
           </td>
-          <td className="px-2 py-2">
+          <td className="px-2 py-2.5">
             <select
               className={`${erpInputCls} py-1.5 text-xs`}
               value={d.payment_mode || 'neft'}
@@ -2063,14 +2172,14 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               ))}
             </select>
           </td>
-          <td className="px-2 py-2">
+          <td className="px-2 py-2.5">
             <input
               className={`${erpInputCls} min-w-[90px] py-1.5 text-xs`}
               value={d.reference_no || ''}
               onChange={(ev) => setEditDraft({ ...editDraft, reference_no: ev.target.value })}
             />
           </td>
-          <td className="px-2 py-2 text-right">
+          <td className="px-2 py-2.5 text-right">
             <input
               className={`${erpInputCls} w-24 py-1.5 text-right text-xs tabular-nums`}
               value={String(d.amount_inr ?? '')}
@@ -2083,7 +2192,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               onChange={(ev) => setEditDraft({ ...editDraft, metal_gm: Number(ev.target.value) || 0 })}
             />
           </td>
-          <td className="px-2 py-2">
+          <td className="px-2 py-2.5">
             <div className="flex gap-1">
               <button type="button" className="rounded-lg bg-emerald-600 p-1.5 text-white" onClick={() => void saveEdit()}>
                 <Check className="size-4" />
@@ -2098,8 +2207,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     }
     return (
       <tr key={e.id} className="border-t border-[var(--color-slate-700,#e8e4df)]/60">
-        <td className="whitespace-nowrap px-3 py-2.5">{formatErpDateDdMmYyyy(e.entry_date)}</td>
-        <td className="px-3 py-2.5">
+        <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-3">{formatErpDateDdMmYyyy(e.entry_date)}</td>
+        <td className="px-2.5 py-2.5 sm:px-3">
           <span
             className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
               e.is_suspense
@@ -2114,7 +2223,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
             {ENTRY_LABELS[e.entry_type] || e.entry_type}
           </span>
         </td>
-        <td className="max-w-[160px] truncate px-3 py-2.5">
+        {metalLedgerShop ? (
+          <td className="px-2.5 py-2.5 capitalize sm:px-3">{metalTypeLabel}</td>
+        ) : null}
+        <td className="max-w-[160px] truncate px-2.5 py-2.5 sm:px-3">
           {e.customer_name || e.counterparty_name || '—'}
           {e.pv_number ? (
             <span className="block text-[10px] font-semibold text-blue-800">{e.pv_number}</span>
@@ -2123,12 +2235,12 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
             <span className="block text-[10px] text-[var(--color-jewelry-black,#1a1814)]/45">{e.bill_number}</span>
           ) : null}
         </td>
-        <td className="px-3 py-2.5 uppercase">{e.payment_mode}</td>
-        <td className="max-w-[120px] truncate px-3 py-2.5">{e.reference_no || '—'}</td>
-        <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+        <td className="px-2.5 py-2.5 uppercase sm:px-3">{e.payment_mode}</td>
+        <td className="max-w-[120px] truncate px-2.5 py-2.5 sm:px-3">{e.reference_no || '—'}</td>
+        <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums sm:px-3">
           {formatLedgerMoneyOrMetal(e.amount_inr, ledgerEntryMetalGm(e))}
         </td>
-        <td className="px-2 py-2">
+        <td className="px-2 py-2.5">
           {tab === 'suspense' && e.is_suspense ? (
             <div className="flex min-w-[200px] flex-col gap-1 sm:flex-row">
               <select
@@ -2429,22 +2541,23 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)]">
-            <table className="min-w-full text-left text-xs">
+            <table className="w-full min-w-[720px] table-fixed text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
               <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
                 <tr>
-                  <th className="px-3 py-2.5">Date</th>
-                  <th className="px-3 py-2.5">Type</th>
-                  <th className="px-3 py-2.5">Customer / party</th>
-                  <th className="px-3 py-2.5">Mode</th>
-                  <th className="px-3 py-2.5">Reference</th>
-                  <th className="px-3 py-2.5 text-right">Amount / metal</th>
-                  <th className="px-3 py-2.5" />
+                  <th className="px-2.5 py-2.5 sm:px-3">Date</th>
+                  <th className="px-2.5 py-2.5 sm:px-3">Type</th>
+                  {metalLedgerShop ? <th className="px-2.5 py-2.5 sm:px-3">Metal type</th> : null}
+                  <th className="px-2.5 py-2.5 sm:px-3">Customer / party</th>
+                  <th className="px-2.5 py-2.5 sm:px-3">Mode</th>
+                  <th className="px-2.5 py-2.5 sm:px-3">Reference</th>
+                  <th className="px-2.5 py-2.5 text-right sm:px-3">Amount / metal</th>
+                  <th className="px-2.5 py-2.5 sm:px-3" />
                 </tr>
               </thead>
               <tbody>
                 {addingInline && tab === 'entries' ? (
                   <tr className="border-t border-[var(--color-slate-700,#e8e4df)]/60 bg-emerald-50/40">
-                    <td className="px-2 py-2">
+                    <td className="px-2 py-2.5">
                       <ErpDateInput
                         className={`${erpInputCls} min-w-[110px] py-1.5 text-xs`}
                         value={inlineDraft.entry_date}
@@ -2453,7 +2566,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         title={dateLockTitle}
                       />
                     </td>
-                    <td className="px-2 py-2">
+                    <td className="px-2 py-2.5">
                       <select
                         className={`${erpInputCls} py-1.5 text-xs`}
                         value={inlineDraft.entry_type}
@@ -2466,7 +2579,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         ))}
                       </select>
                     </td>
-                    <td className="px-2 py-2">
+                    {metalLedgerShop ? <td className="px-2 py-2.5 text-[var(--color-jewelry-black,#1a1814)]/45">—</td> : null}
+                    <td className="px-2 py-2.5">
                       <select
                         className={`${erpInputCls} mb-1 min-w-[120px] py-1.5 text-xs`}
                         value={inlineDraft.customer_id}
@@ -2486,7 +2600,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         onChange={(ev) => setInlineDraft({ ...inlineDraft, counterparty_name: ev.target.value })}
                       />
                     </td>
-                    <td className="px-2 py-2">
+                    <td className="px-2 py-2.5">
                       <select
                         className={`${erpInputCls} py-1.5 text-xs`}
                         value={inlineDraft.payment_mode}
@@ -2499,14 +2613,14 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         ))}
                       </select>
                     </td>
-                    <td className="px-2 py-2">
+                    <td className="px-2 py-2.5">
                       <input
                         className={`${erpInputCls} min-w-[90px] py-1.5 text-xs`}
                         value={inlineDraft.reference_no}
                         onChange={(ev) => setInlineDraft({ ...inlineDraft, reference_no: ev.target.value })}
                       />
                     </td>
-                    <td className="px-2 py-2 text-right">
+                    <td className="px-2 py-2.5 text-right">
                       <input
                         className={`${erpInputCls} w-24 py-1.5 text-right text-xs tabular-nums`}
                         placeholder="₹"
@@ -2520,7 +2634,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         onChange={(ev) => setInlineDraft({ ...inlineDraft, metal_gm: ev.target.value })}
                       />
                     </td>
-                    <td className="px-2 py-2">
+                    <td className="px-2 py-2.5">
                       <div className="flex gap-1">
                         <button type="button" className="rounded-lg bg-emerald-600 p-1.5 text-white" onClick={() => void saveInlineAdd()}>
                           <Check className="size-4" />
@@ -2534,7 +2648,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                 ) : null}
                 {entries.length === 0 && !addingInline ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-10 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
+                    <td
+                      colSpan={metalLedgerShop ? 8 : 7}
+                      className="px-3 py-10 text-center text-[var(--color-jewelry-black,#1a1814)]/45"
+                    >
                       No entries for this filter.
                     </td>
                   </tr>
@@ -2623,6 +2740,9 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     onChange={(e) => {
                       const metal_kind = e.target.value as typeof form.metal_kind
                       if (metal_kind !== 'issued') setIssueMaxGrossG(0)
+                      if (metal_kind !== 'received' && metal_kind !== 'fixed_asset_receive') {
+                        setPayExtraLines([])
+                      }
                       setForm({
                         ...form,
                         metal_kind,
@@ -2829,6 +2949,107 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       Use metal × rate to reduce ₹ balance only (not cash received).
                     </span>
                   </label>
+                ) : null}
+                {form.metal_kind === 'received' || form.metal_kind === 'fixed_asset_receive' ? (
+                  <div className="space-y-3 sm:col-span-2">
+                    {payExtraLines.map((line) => (
+                      <div
+                        key={line.id}
+                        className="space-y-3 rounded-xl border border-dashed border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)]/40 p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
+                            Additional {form.jewellery_metal === 'gold' ? 'gold' : 'silver'} line
+                          </p>
+                          <button
+                            type="button"
+                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[11px] font-semibold text-rose-700"
+                            onClick={() =>
+                              setPayExtraLines((rows) => rows.filter((r) => r.id !== line.id))
+                            }
+                          >
+                            <Trash2 className="size-3" />
+                            Remove
+                          </button>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                            Gross Wt (g){' '}
+                            <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">
+                              optional
+                            </span>
+                            <input
+                              className={`${erpInputCls} mt-1 tabular-nums`}
+                              inputMode="decimal"
+                              value={line.gross_wt_gm}
+                              onChange={(e) => {
+                                const gross_wt_gm = e.target.value.replace(/[^\d.]/g, '')
+                                const metal_gm =
+                                  fineGmFromGrossPct(gross_wt_gm, line.metal_pct) || line.metal_gm
+                                setPayExtraLines((rows) =>
+                                  rows.map((r) =>
+                                    r.id === line.id ? { ...r, gross_wt_gm, metal_gm } : r,
+                                  ),
+                                )
+                              }}
+                              placeholder="e.g. 4000"
+                            />
+                          </label>
+                          <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                            Metal %{' '}
+                            <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">
+                              optional
+                            </span>
+                            <input
+                              className={`${erpInputCls} mt-1 tabular-nums`}
+                              inputMode="decimal"
+                              value={line.metal_pct}
+                              onChange={(e) => {
+                                const metal_pct = e.target.value.replace(/[^\d.]/g, '')
+                                const metal_gm =
+                                  fineGmFromGrossPct(line.gross_wt_gm, metal_pct) || line.metal_gm
+                                setPayExtraLines((rows) =>
+                                  rows.map((r) =>
+                                    r.id === line.id ? { ...r, metal_pct, metal_gm } : r,
+                                  ),
+                                )
+                              }}
+                              placeholder="e.g. 99.5"
+                            />
+                          </label>
+                          <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                            Weight (g)
+                            <input
+                              className={`${erpInputCls} mt-1 tabular-nums`}
+                              inputMode="decimal"
+                              value={line.metal_gm}
+                              onChange={(e) => {
+                                const metal_gm = e.target.value.replace(/[^\d.]/g, '')
+                                setPayExtraLines((rows) =>
+                                  rows.map((r) => (r.id === line.id ? { ...r, metal_gm } : r)),
+                                )
+                              }}
+                              placeholder="Net weight"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className={`${erpBtnGhost} min-h-[40px] w-full sm:w-auto`}
+                      onClick={() =>
+                        setPayExtraLines((rows) => [...rows, newPaymentMetalExtraLine()])
+                      }
+                    >
+                      <Plus className="size-4" />
+                      Add another {form.jewellery_metal === 'gold' ? 'gold' : 'silver'} line
+                    </button>
+                    <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/50">
+                      Each line saves as its own metal entry (MT0001, MT0002…). Same metal only (
+                      {form.jewellery_metal === 'gold' ? 'gold' : 'silver'}).
+                    </p>
+                  </div>
                 ) : null}
               </>
             ) : (

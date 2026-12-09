@@ -166,12 +166,21 @@ export function ledgerEntryMetalGm(entry: {
   weight_kg?: number | null
   reference_no?: string | null
   narration?: string | null
+  payment_mode?: string | null
+  amount_inr?: number | null
 }): number {
   const gm = Number(entry?.metal_gm)
   if (Number.isFinite(gm) && Math.abs(gm) >= 0.0005) return Math.round(gm * 1000) / 1000
-  const ref = String(entry?.reference_no || '')
   const nar = String(entry?.narration || '')
+  if (/reverted\s+[\d.,]+\s*g\b/i.test(nar) && /→\s*₹/.test(nar)) return 0
+  const mode = String(entry?.payment_mode || '').toLowerCase()
+  const inr = Math.abs(Number(entry?.amount_inr) || 0)
+  if (inr >= 0.01 && mode && mode !== 'metal' && /metal received|gold metal received/i.test(nar)) {
+    return 0
+  }
+  const ref = String(entry?.reference_no || '')
   const looksJewellery =
+    mode === 'metal' ||
     /^(MT|MB|MI|MR)/i.test(ref) ||
     /\d+(?:\.\d+)?\s*g\b/i.test(nar) ||
     /metal (received|balance|issued|applied|converted)/i.test(nar)

@@ -30,6 +30,9 @@ export type CustomerAccountTx = {
   credit: number
   balance_inr: number
   balance_metal_gm?: number
+  balance_gold_metal_gm?: number
+  balance_silver_metal_gm?: number
+  jewellery_metal?: string | null
   lane?: string
   rupee_only_debit?: boolean
   weight_gm?: number
@@ -51,12 +54,21 @@ export type CustomerAccountData = {
     balance_due_inr: number
     metal_balance_gm?: number
     gold_metal_balance_gm?: number
+    silver_metal_balance_gm?: number
     has_gold_metal?: boolean
+    has_silver_metal?: boolean
     transaction_count: number
     opening_balance_inr?: number
     opening_balance_metal_gm?: number
   }
   transactions: CustomerAccountTx[]
+}
+
+function formatMetalTypeLabel(raw?: string | null): string {
+  const s = String(raw || '').trim().toLowerCase()
+  if (s === 'gold') return 'Gold'
+  if (s === 'silver') return 'Silver'
+  return ''
 }
 
 function rankCustomersForQuery(list: ErpCustomer[], q: string): ErpCustomer[] {
@@ -284,8 +296,10 @@ export function ErpCustomerAccountPanel({
     setBusy(true)
     try {
       if (ledgerEntryId) {
+        const tx = account?.transactions.find((row) => row.ledger_entry_id === ledgerEntryId)
         await axios.post(`/api/reseller/erp/ledger/entries/${ledgerEntryId}/convert-inr-to-metal`, {
           metal_rate_per_g: rate,
+          jewellery_metal: tx?.jewellery_metal || undefined,
         })
       } else if (billId) {
         await axios.post(`/api/reseller/erp/bills/${billId}/convert-inr-to-metal`, {
@@ -479,11 +493,13 @@ export function ErpCustomerAccountPanel({
         <>
           <div
             className={`grid grid-cols-2 gap-2 ${
-              metalView && account.summary.has_gold_metal
-                ? 'sm:grid-cols-5'
-                : metalView
-                  ? 'sm:grid-cols-4'
-                  : 'sm:grid-cols-3'
+              metalView && account.summary.has_gold_metal && account.summary.has_silver_metal
+                ? 'sm:grid-cols-3 lg:grid-cols-6'
+                : metalView && (account.summary.has_gold_metal || account.summary.has_silver_metal)
+                  ? 'sm:grid-cols-3 lg:grid-cols-5'
+                  : metalView
+                    ? 'sm:grid-cols-4'
+                    : 'sm:grid-cols-3'
             }`}
           >
             {[
@@ -509,6 +525,16 @@ export function ErpCustomerAccountPanel({
                             v: formatMetalGm(account.summary.gold_metal_balance_gm) || '0.000 g',
                             sub: metalBalanceHint(account.summary.gold_metal_balance_gm || 0),
                             accent: Math.abs(account.summary.gold_metal_balance_gm || 0) >= 0.0005,
+                          },
+                        ]
+                      : []),
+                    ...(account.summary.has_silver_metal
+                      ? [
+                          {
+                            l: 'Silver metal balance',
+                            v: formatMetalGm(account.summary.silver_metal_balance_gm) || '0.000 g',
+                            sub: metalBalanceHint(account.summary.silver_metal_balance_gm || 0),
+                            accent: Math.abs(account.summary.silver_metal_balance_gm || 0) >= 0.0005,
                           },
                         ]
                       : []),
@@ -555,50 +581,74 @@ export function ErpCustomerAccountPanel({
             </button>
           </div>
           <div className="overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)]">
-            <table className="min-w-full text-left text-xs">
+            <table className="w-full min-w-[720px] table-fixed text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
               <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
                 <tr>
-                  <th className="px-3 py-2.5">Date</th>
-                  <th className="px-3 py-2.5">Type</th>
-                  <th className="px-3 py-2.5">Bill / ref</th>
-                  <th className="px-3 py-2.5">Description</th>
-                  <th className="px-3 py-2.5 text-right">Weight</th>
-                  <th className="px-3 py-2.5 text-right">Debit</th>
-                  <th className="px-3 py-2.5 text-right">Credit</th>
-                  <th className="px-3 py-2.5 text-right">Balance</th>
-                  {metalView ? <th className="px-3 py-2.5 text-right">Metal balance</th> : null}
-                  {metalView ? <th className="px-3 py-2.5"> </th> : null}
+                  <th className="px-2.5 py-2.5 sm:px-3">Date</th>
+                  <th className="px-2.5 py-2.5 sm:px-3">Type</th>
+                  {metalView ? <th className="px-2.5 py-2.5 sm:px-3">Metal type</th> : null}
+                  <th className="px-2.5 py-2.5 sm:px-3">Bill / ref</th>
+                  <th className="px-2.5 py-2.5 sm:px-3">Description</th>
+                  <th className="px-2.5 py-2.5 text-right sm:px-3">Weight</th>
+                  <th className="px-2.5 py-2.5 text-right sm:px-3">Debit</th>
+                  <th className="px-2.5 py-2.5 text-right sm:px-3">Credit</th>
+                  <th className="px-2.5 py-2.5 text-right sm:px-3">Balance</th>
+                  {metalView ? <th className="px-2.5 py-2.5 text-right sm:px-3">Metal balance</th> : null}
+                  {metalView && account.summary.has_gold_metal ? (
+                    <th className="px-2.5 py-2.5 text-right sm:px-3">Gold bal.</th>
+                  ) : null}
+                  {metalView && account.summary.has_silver_metal ? (
+                    <th className="px-2.5 py-2.5 text-right sm:px-3">Silver bal.</th>
+                  ) : null}
+                  {metalView ? <th className="px-2.5 py-2.5 sm:px-3"> </th> : null}
                 </tr>
               </thead>
               <tbody>
                 {account.transactions.map((t, i) => (
                   <tr key={`${t.date}-${t.ref}-${i}`} className="border-t border-[var(--color-slate-700,#e8e4df)]/60">
-                    <td className="whitespace-nowrap px-3 py-2">{formatErpDateDdMmYyyy(t.date)}</td>
-                    <td className="px-3 py-2">{formatLedgerTransactionKind(t.kind)}</td>
-                    <td className="px-3 py-2 font-mono">{t.ref || '—'}</td>
-                    <td className="max-w-[140px] truncate px-3 py-2">{t.description}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                    <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-3">{formatErpDateDdMmYyyy(t.date)}</td>
+                    <td className="px-2.5 py-2.5 sm:px-3">{formatLedgerTransactionKind(t.kind)}</td>
+                    {metalView ? (
+                      <td className="px-2.5 py-2.5 capitalize sm:px-3">
+                        {formatMetalTypeLabel(t.jewellery_metal) || '—'}
+                      </td>
+                    ) : null}
+                    <td className="px-2.5 py-2.5 font-mono sm:px-3">{t.ref || '—'}</td>
+                    <td className="max-w-[10rem] truncate px-2.5 py-2.5 sm:px-3" title={t.description}>
+                      {t.description}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                       {t.weight_gm && t.weight_gm > 0 ? `${t.weight_gm.toFixed(3)} g` : '—'}
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                    <td className="px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                       {formatLedgerDebitCell(t, { laneLedger: metalView, splitMetalColumn: metalView })}
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                    <td className="px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                       {formatLedgerVirtualMetalCredit(t, { laneLedger: metalView, splitMetalColumn: metalView })}
                     </td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                    <td className="px-2.5 py-2.5 text-right font-semibold tabular-nums sm:px-3">
                       {formatLedgerBalanceCell(t.balance_inr, t.balance_metal_gm, {
                         laneLedger: metalView,
                         splitMetalColumn: metalView,
                       })}
                     </td>
                     {metalView ? (
-                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                         {formatMetalBalanceCell(t.balance_metal_gm)}
                       </td>
                     ) : null}
+                    {metalView && account.summary.has_gold_metal ? (
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
+                        {formatMetalBalanceCell(t.balance_gold_metal_gm)}
+                      </td>
+                    ) : null}
+                    {metalView && account.summary.has_silver_metal ? (
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
+                        {formatMetalBalanceCell(t.balance_silver_metal_gm)}
+                      </td>
+                    ) : null}
                     {metalView ? (
-                      <td className="px-2 py-2">
+                      <td className="px-2 py-2.5">
                         {metalLedgerEnabled &&
                         t.ledger_entry_id &&
                         (t.credit > 0 || t.debit > 0) &&
@@ -614,7 +664,7 @@ export function ErpCustomerAccountPanel({
                               })
                             }
                           >
-                            Apply ₹ rate
+                            Convert ₹→metal
                           </button>
                         ) : null}
                         {metalLedgerEnabled &&

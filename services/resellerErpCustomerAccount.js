@@ -901,28 +901,41 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
         : 0;
 
     let goldRun = 0;
+    let silverRun = 0;
     let hasGoldMetal = false;
-    const withGold = transactions.map((t) => {
+    let hasSilverMetal = false;
+    const withMetalKinds = transactions.map((t) => {
         const kind = inferLedgerMetalKind(t);
         const d = Number(t.debit_metal_gm) || 0;
         const c = Number(t.credit_metal_gm) || 0;
         const w = Number(t.weight_gm) || 0;
-        if (kind === 'gold' && (Math.abs(d) >= 0.0005 || Math.abs(c) >= 0.0005 || Math.abs(w) >= 0.0005)) {
+        const hasMetalMove =
+            Math.abs(d) >= 0.0005 || Math.abs(c) >= 0.0005 || Math.abs(w) >= 0.0005;
+        if (kind === 'gold' && hasMetalMove) {
             hasGoldMetal = true;
             goldRun += d - c;
+        }
+        if (kind === 'silver' && hasMetalMove) {
+            hasSilverMetal = true;
+            silverRun += d - c;
         }
         return {
             ...t,
             jewellery_metal: kind,
             balance_gold_metal_gm: roundMetalGm(goldRun),
+            balance_silver_metal_gm: roundMetalGm(silverRun),
         };
     });
-    const goldMetalBalance = withGold.length
-        ? withGold[withGold.length - 1].balance_gold_metal_gm
+    const goldMetalBalance = withMetalKinds.length
+        ? withMetalKinds[withMetalKinds.length - 1].balance_gold_metal_gm
+        : 0;
+    const silverMetalBalance = withMetalKinds.length
+        ? withMetalKinds[withMetalKinds.length - 1].balance_silver_metal_gm
         : 0;
     if (Math.abs(goldMetalBalance) >= 0.0005) hasGoldMetal = true;
+    if (Math.abs(silverMetalBalance) >= 0.0005) hasSilverMetal = true;
 
-    let transactionsOut = withGold;
+    let transactionsOut = withMetalKinds;
     if (hasFromFilter) {
         const hasOpeningEntry = orderedRows.some(
             (r) => r.kind === 'opening' || r.kind === 'opening_balance',
@@ -944,7 +957,7 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
                     debit_metal_gm: 0,
                     credit_metal_gm: 0,
                 },
-                ...withGold,
+                ...withMetalKinds,
             ];
         }
     }
@@ -964,7 +977,9 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
             balance_due_inr: balanceDue,
             metal_balance_gm: roundMetalGm(metalBalance),
             gold_metal_balance_gm: roundMetalGm(goldMetalBalance),
+            silver_metal_balance_gm: roundMetalGm(silverMetalBalance),
             has_gold_metal: hasGoldMetal,
+            has_silver_metal: hasSilverMetal,
             transaction_count: transactionsOut.length,
             opening_balance_inr: hasFromFilter ? openingInr : undefined,
             opening_balance_metal_gm: hasFromFilter ? openingMetalGm : undefined,
@@ -1484,16 +1499,45 @@ function customerAccountToCsv(account) {
     lines.push('');
     push(['Balance due', account.summary.balance_due_inr]);
     push(['Metal balance (g)', account.summary.metal_balance_gm ?? 0]);
+    if (account.summary.has_gold_metal) {
+        push(['Gold metal balance (g)', account.summary.gold_metal_balance_gm ?? 0]);
+    }
+    if (account.summary.has_silver_metal) {
+        push(['Silver metal balance (g)', account.summary.silver_metal_balance_gm ?? 0]);
+    }
     lines.push('');
-    push(['DATE', 'PARTICULARS', 'REF. DATE', 'WEIGHT (g)', 'DEBIT ₹', 'CREDIT ₹', 'BALANCE ₹', 'METAL BAL (g)']);
+    const showMetalType =
+        !!account.summary.has_gold_metal || !!account.summary.has_silver_metal;
+    push([
+        'DATE',
+        'TYPE',
+        ...(showMetalType ? ['METAL TYPE'] : []),
+        'PARTICULARS',
+        'REF. DATE',
+        'WEIGHT (g)',
+        'DEBIT ₹',
+        'CREDIT ₹',
+        'BALANCE ₹',
+        'METAL BAL (g)',
+        ...(account.summary.has_gold_metal ? ['GOLD METAL BAL (g)'] : []),
+        ...(account.summary.has_silver_metal ? ['SILVER METAL BAL (g)'] : []),
+    ]);
     for (const t of account.transactions) {
         const particulars =
             t.kind === 'sale'
                 ? `(V NO: ${t.ref}) SALES A/C -`
                 : t.description || t.kind;
         const wt = Number(t.weight_gm) || 0;
+        const metalType =
+            t.jewellery_metal === 'gold'
+                ? 'Gold'
+                : t.jewellery_metal === 'silver'
+                  ? 'Silver'
+                  : '';
         push([
             fmtLedgerDate(t.date),
+            String(t.kind || ''),
+            ...(showMetalType ? [metalType] : []),
             particulars,
             t.credit > 0 ? fmtLedgerDate(t.date) : '',
             wt > 0 ? wt.toFixed(3) : '',
@@ -1501,6 +1545,20 @@ function customerAccountToCsv(account) {
             t.credit ? Number(t.credit).toFixed(2) : '',
             Number(t.balance_inr).toFixed(2),
             t.balance_metal_gm != null ? Number(t.balance_metal_gm).toFixed(3) : '',
+            ...(account.summary.has_gold_metal
+                ? [
+                      t.balance_gold_metal_gm != null
+                          ? Number(t.balance_gold_metal_gm).toFixed(3)
+                          : '',
+                  ]
+                : []),
+            ...(account.summary.has_silver_metal
+                ? [
+                      t.balance_silver_metal_gm != null
+                          ? Number(t.balance_silver_metal_gm).toFixed(3)
+                          : '',
+                  ]
+                : []),
         ]);
     }
     return lines.join('\r\n');

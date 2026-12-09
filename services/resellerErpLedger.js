@@ -1546,18 +1546,31 @@ function registerResellerErpLedgerRoutes(app, deps) {
                 if (['payment_out', 'purchase', 'expense', 'salary'].includes(et)) signedGm = -gm;
                 else if (et === 'adjustment' && Number(row.amount_inr) < 0) signedGm = -gm;
                 let narration = trimStr(row.narration, 2000);
+                // Drop prior metal→₹ revert markers so grams are active again.
+                narration = narration
+                    .replace(/\s*·\s*Reverted\s+[\d.,]+\s*g\s*@[^·]*/gi, '')
+                    .trim();
                 const bit = `Converted ₹${inr.toFixed(2)} @ ₹${rate}/g → ${Math.abs(gm).toFixed(3)} g`;
                 narration = narration ? `${narration} · ${bit}` : bit;
+                const weightKg = Math.abs(gm) / 1000;
+                const jewelleryMetal =
+                    normalizeJewelleryMetal(req.body.jewellery_metal || req.body.jewelleryMetal) ||
+                    normalizeJewelleryMetal(row.jewellery_metal) ||
+                    'silver';
                 const updated = await query(
                     `UPDATE reseller_erp_ledger_entries SET
                         amount_inr = 0,
                         metal_gm = $1,
-                        payment_mode = CASE WHEN LOWER(COALESCE(payment_mode, '')) IN ('cash','upi','neft','imps','cheque','card','gpay','bank','mixed') THEN 'metal' ELSE payment_mode END,
-                        narration = $2,
+                        weight_kg = $2,
+                        metal_cleared_gm = NULL,
+                        virtual_metal_inr = false,
+                        jewellery_metal = COALESCE(jewellery_metal, $3),
+                        payment_mode = 'metal',
+                        narration = $4,
                         updated_at = NOW()
-                     WHERE id = $3 AND reseller_user_id = $4
+                     WHERE id = $5 AND reseller_user_id = $6
                      RETURNING *`,
-                    [signedGm, narration, id, req.user.id],
+                    [signedGm, weightKg, jewelleryMetal, narration, id, req.user.id],
                 );
                 res.json({ success: true, entry: mapLedgerEntry(updated[0]), metal_gm: Math.abs(gm), rate_per_g: rate });
             } catch (e) {
@@ -1726,6 +1739,7 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     `UPDATE reseller_erp_ledger_entries SET
                         amount_inr = $1,
                         metal_gm = NULL,
+                        weight_kg = NULL,
                         metal_cleared_gm = NULL,
                         virtual_metal_inr = false,
                         payment_mode = CASE WHEN LOWER(COALESCE(payment_mode, '')) = 'metal' THEN 'cash' ELSE payment_mode END,
@@ -1824,31 +1838,70 @@ function registerResellerErpLedgerRoutes(app, deps) {
                 if (metalBal >= -0.0005) {
                     return res.status(400).json({ error: 'No metal credit to convert (metal balance is not negative)' });
                 }
-                const gm = roundMetalGm(Math.abs(metalBal));
-                const inrOffset = Math.round(gm * rate * 100) / 100;
-                const entryDate = parseDateOrNull(req.body.entry_date) || new Date().toISOString().slice(0, 10);
-                const referenceNo = await nextMetalRef(query, req.user.id, 'MB', ledgerScope);
-                const narration = `Metal credit converted to ₹ balance ${gm.toFixed(3)} g @ ₹${rate}/g`;
-                const rows = await query(
-                    `INSERT INTO reseller_erp_ledger_entries (
-                        reseller_user_id, entry_date, entry_type, amount_inr, customer_id,
-                        payment_mode, reference_no, narration, is_suspense, ledger_scope,
-                        metal_gm, metal_cleared_gm, virtual_metal_inr
-                     ) VALUES ($1,$2,'adjustment',$3,$4,'metal',$5,$6,false,$7,$8,NULL,false)
-                     RETURNING *`,
-                    [
-                        req.user.id,
-                        entryDate,
-                        inrOffset,
-                        customerId,
-                        referenceNo,
-                        narration,
-                        ledgerScope,
-                        gm,
-                        null,
-                    ],
+                const goldBal = Number(account.summary.gold_metal_balance_gm) || 0;
+                const silverBal = Number(account.summary.silver_metal_balance_gm) || 0;
+                const wantKind = normalizeJewelleryMetal(
+                    req.body.jewellery_metal || req.body.jewelleryMetal,
                 );
-                res.json({ success: true, entry: mapLedgerEntry(rows[0]) });
+                const convertParts = [];
+                if (wantKind === 'gold') {
+                    if (goldBal >= -0.0005) {
+                        return res.status(400).json({ error: 'No gold metal credit to convert' });
+                    }
+                    convertParts.push({ kind: 'gold', gm: roundMetalGm(Math.abs(goldBal)) });
+                } else if (wantKind === 'silver') {
+                    if (silverBal >= -0.0005) {
+                        return res.status(400).json({ error: 'No silver metal credit to convert' });
+                    }
+                    convertParts.push({ kind: 'silver', gm: roundMetalGm(Math.abs(silverBal)) });
+                } else {
+                    if (goldBal < -0.0005) {
+                        convertParts.push({ kind: 'gold', gm: roundMetalGm(Math.abs(goldBal)) });
+                    }
+                    if (silverBal < -0.0005) {
+                        convertParts.push({ kind: 'silver', gm: roundMetalGm(Math.abs(silverBal)) });
+                    }
+                    if (!convertParts.length) {
+                        convertParts.push({
+                            kind: 'silver',
+                            gm: roundMetalGm(Math.abs(metalBal)),
+                        });
+                    }
+                }
+                const entryDate = parseDateOrNull(req.body.entry_date) || new Date().toISOString().slice(0, 10);
+                const created = [];
+                for (const part of convertParts) {
+                    const inrOffset = Math.round(part.gm * rate * 100) / 100;
+                    const referenceNo = await nextMetalRef(query, req.user.id, 'MB', ledgerScope);
+                    const metalWord = part.kind === 'gold' ? 'Gold metal' : 'Metal';
+                    const narration = `${metalWord} credit converted to ₹ balance ${part.gm.toFixed(3)} g @ ₹${rate}/g`;
+                    const rows = await query(
+                        `INSERT INTO reseller_erp_ledger_entries (
+                            reseller_user_id, entry_date, entry_type, amount_inr, customer_id,
+                            payment_mode, reference_no, narration, is_suspense, ledger_scope,
+                            metal_gm, metal_cleared_gm, virtual_metal_inr, jewellery_metal, weight_kg
+                         ) VALUES ($1,$2,'adjustment',$3,$4,'metal',$5,$6,false,$7,$8,NULL,false,$9,$10)
+                         RETURNING *`,
+                        [
+                            req.user.id,
+                            entryDate,
+                            inrOffset,
+                            customerId,
+                            referenceNo,
+                            narration,
+                            ledgerScope,
+                            part.gm,
+                            part.kind,
+                            part.gm / 1000,
+                        ],
+                    );
+                    created.push(mapLedgerEntry(rows[0]));
+                }
+                res.json({
+                    success: true,
+                    entry: created[0] || null,
+                    entries: created,
+                });
             } catch (e) {
                 console.error('convert-metal-credit:', e);
                 res.status(500).json({ error: e.message || 'Failed to convert metal credit' });
@@ -1902,6 +1955,10 @@ function registerResellerErpLedgerRoutes(app, deps) {
             )
                 .toLowerCase()
                 .replace(/[\s-]+/g, '_');
+            const nextJewelleryMetal =
+                normalizeJewelleryMetal(req.body.jewellery_metal || req.body.jewelleryMetal) ||
+                normalizeJewelleryMetal(prev.jewellery_metal) ||
+                null;
             const rows = await query(
                 `UPDATE reseller_erp_ledger_entries SET
                     entry_date = COALESCE($1::date, entry_date),
@@ -1919,8 +1976,9 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     weight_kg = $13,
                     metal_gm = $14,
                     ledger_category = COALESCE($15, ledger_category),
+                    jewellery_metal = COALESCE($16, jewellery_metal),
                     updated_at = NOW()
-                 WHERE id = $16 AND reseller_user_id = $17
+                 WHERE id = $17 AND reseller_user_id = $18
                  RETURNING *`,
                 [
                     entryDate,
@@ -1938,6 +1996,7 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     nextWeightKg,
                     nextMetal,
                     nextLedgerCategoryRaw || null,
+                    nextJewelleryMetal,
                     id,
                     req.user.id,
                 ],

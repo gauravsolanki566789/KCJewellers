@@ -355,6 +355,7 @@ export type ErpLedgerEntry = {
   employee_id?: number | null
   weight_kg?: number | null
   metal_gm?: number | null
+  jewellery_metal?: 'gold' | 'silver' | string | null
   created_at?: string | null
   updated_at?: string | null
 }

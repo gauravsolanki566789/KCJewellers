@@ -145,10 +145,26 @@ function metalGmForRunningBalance(row) {
     return metalGmFromLedgerRow(row);
 }
 
+/** Line was converted metal→₹ — do not rehydrate grams from weight_kg / narration. */
+function isMetalConvertedToInrRow(row) {
+    if (!row || typeof row !== 'object') return false;
+    const gm = Number(row.metal_gm);
+    if (Number.isFinite(gm) && Math.abs(gm) >= 0.0005) return false;
+    const nar = String(row.narration || '');
+    if (/reverted\s+[\d.,]+\s*g\b/i.test(nar) && /→\s*₹/.test(nar)) return true;
+    const mode = String(row.payment_mode || '').toLowerCase();
+    const inr = Math.abs(Number(row.amount_inr) || 0);
+    if (inr >= 0.01 && mode && mode !== 'metal' && /metal received|gold metal received/i.test(nar)) {
+        return true;
+    }
+    return false;
+}
+
 function metalGmFromLedgerRow(row) {
     if (!row || typeof row !== 'object') return 0;
     const gm = Number(row.metal_gm);
     if (Number.isFinite(gm) && Math.abs(gm) >= 0.0005) return roundMetalGm(gm);
+    if (isMetalConvertedToInrRow(row)) return 0;
     const jewellery = looksJewelleryMetalRow(row);
     const kg = Number(row.weight_kg);
     if (jewellery && Number.isFinite(kg) && kg > 0) {
@@ -256,6 +272,7 @@ module.exports = {
     parseMetalGm,
     isFixedAssetMetalRow,
     isVirtualMetalInrOffsetRow,
+    isMetalConvertedToInrRow,
     metalRatePerGFromLedgerRow,
     sanitizeLedgerDescription,
     virtualMetalReceiptSettlement,
