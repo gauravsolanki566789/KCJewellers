@@ -96,7 +96,7 @@ async function sumBatchSkuWeightsGm(query, resellerUserId, batchId) {
     const rows = await query(
         `SELECT UPPER(TRIM(sku)) AS sku_key, COALESCE(SUM(avg_weight), 0)::float8 AS sum_gm
          FROM reseller_erp_stock_pieces
-         WHERE reseller_user_id = $1 AND stock_batch_id = $2::uuid
+         WHERE reseller_user_id = $1 AND batch_id = $2::uuid
            AND sku IS NOT NULL AND TRIM(sku) <> ''
          GROUP BY UPPER(TRIM(sku))`,
         [resellerUserId, batchId],

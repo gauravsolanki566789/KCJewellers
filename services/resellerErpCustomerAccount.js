@@ -22,6 +22,26 @@ const {
     inferLedgerMetalKind,
 } = require('./erpLedgerMetal');
 
+function ledgerEntryShowsMetalMovement(entry, metalGmDisplay, metalDc) {
+    const mode = String(entry?.payment_mode || '').toLowerCase();
+    if (mode === 'metal') return true;
+    const w = Number(metalGmDisplay) || 0;
+    if (Math.abs(w) >= 0.0005) return true;
+    const d = Number(metalDc?.debit_metal_gm) || 0;
+    const c = Number(metalDc?.credit_metal_gm) || 0;
+    return Math.abs(d) >= 0.0005 || Math.abs(c) >= 0.0005;
+}
+
+function transactionShowsMetalMovement(t) {
+    const w = Number(t.weight_gm) || 0;
+    if (Math.abs(w) >= 0.0005) return true;
+    const d = Number(t.debit_metal_gm) || 0;
+    const c = Number(t.credit_metal_gm) || 0;
+    if (Math.abs(d) >= 0.0005 || Math.abs(c) >= 0.0005) return true;
+    const mode = String(t.payment_mode || '').toLowerCase();
+    return mode === 'metal';
+}
+
 function normDate(d) {
     return normDateIso(d);
 }
@@ -844,7 +864,9 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
             credit_metal_gm: metalDc.credit_metal_gm,
             virtual_metal_inr: !!p.virtual_metal_inr,
             metal_cleared_gm: p.metal_cleared_gm != null ? roundMetalGm(p.metal_cleared_gm) : undefined,
-            jewellery_metal: inferLedgerMetalKind(p),
+            jewellery_metal: ledgerEntryShowsMetalMovement(p, metalGmDisplay, metalDc)
+                ? inferLedgerMetalKind(p)
+                : null,
         });
     }
 
@@ -905,12 +927,14 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
     let hasGoldMetal = false;
     let hasSilverMetal = false;
     const withMetalKinds = transactions.map((t) => {
-        const kind = inferLedgerMetalKind(t);
+        const showsMetal = transactionShowsMetalMovement(t);
+        const kind = showsMetal ? inferLedgerMetalKind(t) : null;
         const d = Number(t.debit_metal_gm) || 0;
         const c = Number(t.credit_metal_gm) || 0;
         const w = Number(t.weight_gm) || 0;
         const hasMetalMove =
-            Math.abs(d) >= 0.0005 || Math.abs(c) >= 0.0005 || Math.abs(w) >= 0.0005;
+            showsMetal &&
+            (Math.abs(d) >= 0.0005 || Math.abs(c) >= 0.0005 || Math.abs(w) >= 0.0005);
         if (kind === 'gold' && hasMetalMove) {
             hasGoldMetal = true;
             goldRun += d - c;

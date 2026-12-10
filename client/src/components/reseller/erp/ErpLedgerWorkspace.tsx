@@ -1184,7 +1184,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       alert('Select a customer to set opening balance')
       return
     }
-    if (metalLedgerShop && !form.ledger_category) {
+    const needsCategory =
+      metalLedgerShop &&
+      (form.currency === 'metal' || convertInrToGm || form.payment_mode === 'metal')
+    if (needsCategory && !form.ledger_category) {
       alert('Select a category')
       return
     }
@@ -2084,14 +2087,16 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
 
   const renderEntryRow = (e: ErpLedgerEntry, editing: boolean) => {
     const d = editing ? editDraft : e
-    const metalTypeLabel =
-      String(e.jewellery_metal || '').toLowerCase() === 'gold'
+    const metalGmEntry = ledgerEntryMetalGm(e)
+    const isMetalEntry =
+      metalGmEntry > 0 || String(e.payment_mode || '').toLowerCase() === 'metal'
+    const metalTypeLabel = !isMetalEntry
+      ? '—'
+      : String(e.jewellery_metal || '').toLowerCase() === 'gold'
         ? 'Gold'
         : String(e.jewellery_metal || '').toLowerCase() === 'silver'
           ? 'Silver'
-          : ledgerEntryMetalGm(e) > 0 || String(e.payment_mode || '').toLowerCase() === 'metal'
-            ? 'Silver'
-            : '—'
+          : '—'
     if (editing) {
       return (
         <tr key={e.id} className="border-t border-[var(--color-slate-700,#e8e4df)]/60 bg-blue-50/40">
@@ -3135,24 +3140,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                 {metalLedgerShop ? <option value="opening">Opening balance</option> : null}
               </select>
             </label>
-            {metalLedgerShop ? (
-              <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-                Category
-                <select
-                  className={`${erpInputCls} mt-1`}
-                  value={form.ledger_category}
-                  onChange={(e) => setForm({ ...form, ledger_category: e.target.value })}
-                >
-                  <option value="">Select category…</option>
-                  {categoryOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            {metalLedgerShop && form.entry_type === 'opening' ? (
+                {metalLedgerShop && form.entry_type === 'opening' ? (
               <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                 Opening side
                 <select

@@ -22,6 +22,7 @@ import { formatPvGrams, formatPvWeightGrams } from '@/lib/erp-pv-weight'
 import { formatPvCategoryLabel } from '@/lib/erp-pv-category'
 import {
   formatPvDisplaySummary,
+  formatPvMetalLabel,
   pvAllowedSkuSet,
   revalidatePvPreviewRows,
   roundStockGm,
@@ -326,11 +327,14 @@ export function ErpProductsWorkspace() {
   }, [pieces])
 
   const buildPvPreviewRows = (rawRows: Record<string, unknown>[], pv: ActivePv | null): ExcelPreviewRow[] => {
+    const pvMetal =
+      formatPvMetalLabel(pv?.metal_type || '') ||
+      (pv?.metal_type && String(pv.metal_type).toUpperCase().includes('GOLD') ? 'Gold' : '')
     const base = rawRows.map((raw, i) => ({
       id: `r${i}`,
       sku: pickExcelSku(raw),
       weight: pickExcelWeight(raw),
-      metal: pickExcelMetal(raw),
+      metal: pickExcelMetal(raw) || pvMetal,
       purity: pickExcelPurity(raw),
       accepted: true,
       reason: 'OK — matches PV',
@@ -346,7 +350,9 @@ export function ErpProductsWorkspace() {
     rows: Record<string, unknown>[],
     fileName: string,
     appendToBatchId?: string,
+    opts?: { notify?: boolean },
   ) => {
+    const notify = opts?.notify !== false
     const isAppend = !!appendToBatchId
     const res = await axios.post<{
       batch_id: string
@@ -387,19 +393,22 @@ export function ErpProductsWorkspace() {
       detail += ` · PV ${res.data.purchase_voucher.pv_number}: pending ${formatPvWeightGrams(res.data.purchase_voucher.pending_weight_kg)}`
     }
     setMsg(detail)
-    if (res.data.rejected_rows?.length) {
-      appAlert(
-        `${res.data.rejected_rows.length} row(s) were not uploaded — fix SKU / weight to match this PV${
-          res.data.allowed_skus?.length ? ` (SKUs: ${res.data.allowed_skus.join(', ')})` : ''
-        }.`,
-        'error',
-      )
-    } else {
-      appAlert(detail, 'success')
-    }
     await loadBatches()
     await loadBatch(res.data.batch_id)
     if (isAppend) await loadImports(res.data.batch_id)
+    if (notify) {
+      if (res.data.rejected_rows?.length) {
+        appAlert(
+          `${res.data.rejected_rows.length} row(s) were not uploaded — fix SKU / weight to match this PV${
+            res.data.allowed_skus?.length ? ` (SKUs: ${res.data.allowed_skus.join(', ')})` : ''
+          }.`,
+          'error',
+        )
+      } else {
+        appAlert(detail, 'success')
+      }
+    }
+    return res.data
   }
 
   const onFile = async (file: File, appendToBatchId?: string) => {
@@ -467,10 +476,19 @@ export function ErpProductsWorkspace() {
           next.Gross = w
           next.gross_weight = w
         }
+        const metal = String(r.metal || '').trim()
+        if (metal) {
+          next.MetalType = metal
+          next.metal_type = metal
+          next.Metal = metal
+        }
         return next
       })
-      await uploadRowsToServer(rows, excelPreview.fileName, excelPreview.appendToBatchId)
+      await uploadRowsToServer(rows, excelPreview.fileName, excelPreview.appendToBatchId, {
+        notify: false,
+      })
       setExcelPreview(null)
+      appAlert('Stock uploaded for this PV.', 'success')
     } catch (e) {
       setMsgTone('err')
       setMsg(erpErr(e))

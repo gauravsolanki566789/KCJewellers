@@ -1300,6 +1300,12 @@ function registerResellerErpLedgerRoutes(app, deps) {
             }
             let referenceNo = trimStr(req.body.reference_no, 120);
             let narration = trimStr(req.body.narration, 2000);
+            if (
+                !(resolvedMetalGm != null && Math.abs(resolvedMetalGm) >= 0.0005) &&
+                paymentMode !== 'metal'
+            ) {
+                jewelleryMetal = null;
+            }
             const entryDate = await coerceLedgerEntryDate(req, req.body.entry_date, query);
             if (entryType === 'opening') {
                 if (!customerId) {
@@ -1395,6 +1401,18 @@ function registerResellerErpLedgerRoutes(app, deps) {
             if (fixedAssetMetal) {
                 virtualMetalFlag = false;
                 metalClearedGm = null;
+            }
+            if (
+                entryType === 'payment_in' &&
+                !narration &&
+                amount > 0 &&
+                paymentMode !== 'metal' &&
+                !(resolvedMetalGm != null && Math.abs(resolvedMetalGm) >= 0.0005)
+            ) {
+                const modeUp = paymentMode.toUpperCase();
+                if (['NEFT', 'IMPS', 'RTGS', 'UPI', 'GPAY', 'CHEQUE', 'CARD', 'BANK'].includes(modeUp)) {
+                    narration = `${modeUp} - PAYMENT RECEIVED`;
+                }
             }
             if (
                 entryType === 'payment_in' &&

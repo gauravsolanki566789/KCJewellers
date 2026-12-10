@@ -64,8 +64,14 @@ export type CustomerAccountData = {
   transactions: CustomerAccountTx[]
 }
 
-function formatMetalTypeLabel(raw?: string | null): string {
-  const s = String(raw || '').trim().toLowerCase()
+function formatMetalTypeLabel(tx: CustomerAccountTx): string {
+  const w = Number(tx.weight_gm) || 0
+  const hasMetal =
+    Math.abs(w) >= 0.0005 ||
+    Math.abs(tx.debit_metal_gm ?? 0) >= 0.0005 ||
+    Math.abs(tx.credit_metal_gm ?? 0) >= 0.0005
+  if (!hasMetal) return ''
+  const s = String(tx.jewellery_metal || '').trim().toLowerCase()
   if (s === 'gold') return 'Gold'
   if (s === 'silver') return 'Silver'
   return ''
@@ -610,7 +616,7 @@ export function ErpCustomerAccountPanel({
                     <td className="px-2.5 py-2.5 sm:px-3">{formatLedgerTransactionKind(t.kind)}</td>
                     {metalView ? (
                       <td className="px-2.5 py-2.5 capitalize sm:px-3">
-                        {formatMetalTypeLabel(t.jewellery_metal) || '—'}
+                        {formatMetalTypeLabel(t) || '—'}
                       </td>
                     ) : null}
                     <td className="px-2.5 py-2.5 font-mono sm:px-3">{t.ref || '—'}</td>

@@ -125,9 +125,27 @@ function fmtReceiptDate(iso) {
     return `${d}-${m}-${y.slice(2)}`;
 }
 
+function paymentModeLedgerLabel(mode) {
+    const m = String(mode || '')
+        .trim()
+        .toLowerCase();
+    if (!m || m === 'other' || m === 'metal') return '';
+    if (m === 'neft') return 'NEFT';
+    if (m === 'imps') return 'IMPS';
+    if (m === 'rtgs') return 'RTGS';
+    if (m === 'upi' || m === 'gpay') return 'UPI';
+    if (m === 'cheque') return 'CHEQUE';
+    if (m === 'card') return 'CARD';
+    if (m === 'cash') return 'CASH';
+    if (m === 'bank') return 'BANK';
+    if (m === 'mixed') return 'MIXED';
+    return m.toUpperCase();
+}
+
 function formatLedgerPaymentDescription(p, customerName, shadowBillById) {
     const ref = String(p.reference_no || '').trim();
     const nar = String(p.narration || '').trim();
+    const modeLabel = paymentModeLedgerLabel(p.payment_mode);
     if (/^REC\d{4}-\d+/i.test(ref) || /^REC\d+$/i.test(ref)) {
         if (nar) return compactVnoPaymentLine(ref, ref, nar);
         return `(V NO: ${ref}) CASH - CASH RECEIVED`;
@@ -154,9 +172,13 @@ function formatLedgerPaymentDescription(p, customerName, shadowBillById) {
     if (nar) {
         if (/^\(V NO:/i.test(nar)) return compactExistingVnoDescription(nar, ref);
         if (ref) return compactVnoPaymentLine(ref, ref, nar);
+        if (modeLabel && !/cash received/i.test(nar)) {
+            return nar.toUpperCase().startsWith(modeLabel) ? nar : `${modeLabel} - ${nar}`;
+        }
         return compactBankNarrationBody('', nar) || nar;
     }
     if (ref) return compactVnoPaymentLine(ref, ref, '');
+  if (modeLabel) return `${modeLabel} - PAYMENT RECEIVED`;
     return 'CASH - CASH RECEIVED';
 }
 
