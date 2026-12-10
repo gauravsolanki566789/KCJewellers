@@ -49,6 +49,24 @@ export function formatPvLinePurityPct(raw: unknown): string {
 }
 
 /** Bucket key for per-line weight caps — gold PVs split same SKU by purity. */
+/** When Excel purity is blank, use the sole PV line purity for that SKU (gold PV). */
+export function inferPvBucketPurityPct(
+  skuKey: string,
+  rowPurity: number | null,
+  pv: PvLabelSource | null | undefined,
+): number | null {
+  if (rowPurity != null && Number.isFinite(rowPurity) && rowPurity > 0) return rowPurity
+  if (!pv || !skuKey) return null
+  const lines = (pv.pv_lines || []).filter(
+    (l) => String(l.sku || '').trim().toUpperCase() === skuKey,
+  )
+  const purities = lines
+    .map((l) => Number(l.metal_pct))
+    .filter((p) => Number.isFinite(p) && p > 0)
+  if (purities.length === 1) return purities[0]!
+  return null
+}
+
 export function pvSkuPurityBucketKey(
   sku: string,
   metalPct: unknown,
@@ -293,10 +311,23 @@ export function revalidatePvPreviewRows<T extends PvPreviewRowLike>(
       }
     }
 
-    const bucketKey = skuKey ? pvSkuPurityBucketKey(skuKey, rowPurity, isGoldPv) : ''
+    const bucketPurity = inferPvBucketPurityPct(skuKey, rowPurity, pv)
+    const bucketKey = skuKey ? pvSkuPurityBucketKey(skuKey, bucketPurity, isGoldPv) : ''
 
     if (checkWeight && bucketKey) {
       const limit = limits.get(bucketKey)
+      if (limit == null && isGoldPv && skuKey) {
+        const hasPurityBucket = [...limits.keys()].some(
+          (k) => k === skuKey || k.startsWith(`${skuKey}@`),
+        )
+        if (hasPurityBucket && bucketPurity == null) {
+          return {
+            ...row,
+            accepted: false,
+            reason: `${skuKey}: fill Purity % in Excel — required for PV weight check`,
+          }
+        }
+      }
       if (limit != null) {
         const base = roundStockGm(existingGmBySku[bucketKey] || 0)
         const prior = roundStockGm(runningInFile[bucketKey] || 0)

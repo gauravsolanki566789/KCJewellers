@@ -79,7 +79,16 @@ export function mergeDesignMasterIntoBillLine(
   const merged: ErpBillLine = {
     ...line,
     name: productName || line.name,
-    purity: (numFrom(defaults, 'purity') ?? line.purity) as number | null | undefined,
+    purity: (() => {
+      const stockPurity =
+        line.purity != null && Number.isFinite(Number(line.purity)) && Number(line.purity) > 0
+          ? Number(line.purity)
+          : null
+      if (stockPurity != null && (line.stock_piece_id != null || String(line.barcode || '').trim())) {
+        return stockPurity
+      }
+      return (numFrom(defaults, 'purity') ?? line.purity) as number | null | undefined
+    })(),
     metal_type: String(defaults.metal_type || line.metal_type || 'silver'),
     wastage_pct: (customerWast != null
       ? customerWast

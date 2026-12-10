@@ -101,6 +101,19 @@ function purityMatchesPvLine(a, b) {
     return Math.abs(Number(a) - Number(b)) < 0.02;
 }
 
+function inferPvBucketPurityPct(pv, skuKey, piecePurity) {
+    if (piecePurity != null && Number.isFinite(piecePurity) && piecePurity > 0) return piecePurity;
+    if (!pv || !skuKey) return null;
+    const lines = parsePvLinesJson(pv).filter(
+        (l) => String(l.sku || '').trim().toUpperCase() === skuKey,
+    );
+    const purities = lines
+        .map((l) => Number(l.metal_pct))
+        .filter((p) => Number.isFinite(p) && p > 0);
+    if (purities.length === 1) return purities[0];
+    return null;
+}
+
 function pvSkuHasMultiplePurities(pv, skuKey) {
     const pcts = new Set();
     for (const l of parsePvLinesJson(pv)) {
@@ -2282,13 +2295,24 @@ function registerStockPieceRoutes(app, deps) {
                 }
                 fillPieceFromPvDesign(p, pvDesign);
                 const isGoldPv = isPvGoldMetal(pvDesign);
-                const bucketKey = pvSkuPurityBucketKey(
-                    skuKey,
-                    parsePiecePurityPct(p) ?? piecePurityBeforePv,
-                    isGoldPv,
-                );
+                const purityAfterPv = parsePiecePurityPct(p) ?? piecePurityBeforePv;
+                const bucketPurity = inferPvBucketPurityPct(pvDesign, skuKey, purityAfterPv);
+                const bucketKey = pvSkuPurityBucketKey(skuKey, bucketPurity, isGoldPv);
                 if (bucketKey && skuWeightLimits.size > 0) {
-                    const limit = skuWeightLimits.get(bucketKey);
+                    let limit = skuWeightLimits.get(bucketKey);
+                    if (limit == null && isGoldPv && skuKey) {
+                        const hasPurityBucket = [...skuWeightLimits.keys()].some(
+                            (k) => k === skuKey || k.startsWith(`${skuKey}@`),
+                        );
+                        if (hasPurityBucket && bucketPurity == null) {
+                            rejectedRows.push({
+                                sku: p.sku,
+                                weight_gm: pieceWt,
+                                reason: `${skuKey}: fill Purity in Excel — required for PV weight check`,
+                            });
+                            continue;
+                        }
+                    }
                     if (limit != null) {
                         const base = existingSkuGm.get(bucketKey) || 0;
                         const prior = fileSkuRunningGm.get(bucketKey) || 0;

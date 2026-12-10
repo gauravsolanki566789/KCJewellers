@@ -457,6 +457,15 @@ export function ErpProductsWorkspace() {
 
   const confirmExcelPreview = async () => {
     if (!excelPreview || previewBusy) return
+    const rejected = excelPreview.rows.filter((r) => !r.accepted)
+    if (rejected.length) {
+      const sample = rejected[0]?.reason || 'PV SKU / purity / weight mismatch'
+      appAlert(
+        `${rejected.length} row(s) rejected — fix Excel before upload. ${sample}`,
+        'error',
+      )
+      return
+    }
     const accepted = excelPreview.rows.filter((r) => r.accepted)
     if (!accepted.length) {
       appAlert('No accepted rows — fix SKU and weight to match this PV before uploading.', 'error')
@@ -482,6 +491,11 @@ export function ErpProductsWorkspace() {
           next.MetalType = metal
           next.metal_type = metal
           next.Metal = metal
+        }
+        const purity = String(r.purity ?? '').trim()
+        if (purity) {
+          next.Purity = purity
+          next.purity = purity
         }
         return next
       })
