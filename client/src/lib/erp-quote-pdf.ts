@@ -11,6 +11,7 @@ import {
 } from '@/lib/erp-bill-session'
 import { erpLineBillPieceCount } from '@/lib/erp-billing-pricing'
 import { pdfFooterTotalWeightGm } from '@/lib/erp-quote-pdf-weight'
+import { computeMetalBillSummary } from '@/lib/erp-metal-bill'
 import {
   computeLineBreakdown,
   parseSlabSettingsFromUser,
@@ -146,7 +147,15 @@ export function computeErpQuoteTotals(bill: ErpBill, slabSettingsRaw?: unknown):
   const ratesUnfixed =
     session.ratesUnfixed === true || billLinesRatesUnfixed(lines)
 
-  if (baseRates && slab) {
+  if (ratesUnfixed && lines.length > 0) {
+    for (const line of lines) count += erpLineBillPieceCount(line)
+    const summary = computeMetalBillSummary({ lines, slab, gstOn })
+    weight = summary.weightGm
+    subtotal = summary.mcInr
+    gst = summary.gstInr
+    net = summary.roundedTotal
+    mcTotal = gstOn ? summary.rawTotal : summary.mcInr
+  } else if (baseRates && slab) {
     for (const line of lines) {
       count += erpLineBillPieceCount(line)
       const rates = resolveLineDisplayRates(line, baseRates, goldPerG, silverPerG)

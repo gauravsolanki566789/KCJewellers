@@ -43,5 +43,13 @@ export function pdfFooterTotalWeightGm(
       sum += net * qty
     }
   }
-  return Math.round(sum * 100) / 100
+  return Math.round(sum * 1000) / 1000
+}
+
+/** Show billable gm without shaving 7.875 → 7.88 (up to 3 dp, trim trailing zeros). */
+export function formatPdfFooterWeightGm(gm: number): string {
+  const n = Math.round(gm * 1000) / 1000
+  if (!Number.isFinite(n)) return '0g'
+  const s = n.toFixed(3).replace(/\.?0+$/, '')
+  return `${s}g`
 }

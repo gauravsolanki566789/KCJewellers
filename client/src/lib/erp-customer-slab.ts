@@ -1,4 +1,5 @@
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
+import { normalizeMcTypeInput } from '@/lib/erp-mc-type-field'
 
 export type CustomerSlabRow = {
   id?: number
@@ -102,7 +103,7 @@ export function applyCustomerSlabToLine(
     wastage_pct: pickNum(wastageBySlab ?? row.wastage_pct, line.wastage_pct),
     mc_rate: pickNum(row.mc_rate, line.mc_rate),
     mc_rate_catalog: pickNum(row.mc_rate, line.mc_rate_catalog ?? line.mc_rate),
-    mc_type: row.mc_type || line.mc_type,
+    mc_type: normalizeMcTypeInput(row.mc_type) ?? line.mc_type,
     mc_rate_slab_r: pickNum(row.mc_rate_slab_r, line.mc_rate_slab_r),
     mc_rate_slab_r1: pickNum(row.mc_rate_slab_r1, line.mc_rate_slab_r1),
     mc_rate_slab_w: pickNum(row.mc_rate_slab_w, line.mc_rate_slab_w),

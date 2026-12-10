@@ -7,6 +7,7 @@ import { sanitizePdfText } from '@/lib/pdf-text-utils'
 import type { ErpQuoteTotals } from '@/lib/erp-quote-pdf'
 import { shouldShowPaymentModeOnEstimatePdf } from '@/lib/erp-quote-pdf'
 import { billingWastageDisplay } from '@/lib/erp-billing-display'
+import { formatPdfFooterWeightGm } from '@/lib/erp-quote-pdf-weight'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 import { pieceSlabMetalFraction } from '@/lib/erp-piece-slab-pricing'
 import {
@@ -760,7 +761,7 @@ export function ErpQuotePdfDocument({
         <View style={styles.summaryWrap}>
           {[
             { label: 'Items', value: String(totals.count) },
-            { label: 'Total weight', value: `${totals.weight.toFixed(2)}g` },
+            { label: 'Total weight', value: formatPdfFooterWeightGm(totals.weight) },
             ...(ratesUnfixed
               ? totals.mcTotal != null && totals.mcTotal > 0
                 ? [

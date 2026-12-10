@@ -4495,7 +4495,13 @@ export function ErpBillingWorkspace() {
               </div>
               <div>
                 <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Total weight</p>
-                <p className="font-semibold tabular-nums text-blue-700">{totals.weight.toFixed(3)}g</p>
+                <p className="font-semibold tabular-nums text-blue-700">
+                  {(metalLedgerLiteFooter && metalLedgerLiteTotals
+                    ? metalLedgerLiteTotals.weightGm
+                    : totals.weight
+                  ).toFixed(3)}
+                  g
+                </p>
               </div>
               {metalLedgerLiteFooter && metalLedgerLiteTotals ? (
                 <>

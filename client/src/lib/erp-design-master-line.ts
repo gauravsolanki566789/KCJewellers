@@ -3,7 +3,7 @@ import { normalizeMcTypeInput } from '@/lib/erp-mc-type-field'
 import {
   normalizeMetalSlabPctForUiStorage,
 } from '@/lib/erp-metal-slab-field'
-import type { CustomerSlabRow } from '@/lib/erp-customer-slab'
+import { applyCustomerSlabToLine, type CustomerSlabRow } from '@/lib/erp-customer-slab'
 
 export type DesignMasterDefaults = Record<string, unknown>
 
@@ -61,7 +61,10 @@ export function mergeDesignMasterIntoBillLine(
   customerRow: CustomerSlabRow | null,
   rateSlab?: string | null,
 ): ErpBillLine {
-  if (!defaults) return line
+  if (!defaults && !customerRow) return line
+  if (!defaults) {
+    return applyCustomerSlabToLine(line, customerRow, rateSlab)
+  }
   const catalogMc = numFrom(defaults, 'mc_rate') ?? line.mc_rate_catalog ?? line.mc_rate
   const productName =
     String(defaults.product_name || '').trim() ||
@@ -73,7 +76,7 @@ export function mergeDesignMasterIntoBillLine(
       : '') ||
     line.name
   const customerWast = customerWastageForSlab(customerRow, rateSlab)
-  return {
+  const merged: ErpBillLine = {
     ...line,
     name: productName || line.name,
     purity: (numFrom(defaults, 'purity') ?? line.purity) as number | null | undefined,
@@ -86,7 +89,10 @@ export function mergeDesignMasterIntoBillLine(
       | undefined,
     mc_rate: pickField(customerRow, 'mc_rate', defaults, 'mc_rate', line, 'mc_rate') as number | null | undefined,
     mc_rate_catalog: catalogMc ?? line.mc_rate_catalog,
-    mc_type: normalizeMcTypeInput(defaults.mc_type) ?? line.mc_type,
+    mc_type:
+      normalizeMcTypeInput(customerRow?.mc_type) ??
+      normalizeMcTypeInput(defaults.mc_type) ??
+      line.mc_type,
     mc_rate_slab_r: pickField(
       customerRow,
       'mc_rate_slab_r',
@@ -150,4 +156,5 @@ export function mergeDesignMasterIntoBillLine(
     displayMcBeforeDiscount: null,
     displayMcDiscountPct: null,
   }
+  return applyCustomerSlabToLine(merged, customerRow, rateSlab)
 }

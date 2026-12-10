@@ -4,7 +4,6 @@ import { pieceSlabMcRate } from '@/lib/erp-piece-slab-pricing'
 import { erpMcBillingWeightGm } from '@/lib/erp-manual-as-line-pricing'
 import { erpLineNetWeightGm } from '@/lib/erp-metal-slab-field'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
-import { isMcPerGmBillingType } from '@/lib/erp-mc-type-field'
 import { isInterstateSupply } from '@/lib/erp-invoice-template'
 
 /** Job-work invoice GST: 2.5% + 2.5% intra, 5% IGST inter. */
@@ -74,7 +73,7 @@ export function exactLineMcInr(line: ErpBillLine, slab: ErpRateSlab): number {
   const rate = exactLineMcRate(line, slab)
   if (rate <= 0) return 0
   const qty = Math.max(1, Number(line.qty) || 1)
-  if (isMcPerPiece(line.mc_type) || !isMcPerGmBillingType(line.mc_type)) {
+  if (isMcPerPiece(line.mc_type)) {
     return Math.round(rate * qty * 100) / 100
   }
   const wt = erpMcBillingWeightGm(line, slab) || erpLineNetWeightGm(line, slab)
