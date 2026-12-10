@@ -1,6 +1,7 @@
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import { billingWastageDisplay } from '@/lib/erp-billing-display'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
+import { erpGoldBillableWeightGm } from '@/lib/pricing'
 import {
   erpLineBillPieceCount,
   isPiecePricedBillLine,
@@ -28,7 +29,15 @@ export function pdfFooterTotalWeightGm(
     if (ratesUnfixed) {
       const wastRaw = billingWastageDisplay(line, rateSlab)
       const wast = typeof wastRaw === 'number' ? wastRaw : Number(wastRaw) || 0
-      const perPc = wast > 0 ? net * (1 + wast / 100) : net
+      const metal = String(line.metal_type || '').toLowerCase()
+      let perPc = net
+      if (metal.startsWith('gold')) {
+        const purity = Number(line.purity) || 0
+        perPc =
+          purity > 0 || wast > 0 ? erpGoldBillableWeightGm(net, purity, wast) : net
+      } else if (wast > 0) {
+        perPc = net * (1 + wast / 100)
+      }
       sum += perPc * qty
     } else {
       sum += net * qty

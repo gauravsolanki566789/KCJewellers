@@ -6,8 +6,6 @@ import {
   calculateBreakdown,
   erpGoldBillableWeightGm,
   erpGoldMetalPartInr,
-  erpGoldRetailSlabRBillableWeightGm,
-  erpGoldRetailSlabRMetalPartInr,
   goldStorefrontTotal,
   isFixedPriceCatalogItem,
   isGiftingItem,
@@ -447,11 +445,8 @@ export function calculateBreakdownWithSlab(
           kind === 'slab_w' || kind === 'slab_f' ? wastageDiscPts : 0,
         )
       : 0
-  const isSlabRGoldRetail = isGold && kind === 'slab_r'
   const billWt = isGold
-    ? isSlabRGoldRetail
-      ? erpGoldRetailSlabRBillableWeightGm(netWt, goldWastageForBill)
-      : erpGoldBillableWeightGm(netWt, purity, goldWastageForBill)
+    ? erpGoldBillableWeightGm(netWt, purity, goldWastageForBill)
     : kind === 'slab_f' && wastageDiscForBillWt > 0
       ? billableWithSlabWastage(item, wastageDiscForBillWt)
       : metalBillableWeight(item)
@@ -474,15 +469,9 @@ export function calculateBreakdownWithSlab(
 
   if (isGold) {
     wastagePctVal = goldWastageForBill
-    if (isSlabRGoldRetail) {
-      metalPart = erpGoldRetailSlabRMetalPartInr(netWt, wastagePctVal, metalRate, pcs)
-      const pureMetal = Math.round(netWt * metalRate * pcs * 100) / 100
-      wastageAmount = Math.max(0, Math.round((metalPart - pureMetal) * 100) / 100)
-    } else {
-      metalPart = erpGoldMetalPartInr(netWt, purity, wastagePctVal, metalRate, pcs)
-      const pureMetal = erpGoldMetalPartInr(netWt, purity, 0, metalRate, pcs)
-      wastageAmount = Math.max(0, Math.round((metalPart - pureMetal) * 100) / 100)
-    }
+    metalPart = erpGoldMetalPartInr(netWt, purity, wastagePctVal, metalRate, pcs)
+    const pureMetal = erpGoldMetalPartInr(netWt, purity, 0, metalRate, pcs)
+    wastageAmount = Math.max(0, Math.round((metalPart - pureMetal) * 100) / 100)
     const mcRaw = Math.round(mcPart(item, 0))
     mc = mcDisc > 0 ? Math.round(mcRaw * (1 - mcDisc / 100)) : mcRaw
     if (mcDisc > 0 && mcRaw > mc) mcBeforeDiscount = mcRaw

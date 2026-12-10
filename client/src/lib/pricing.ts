@@ -215,7 +215,7 @@ export function goldStorefrontTotal(preGstBase: number, gstPct: number): number 
   return Math.round(preGstBase * (1 + gstPct / 100))
 }
 
-/** ERP gold: billable gm = net × (purity% + wastage%), truncated to 3 decimals. */
+/** ERP gold: fine gm = net × purity%; billable = fine × (1 + wastage%), truncated to 3 dp. */
 export function erpGoldBillableWeightGm(
   netWt: number,
   purityPct: number,
@@ -225,9 +225,10 @@ export function erpGoldBillableWeightGm(
   if (net <= 0) return 0
   const p = Math.max(0, Number(purityPct) || 0) / 100
   const w = Math.max(0, Number(wastagePct) || 0) / 100
-  const factor = p + w
-  if (factor <= 0) return Math.floor(net * 1000 + 1e-9) / 1000
-  return Math.floor(net * factor * 1000 + 1e-9) / 1000
+  const fine = net * p
+  if (fine <= 0) return 0
+  const billable = fine * (1 + w)
+  return Math.floor(billable * 1000 + 1e-9) / 1000
 }
 
 /** Slab R retail gold — wastage adds to net weight (not purity+fine-metal factor). */
@@ -256,7 +257,7 @@ export function erpGoldRetailSlabRMetalPartInr(
   return Math.round(billWt * rate * q * 100) / 100
 }
 
-/** ERP gold metal ₹ (before MC / stone) — full wt×(purity+wastage), metal rounded to 2 dp. */
+/** ERP gold metal ₹ (before MC / stone) — billable fine gm × rate, rounded to 2 dp. */
 export function erpGoldMetalPartInr(
   netWt: number,
   purityPct: number,
@@ -264,14 +265,11 @@ export function erpGoldMetalPartInr(
   ratePerG: number,
   pcs = 1,
 ): number {
-  const net = Number(netWt) || 0
-  if (net <= 0) return 0
-  const p = Math.max(0, Number(purityPct) || 0) / 100
-  const w = Math.max(0, Number(wastagePct) || 0) / 100
-  const factor = p + w
+  const billWt = erpGoldBillableWeightGm(netWt, purityPct, wastagePct)
+  const rate = Number(ratePerG) || 0
   const q = Math.max(1, Number(pcs) || 1)
-  if (factor <= 0) return Math.round(net * ratePerG * q * 100) / 100
-  return Math.round(net * factor * ratePerG * q * 100) / 100
+  if (billWt <= 0 || rate <= 0) return 0
+  return Math.round(billWt * rate * q * 100) / 100
 }
 
 /** Parse weight strings from Excel (e.g. European `5,52` → 5.52). */
@@ -580,9 +578,13 @@ function attachWastageFields(
 ): BreakdownResult {
   if (!isGold || isFixedPriceCatalogItem(item)) return row
   const w = resolveProductWastagePercent(item)
-  const netMetal = Math.floor(netWt * metalRate)
+  const purity = purityPct(item)
+  const netMetal = Math.floor(netWt * (purity > 0 ? purity / 100 : 1) * metalRate)
   const wastageAmount = Math.max(0, metalPart - netMetal)
-  const billable = metalBillableWeight(item)
+  const billable =
+    purity > 0 && w > 0
+      ? erpGoldBillableWeightGm(netWt, purity, w)
+      : metalBillableWeight(item)
   return {
     ...row,
     billable_weight_gm: billable,

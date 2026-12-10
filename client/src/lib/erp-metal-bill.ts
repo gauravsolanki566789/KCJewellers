@@ -1,5 +1,5 @@
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
-import { isMcPerPiece } from '@/lib/pricing'
+import { erpGoldBillableWeightGm, isMcPerPiece } from '@/lib/pricing'
 import { pieceSlabMcRate } from '@/lib/erp-piece-slab-pricing'
 import { erpMcBillingWeightGm } from '@/lib/erp-manual-as-line-pricing'
 import { erpLineNetWeightGm } from '@/lib/erp-metal-slab-field'
@@ -83,7 +83,13 @@ export function exactLineMcInr(line: ErpBillLine, slab: ErpRateSlab): number {
 }
 
 export function exactLineWeightGm(line: ErpBillLine, slab: ErpRateSlab): number {
-  return erpLineNetWeightGm(line, slab) || Number(line.originalWeightGm ?? line.weightGm) || 0
+  const net = erpLineNetWeightGm(line, slab) || Number(line.originalWeightGm ?? line.weightGm) || 0
+  const metal = String(line.metal_type || '').toLowerCase()
+  if (!metal.startsWith('gold') || net <= 0) return net
+  const purity = Number(line.purity) || 0
+  const wast = Number(line.wastage_pct) || 0
+  if (purity <= 0 && wast <= 0) return net
+  return erpGoldBillableWeightGm(net, purity, wast)
 }
 
 export type MetalBillSummary = {

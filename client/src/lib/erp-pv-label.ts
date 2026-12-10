@@ -35,14 +35,47 @@ export function formatPvMetalLabel(raw?: string | null): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-function lineSkuWeightParts(lines: PvLineLike[]): string[] {
+export function isPvGoldMetal(pv?: { metal_type?: string | null; pv_metal_type?: string | null } | null): boolean {
+  const label = formatPvMetalLabel(pv?.metal_type || pv?.pv_metal_type || '')
+  return label.toLowerCase().includes('gold')
+}
+
+export function formatPvLinePurityPct(raw: unknown): string {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  const r = Math.round(n * 1000) / 1000
+  const s = Number.isInteger(r) ? String(r) : String(r)
+  return `${s}%`
+}
+
+/** Bucket key for per-line weight caps — gold PVs split same SKU by purity. */
+export function pvSkuPurityBucketKey(
+  sku: string,
+  metalPct: unknown,
+  isGoldPv: boolean,
+): string {
+  const k = String(sku || '').trim().toUpperCase()
+  if (!k) return ''
+  if (!isGoldPv) return k
+  const p = Number(metalPct)
+  if (Number.isFinite(p) && p > 0) return `${k}@${p}`
+  return k
+}
+
+function lineSkuWeightParts(lines: PvLineLike[], isGoldPv: boolean): string[] {
   return lines
     .map((l) => {
       const sku = String(l.sku || '').trim()
       if (!sku) return ''
       const wt = Number(l.weight_gm)
-      if (Number.isFinite(wt) && wt > 0) return `${sku} ${formatPvGrams(wt).replace(/\s*g$/i, '')}g`
-      return sku
+      const pctLabel =
+        isGoldPv && l.metal_pct != null && Number(l.metal_pct) > 0
+          ? ` ${formatPvLinePurityPct(l.metal_pct)}`
+          : ''
+      if (Number.isFinite(wt) && wt > 0) {
+        return `${sku} ${formatPvGrams(wt).replace(/\s*g$/i, '')}g${pctLabel}`
+      }
+      return sku + pctLabel
     })
     .filter(Boolean)
 }
@@ -63,7 +96,8 @@ export function formatPvDisplaySummary(
   if (metal) parts.push(metal)
 
   const lines = Array.isArray(pv.pv_lines) ? pv.pv_lines : []
-  const lineParts = lineSkuWeightParts(lines)
+  const isGoldPv = isPvGoldMetal(pv)
+  const lineParts = lineSkuWeightParts(lines, isGoldPv)
   if (lineParts.length > 1) {
     parts.push(...lineParts)
   } else if (lineParts.length === 1) {
@@ -126,19 +160,45 @@ export function roundStockGm(n: number): number {
 }
 
 export function pvSkuWeightLimitGmMap(
-  pv: ({ sku?: string | null; weight_gm?: number | null; pv_lines?: PvLineLike[] | null } | null) | undefined,
+  pv: ({ sku?: string | null; weight_gm?: number | null; metal_type?: string | null; pv_metal_type?: string | null; pv_lines?: PvLineLike[] | null } | null) | undefined,
 ): Map<string, number> {
   const m = new Map<string, number>()
   if (!pv) return m
+  const isGoldPv = isPvGoldMetal(pv)
   for (const l of pv.pv_lines || []) {
-    const k = String(l.sku || '').trim().toUpperCase()
+    const k = pvSkuPurityBucketKey(String(l.sku || ''), l.metal_pct, isGoldPv)
     const w = roundStockGm(Number(l.weight_gm))
     if (k && w > 0) m.set(k, w)
   }
   const topSku = String(pv.sku || '').trim().toUpperCase()
   const topWt = roundStockGm(Number(pv.weight_gm ?? 0))
-  if (topSku && topWt > 0 && !m.has(topSku)) m.set(topSku, topWt)
+  const topKey = pvSkuPurityBucketKey(topSku, null, isGoldPv)
+  if (topKey && topWt > 0 && !m.has(topKey)) m.set(topKey, topWt)
   return m
+}
+
+function pvSkuHasMultiplePurities(
+  pv: PvLabelSource | null | undefined,
+  skuKey: string,
+): boolean {
+  if (!pv || !skuKey) return false
+  const pcts = new Set<number>()
+  for (const l of pv.pv_lines || []) {
+    if (String(l.sku || '').trim().toUpperCase() !== skuKey) continue
+    const p = Number(l.metal_pct)
+    if (Number.isFinite(p) && p > 0) pcts.add(p)
+  }
+  return pcts.size > 1
+}
+
+function parsePreviewPurityPct(raw: unknown): number | null {
+  if (raw == null || String(raw).trim() === '') return null
+  const n = Number(String(raw).replace(/%/g, '').trim())
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+function purityMatchesPvLine(a: number, b: number): boolean {
+  return Math.abs(a - b) < 0.02
 }
 
 export function parsePreviewWeightGm(weight: string): number {
@@ -157,6 +217,7 @@ function formatReasonGm(gm: number): string {
 export type PvPreviewRowLike = {
   sku: string
   weight: string
+  purity?: string | number | null
   accepted?: boolean
   reason?: string
 }
@@ -170,11 +231,13 @@ export function revalidatePvPreviewRows<T extends PvPreviewRowLike>(
   const allowed = pvAllowedSkuSet(pv)
   const limits = pvSkuWeightLimitGmMap(pv)
   const checkWeight = limits.size > 0
+  const isGoldPv = isPvGoldMetal(pv)
   const runningInFile: Record<string, number> = {}
 
   return rows.map((row) => {
     const skuKey = String(row.sku || '').trim().toUpperCase()
     const wt = parsePreviewWeightGm(row.weight)
+    const rowPurity = parsePreviewPurityPct(row.purity)
 
     if (allowed.size > 0) {
       if (!skuKey) {
@@ -193,11 +256,50 @@ export function revalidatePvPreviewRows<T extends PvPreviewRowLike>(
       return { ...row, accepted: false, reason: 'Invalid or missing weight' }
     }
 
-    if (checkWeight && skuKey) {
-      const limit = limits.get(skuKey)
+    if (isGoldPv && pv && skuKey) {
+      const multiPurity = pvSkuHasMultiplePurities(pv, skuKey)
+      const pvLinesForSku = (pv.pv_lines || []).filter(
+        (l) => String(l.sku || '').trim().toUpperCase() === skuKey,
+      )
+      const pvPurities = pvLinesForSku
+        .map((l) => Number(l.metal_pct))
+        .filter((p) => Number.isFinite(p) && p > 0)
+      if (multiPurity && rowPurity == null) {
+        return {
+          ...row,
+          accepted: false,
+          reason: `${skuKey}: fill Purity % in Excel — this PV has multiple purities for this SKU`,
+        }
+      }
+      if (rowPurity != null && pvPurities.length > 0) {
+        const match = pvPurities.some((p) => purityMatchesPvLine(p, rowPurity))
+        if (!match) {
+          const expect = pvPurities.map((p) => formatPvLinePurityPct(p)).join(', ')
+          return {
+            ...row,
+            accepted: false,
+            reason: `${skuKey}: purity ${formatPvLinePurityPct(rowPurity)} not on PV (expected ${expect})`,
+          }
+        }
+      } else if (pvLinesForSku.length === 1 && pvLinesForSku[0]?.metal_pct != null) {
+        const expect = Number(pvLinesForSku[0].metal_pct)
+        if (Number.isFinite(expect) && expect > 0 && rowPurity != null && !purityMatchesPvLine(expect, rowPurity)) {
+          return {
+            ...row,
+            accepted: false,
+            reason: `${skuKey}: purity ${formatPvLinePurityPct(rowPurity)} not on PV (expected ${formatPvLinePurityPct(expect)})`,
+          }
+        }
+      }
+    }
+
+    const bucketKey = skuKey ? pvSkuPurityBucketKey(skuKey, rowPurity, isGoldPv) : ''
+
+    if (checkWeight && bucketKey) {
+      const limit = limits.get(bucketKey)
       if (limit != null) {
-        const base = roundStockGm(existingGmBySku[skuKey] || 0)
-        const prior = roundStockGm(runningInFile[skuKey] || 0)
+        const base = roundStockGm(existingGmBySku[bucketKey] || 0)
+        const prior = roundStockGm(runningInFile[bucketKey] || 0)
         const totalAfter = roundStockGm(base + prior + wt)
         if (totalAfter - limit > PV_SKU_WEIGHT_EPSILON_GM) {
           const extra =
@@ -206,13 +308,15 @@ export function revalidatePvPreviewRows<T extends PvPreviewRowLike>(
               : prior > 0
                 ? ` (${formatReasonGm(prior + wt)}g in file)`
                 : ''
+          const pctNote =
+            isGoldPv && rowPurity != null ? ` @ ${formatPvLinePurityPct(rowPurity)}` : ''
           return {
             ...row,
             accepted: false,
-            reason: `${skuKey}: ${formatReasonGm(totalAfter)}g exceeds PV max ${formatReasonGm(limit)}g${extra}`,
+            reason: `${skuKey}${pctNote}: ${formatReasonGm(totalAfter)}g exceeds PV max ${formatReasonGm(limit)}g${extra}`,
           }
         }
-        runningInFile[skuKey] = roundStockGm(prior + wt)
+        runningInFile[bucketKey] = roundStockGm(prior + wt)
       }
     }
 

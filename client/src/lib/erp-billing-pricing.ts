@@ -680,7 +680,9 @@ export function computeLineBreakdown(
     return applyGstToBreakdown({ ...bd, taxable }, gstPct)
   }
 
-  const item = lineToItem(slabLine)
+  let item = lineToItem(slabLine)
+  const effMc = erpEffectiveMcPerUnit(slabLine, slab, slabSettings)
+  if (effMc > 0) item = { ...item, mc_rate: effMc }
   const ctx = buildSlabContext(
     slab,
     slabSettings,
@@ -710,6 +712,7 @@ export function shouldAutoSyncLineMetalRate(line: ErpBillLine): boolean {
       metal.startsWith('silver') ||
       line.manualCategory === 'articles' ||
       line.manualCategory === 'jewellery' ||
+      line.manualCategory === 'gold_jewellery' ||
       line.manualCategory === 'bullion'
     )
   }

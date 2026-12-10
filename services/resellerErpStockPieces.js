@@ -78,33 +78,121 @@ function roundStockGm(n) {
     return Math.round(n * 10000) / 10000;
 }
 
+function isPvGoldMetal(pv) {
+    const m = normalizePvMetalLabel(pv?.metal_type || pv?.pv_metal_type || '');
+    return m.toLowerCase().includes('gold');
+}
+
+function pvSkuPurityBucketKey(sku, metalPct, isGoldPv) {
+    const k = String(sku || '').trim().toUpperCase();
+    if (!k) return '';
+    if (!isGoldPv) return k;
+    const p = Number(metalPct);
+    if (Number.isFinite(p) && p > 0) return `${k}@${p}`;
+    return k;
+}
+
+function parsePiecePurityPct(piece) {
+    const n = Number(piece?.purity);
+    return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function purityMatchesPvLine(a, b) {
+    return Math.abs(Number(a) - Number(b)) < 0.02;
+}
+
+function pvSkuHasMultiplePurities(pv, skuKey) {
+    const pcts = new Set();
+    for (const l of parsePvLinesJson(pv)) {
+        if (String(l.sku || '').trim().toUpperCase() !== skuKey) continue;
+        const p = Number(l.metal_pct);
+        if (Number.isFinite(p) && p > 0) pcts.add(p);
+    }
+    return pcts.size > 1;
+}
+
+function findPvLineForPiece(pv, pieceSku, piecePurity) {
+    if (!pv || !pieceSku) return null;
+    const isGold = isPvGoldMetal(pv);
+    const matches = parsePvLinesJson(pv).filter(
+        (l) => String(l.sku || '').trim().toUpperCase() === pieceSku,
+    );
+    if (!matches.length) return null;
+    if (matches.length === 1) return matches[0];
+    if (isGold && piecePurity != null) {
+        const hit = matches.find((l) => {
+            const p = Number(l.metal_pct);
+            return Number.isFinite(p) && purityMatchesPvLine(p, piecePurity);
+        });
+        if (hit) return hit;
+    }
+    return matches[0];
+}
+
+function validatePieceAgainstPvPurity(pv, pieceSku, piecePurity) {
+    if (!pv || !pieceSku || !isPvGoldMetal(pv)) return null;
+    const skuKey = String(pieceSku).trim().toUpperCase();
+    const pvLines = parsePvLinesJson(pv).filter(
+        (l) => String(l.sku || '').trim().toUpperCase() === skuKey,
+    );
+    if (!pvLines.length) return null;
+    const pvPurities = pvLines
+        .map((l) => Number(l.metal_pct))
+        .filter((p) => Number.isFinite(p) && p > 0);
+    if (pvSkuHasMultiplePurities(pv, skuKey) && piecePurity == null) {
+        return `${skuKey}: fill Purity in Excel — PV has multiple purities for this SKU`;
+    }
+    if (piecePurity != null && pvPurities.length > 0) {
+        const ok = pvPurities.some((p) => purityMatchesPvLine(p, piecePurity));
+        if (!ok) {
+            return `${skuKey}: purity ${piecePurity}% not on this PV (expected ${pvPurities.join('%, ')}%)`;
+        }
+    } else if (pvLines.length === 1 && pvLines[0].metal_pct != null) {
+        const expect = Number(pvLines[0].metal_pct);
+        if (
+            Number.isFinite(expect) &&
+            expect > 0 &&
+            piecePurity != null &&
+            !purityMatchesPvLine(expect, piecePurity)
+        ) {
+            return `${skuKey}: purity ${piecePurity}% not on PV (expected ${expect}%)`;
+        }
+    }
+    return null;
+}
+
 function pvSkuWeightLimitGmMap(pv) {
     const m = new Map();
     if (!pv) return m;
+    const isGoldPv = isPvGoldMetal(pv);
     for (const l of parsePvLinesJson(pv)) {
-        const k = String(l.sku || '').trim().toUpperCase();
+        const k = pvSkuPurityBucketKey(l.sku, l.metal_pct, isGoldPv);
         const w = roundStockGm(Number(l.weight_gm));
         if (k && w > 0) m.set(k, w);
     }
     const topSku = String(pv.sku || '').trim().toUpperCase();
     const topWt = roundStockGm(Number(pv.weight_gm || 0));
-    if (topSku && topWt > 0 && !m.has(topSku)) m.set(topSku, topWt);
+    const topKey = pvSkuPurityBucketKey(topSku, null, isGoldPv);
+    if (topKey && topWt > 0 && !m.has(topKey)) m.set(topKey, topWt);
     return m;
 }
 
-async function sumBatchSkuWeightsGm(query, resellerUserId, batchId) {
+async function sumBatchSkuWeightsGm(query, resellerUserId, batchId, pvDesign) {
     const rows = await query(
-        `SELECT UPPER(TRIM(sku)) AS sku_key, COALESCE(SUM(avg_weight), 0)::float8 AS sum_gm
+        `SELECT UPPER(TRIM(sku)) AS sku_key,
+                purity,
+                COALESCE(SUM(avg_weight), 0)::float8 AS sum_gm
          FROM reseller_erp_stock_pieces
          WHERE reseller_user_id = $1 AND batch_id = $2::uuid
            AND sku IS NOT NULL AND TRIM(sku) <> ''
-         GROUP BY UPPER(TRIM(sku))`,
+         GROUP BY UPPER(TRIM(sku)), purity`,
         [resellerUserId, batchId],
     );
+    const isGoldPv = isPvGoldMetal(pvDesign);
     const m = new Map();
     for (const r of rows) {
-        const k = String(r.sku_key || '').trim();
-        if (k) m.set(k, roundStockGm(Number(r.sum_gm)));
+        const key = pvSkuPurityBucketKey(r.sku_key, r.purity, isGoldPv);
+        if (key) m.set(key, roundStockGm(Number(r.sum_gm)));
     }
     return m;
 }
@@ -112,10 +200,8 @@ async function sumBatchSkuWeightsGm(query, resellerUserId, batchId) {
 function fillPieceFromPvDesign(piece, pv) {
     if (!piece || !pv) return piece;
     const pieceSku = String(piece.sku || '').trim().toUpperCase();
-    const pvLines = parsePvLinesJson(pv);
-    const lineHit = pieceSku
-        ? pvLines.find((l) => String(l.sku || '').trim().toUpperCase() === pieceSku)
-        : null;
+    const piecePurity = parsePiecePurityPct(piece);
+    const lineHit = findPvLineForPiece(pv, pieceSku, piecePurity);
     const style = String(lineHit?.style_code || (!pieceSku ? pv.style_code : '') || '').trim();
     const metal = normalizePvMetalLabel(pv.metal_type);
     if (!String(piece.style_code || '').trim() && style) piece.style_code = style;
@@ -2144,7 +2230,7 @@ function registerStockPieceRoutes(app, deps) {
             let existingSkuGm = new Map();
             let fileSkuRunningGm = new Map();
             if (appendBatchId && skuWeightLimits.size > 0) {
-                existingSkuGm = await sumBatchSkuWeightsGm(query, req.user.id, appendBatchId);
+                existingSkuGm = await sumBatchSkuWeightsGm(query, req.user.id, appendBatchId, pvDesign);
             }
             const barcodeSettings = await loadStockBarcodeSettings(query, req.user.id);
             let runningTagSet = new Set();
@@ -2184,26 +2270,42 @@ function registerStockPieceRoutes(app, deps) {
                     });
                     continue;
                 }
-                if (skuKey && skuWeightLimits.size > 0) {
-                    const limit = skuWeightLimits.get(skuKey);
+                const piecePurityBeforePv = parsePiecePurityPct(p);
+                const purityReject = validatePieceAgainstPvPurity(pvDesign, skuKey, piecePurityBeforePv);
+                if (purityReject) {
+                    rejectedRows.push({
+                        sku: p.sku,
+                        weight_gm: pieceWt,
+                        reason: purityReject,
+                    });
+                    continue;
+                }
+                fillPieceFromPvDesign(p, pvDesign);
+                const isGoldPv = isPvGoldMetal(pvDesign);
+                const bucketKey = pvSkuPurityBucketKey(
+                    skuKey,
+                    parsePiecePurityPct(p) ?? piecePurityBeforePv,
+                    isGoldPv,
+                );
+                if (bucketKey && skuWeightLimits.size > 0) {
+                    const limit = skuWeightLimits.get(bucketKey);
                     if (limit != null) {
-                        const base = existingSkuGm.get(skuKey) || 0;
-                        const prior = fileSkuRunningGm.get(skuKey) || 0;
+                        const base = existingSkuGm.get(bucketKey) || 0;
+                        const prior = fileSkuRunningGm.get(bucketKey) || 0;
                         const totalAfter = roundStockGm(base + prior + pieceWt);
                         if (totalAfter - limit > PV_SKU_WEIGHT_EPSILON_GM) {
                             rejectedRows.push({
                                 sku: p.sku,
                                 weight_gm: pieceWt,
                                 reason:
-                                    `${skuKey}: ${totalAfter}g exceeds PV max ${limit}g` +
+                                    `${bucketKey}: ${totalAfter}g exceeds PV max ${limit}g` +
                                     (base > 0 ? ` (already ${base}g in batch)` : ''),
                             });
                             continue;
                         }
-                        fileSkuRunningGm.set(skuKey, roundStockGm(prior + pieceWt));
+                        fileSkuRunningGm.set(bucketKey, roundStockGm(prior + pieceWt));
                     }
                 }
-                fillPieceFromPvDesign(p, pvDesign);
                 await applyDesignMasterToPiece(query, req.user.id, p);
                 if (p.barcode) {
                     const bc = String(p.barcode).trim();

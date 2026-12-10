@@ -189,7 +189,7 @@ export type ErpBillLine = {
   manualEntry?: boolean
   /** True while A/S/B/G stacked editor is open; collapses to the normal table row when done */
   manualEntryOpen?: boolean
-  manualCategory?: 'articles' | 'jewellery' | 'bullion' | 'gift' | 'old' | 'shipping'
+  manualCategory?: 'articles' | 'jewellery' | 'gold_jewellery' | 'bullion' | 'gift' | 'old' | 'shipping'
   /** Old silver exchange — dust/stone deduction (g). */
   oldDustStoneGm?: number | null
   /** Old silver exchange — payout % of gross weight (e.g. 92). */

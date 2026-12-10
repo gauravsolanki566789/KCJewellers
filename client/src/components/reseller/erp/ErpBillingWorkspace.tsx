@@ -1521,7 +1521,7 @@ export function ErpBillingWorkspace() {
         setScanErrorMsg(
           shortcut === 'shipping'
             ? 'Add a “Gift items” invoice item in GST settings, then try SH again.'
-            : 'Configure invoice item categories in GST settings first (A / S / B / G / O shortcuts).',
+            : 'Configure invoice item categories in GST settings first (A / S / GJ / B / G / O shortcuts).',
         )
         setScanCode('')
         scanRef.current?.focus()

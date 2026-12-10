@@ -2700,9 +2700,10 @@ function erpGoldBillableWeightGmJs(netWt, purityPct, wastagePct) {
     if (net <= 0) return 0;
     const p = Math.max(0, Number(purityPct) || 0) / 100;
     const w = Math.max(0, Number(wastagePct) || 0) / 100;
-    const factor = p + w;
-    if (factor <= 0) return Math.floor(net * 1000 + 1e-9) / 1000;
-    return Math.floor(net * factor * 1000 + 1e-9) / 1000;
+    const fine = net * p;
+    if (fine <= 0) return 0;
+    const billable = fine * (1 + w);
+    return Math.floor(billable * 1000 + 1e-9) / 1000;
 }
 
 function roughMetalValueForLine(line, rates, rateSlab, printFormats) {

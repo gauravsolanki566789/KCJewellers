@@ -15,11 +15,18 @@ import {
 } from '@/lib/erp-metal-slab-field'
 
 /** Scanner shortcut keys in billing → invoice item category */
-export type BillingManualCategory = 'articles' | 'jewellery' | 'bullion' | 'gift' | 'old'
+export type BillingManualCategory =
+  | 'articles'
+  | 'jewellery'
+  | 'gold_jewellery'
+  | 'bullion'
+  | 'gift'
+  | 'old'
 
 const CATEGORY_LABELS: Record<BillingManualCategory, string[]> = {
   articles: ['SILVER ARTICLES', 'SILVER ARTICLE'],
   jewellery: ['SILVER JEWELLERY', 'SILVER JEWELRY'],
+  gold_jewellery: ['GOLD JEWELLERY', 'GOLD JEWELRY'],
   bullion: ['SILVER BAR', 'GRAINS', 'SILVER BULLION'],
   gift: ['GIFT ITEMS', 'GIFT ITEM'],
   old: ['SILVER JEWELLERY', 'SILVER JEWELRY'],
@@ -38,6 +45,7 @@ export type BillingScanToken = BillingManualCategory | 'shipping'
 export function resolveBillingScanShortcut(code: string): BillingScanToken | null {
   const key = code.trim().toUpperCase()
   if (key === 'SH') return 'shipping'
+  if (key === 'GJ') return 'gold_jewellery'
   if (key.length !== 1) return null
   return BILLING_SCAN_SHORTCUTS[key] ?? null
 }
@@ -183,7 +191,12 @@ export function createManualBillLine(
     mc_type: null,
     box_charges: 0,
     stone_charges: 0,
-    metal_type: category === 'gift' ? null : 'silver',
+    metal_type:
+      category === 'gift'
+        ? null
+        : category === 'gold_jewellery'
+          ? 'gold'
+          : 'silver',
     fixed_price: null,
     unitInr: null,
     stock_piece_id: null,

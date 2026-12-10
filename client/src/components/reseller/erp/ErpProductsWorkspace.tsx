@@ -24,6 +24,8 @@ import {
   formatPvDisplaySummary,
   formatPvMetalLabel,
   pvAllowedSkuSet,
+  isPvGoldMetal,
+  pvSkuPurityBucketKey,
   revalidatePvPreviewRows,
   roundStockGm,
 } from '@/lib/erp-pv-label'
@@ -316,15 +318,14 @@ export function ErpProductsWorkspace() {
 
   const existingSkuGmInBatch = useCallback((): Record<string, number> => {
     const m: Record<string, number> = {}
+    const isGoldPv = isPvGoldMetal(activePv)
     for (const p of pieces) {
-      const k = String(p.sku || '')
-        .trim()
-        .toUpperCase()
+      const k = pvSkuPurityBucketKey(String(p.sku || ''), p.purity, isGoldPv)
       if (!k) continue
       m[k] = roundStockGm((m[k] || 0) + (Number(p.avg_weight) || 0))
     }
     return m
-  }, [pieces])
+  }, [pieces, activePv])
 
   const buildPvPreviewRows = (rawRows: Record<string, unknown>[], pv: ActivePv | null): ExcelPreviewRow[] => {
     const pvMetal =

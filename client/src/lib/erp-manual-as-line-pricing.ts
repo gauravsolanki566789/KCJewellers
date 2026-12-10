@@ -43,6 +43,8 @@ export function erpMcBillingNetGm(line: ErpBillLine): number {
 export function erpMcBillingWeightGm(line: ErpBillLine, slab: ErpRateSlab = 'R'): number {
   const netWt = erpLineNetWeightGm(line, slab) || erpMcBillingNetGm(line)
   if (netWt <= 0) return 0
+  const metal = String(line.metal_type || '').toLowerCase()
+  if (metal.startsWith('gold')) return netWt
   const wastPct = Number(line.wastage_pct ?? 0) || 0
   const metalMult = metalSlabPctMultiplier(line, slab)
   if (metalMult != null && metalMult > 0) return netWt
@@ -58,6 +60,7 @@ export function isManualArticlesOrJewelleryLine(line: ErpBillLine): boolean {
   return (
     line.manualCategory === 'articles' ||
     line.manualCategory === 'jewellery' ||
+    line.manualCategory === 'gold_jewellery' ||
     line.manualCategory === 'bullion'
   )
 }
@@ -210,11 +213,9 @@ export function computeManualAsLineBreakdown(
     wholesaleMetalSlab && metalMult != null && metalMult > 0 && !isGold
 
   let billedWt = netWt
-  if (isGold && wholesaleMetalSlab) {
+  if (isGold) {
     const purityVal = purityPct(manualLineAsItemForGoldRate(line))
     billedWt = erpGoldBillableWeightGm(netWt, purityVal, wastPct)
-  } else if (isGold && slab === 'R') {
-    if (wastPct > 0) billedWt = netWt * (1 + wastPct / 100)
   } else if (useMetalSlabMult) {
     billedWt = netWt * (metalMult as number)
   } else if (wastPct > 0) {
@@ -248,7 +249,7 @@ export function computeManualAsLineBreakdown(
   const effMcRate = manualEffectiveMcRatePerUnit(line, slab, slabSettings)
   let mcWt = netWt
   if (perGm) {
-    if (metalMult != null && metalMult > 0) {
+    if (isGold || metalMult != null && metalMult > 0) {
       mcWt = netWt
     } else if (wastPct > 0) {
       mcWt = billedWt

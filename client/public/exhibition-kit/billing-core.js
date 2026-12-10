@@ -136,33 +136,17 @@ var KcExhibitionBillingModule = (() => {
     if (net <= 0) return 0;
     const p = Math.max(0, Number(purityPct2) || 0) / 100;
     const w = Math.max(0, Number(wastagePct) || 0) / 100;
-    const factor = p + w;
-    if (factor <= 0) return Math.floor(net * 1e3 + 1e-9) / 1e3;
-    return Math.floor(net * factor * 1e3 + 1e-9) / 1e3;
+    const fine = net * p;
+    if (fine <= 0) return 0;
+    const billable = fine * (1 + w);
+    return Math.floor(billable * 1e3 + 1e-9) / 1e3;
   }
-  function erpGoldRetailSlabRBillableWeightGm(netWt, wastagePct) {
-    const net = Number(netWt) || 0;
-    if (net <= 0) return 0;
-    const w = Math.max(0, Number(wastagePct) || 0) / 100;
-    if (w <= 0) return Math.floor(net * 1e3 + 1e-9) / 1e3;
-    return Math.floor(net * (1 + w) * 1e3 + 1e-9) / 1e3;
-  }
-  function erpGoldRetailSlabRMetalPartInr(netWt, wastagePct, ratePerG, pcs = 1) {
-    const billWt = erpGoldRetailSlabRBillableWeightGm(netWt, wastagePct);
+  function erpGoldMetalPartInr(netWt, purityPct2, wastagePct, ratePerG, pcs = 1) {
+    const billWt = erpGoldBillableWeightGm(netWt, purityPct2, wastagePct);
     const rate = Number(ratePerG) || 0;
     const q = Math.max(1, Number(pcs) || 1);
     if (billWt <= 0 || rate <= 0) return 0;
     return Math.round(billWt * rate * q * 100) / 100;
-  }
-  function erpGoldMetalPartInr(netWt, purityPct2, wastagePct, ratePerG, pcs = 1) {
-    const net = Number(netWt) || 0;
-    if (net <= 0) return 0;
-    const p = Math.max(0, Number(purityPct2) || 0) / 100;
-    const w = Math.max(0, Number(wastagePct) || 0) / 100;
-    const factor = p + w;
-    const q = Math.max(1, Number(pcs) || 1);
-    if (factor <= 0) return Math.round(net * ratePerG * q * 100) / 100;
-    return Math.round(net * factor * ratePerG * q * 100) / 100;
   }
   function parseLocaleWeightNumber(raw) {
     if (raw == null || typeof raw === "string" && raw.trim() === "") return null;
@@ -277,9 +261,10 @@ var KcExhibitionBillingModule = (() => {
   function attachWastageFields(item, isGold, netWt, metalRate, metalPart, row) {
     if (!isGold || isFixedPriceCatalogItem(item)) return row;
     const w = resolveProductWastagePercent(item);
-    const netMetal = Math.floor(netWt * metalRate);
+    const purity = purityPct(item);
+    const netMetal = Math.floor(netWt * (purity > 0 ? purity / 100 : 1) * metalRate);
     const wastageAmount = Math.max(0, metalPart - netMetal);
-    const billable = metalBillableWeight(item);
+    const billable = purity > 0 && w > 0 ? erpGoldBillableWeightGm(netWt, purity, w) : metalBillableWeight(item);
     return {
       ...row,
       billable_weight_gm: billable,
@@ -718,8 +703,7 @@ var KcExhibitionBillingModule = (() => {
       item,
       kind === "slab_w" || kind === "slab_f" ? wastageDiscPts : 0
     ) : 0;
-    const isSlabRGoldRetail = isGold && kind === "slab_r";
-    const billWt = isGold ? isSlabRGoldRetail ? erpGoldRetailSlabRBillableWeightGm(netWt, goldWastageForBill) : erpGoldBillableWeightGm(netWt, purity, goldWastageForBill) : kind === "slab_f" && wastageDiscForBillWt > 0 ? billableWithSlabWastage(item, wastageDiscForBillWt) : metalBillableWeight(item);
+    const billWt = isGold ? erpGoldBillableWeightGm(netWt, purity, goldWastageForBill) : kind === "slab_f" && wastageDiscForBillWt > 0 ? billableWithSlabWastage(item, wastageDiscForBillWt) : metalBillableWeight(item);
     const fineRate = resolveFineMetalRatePerG(item, rates, effectiveSlab);
     if (fineRate <= 0 || netWt <= 0 || billWt <= 0) {
       return calculateBreakdown(item, rates, gst, wholesale ?? void 0, pricingOptions);
@@ -735,15 +719,9 @@ var KcExhibitionBillingModule = (() => {
     const pcs = linePieceCount(item);
     if (isGold) {
       wastagePctVal = goldWastageForBill;
-      if (isSlabRGoldRetail) {
-        metalPart = erpGoldRetailSlabRMetalPartInr(netWt, wastagePctVal, metalRate, pcs);
-        const pureMetal = Math.round(netWt * metalRate * pcs * 100) / 100;
-        wastageAmount = Math.max(0, Math.round((metalPart - pureMetal) * 100) / 100);
-      } else {
-        metalPart = erpGoldMetalPartInr(netWt, purity, wastagePctVal, metalRate, pcs);
-        const pureMetal = erpGoldMetalPartInr(netWt, purity, 0, metalRate, pcs);
-        wastageAmount = Math.max(0, Math.round((metalPart - pureMetal) * 100) / 100);
-      }
+      metalPart = erpGoldMetalPartInr(netWt, purity, wastagePctVal, metalRate, pcs);
+      const pureMetal = erpGoldMetalPartInr(netWt, purity, 0, metalRate, pcs);
+      wastageAmount = Math.max(0, Math.round((metalPart - pureMetal) * 100) / 100);
       const mcRaw = Math.round(mcPart(item, 0));
       mc = mcDisc > 0 ? Math.round(mcRaw * (1 - mcDisc / 100)) : mcRaw;
       if (mcDisc > 0 && mcRaw > mc) mcBeforeDiscount = mcRaw;
@@ -1432,7 +1410,7 @@ var KcExhibitionBillingModule = (() => {
   var GST_PCT = 3;
   function isManualArticlesOrJewelleryLine(line) {
     if (!line.manualEntry) return false;
-    return line.manualCategory === "articles" || line.manualCategory === "jewellery" || line.manualCategory === "bullion";
+    return line.manualCategory === "articles" || line.manualCategory === "jewellery" || line.manualCategory === "gold_jewellery" || line.manualCategory === "bullion";
   }
   function manualMcDiscountPerUnit(line, slab) {
     if (!line.manualEntry) return 0;
@@ -1512,11 +1490,9 @@ var KcExhibitionBillingModule = (() => {
     const wholesaleMetalSlab = erpSlabUsesWholesaleMetal(slab);
     const useMetalSlabMult = wholesaleMetalSlab && metalMult != null && metalMult > 0 && !isGold;
     let billedWt = netWt;
-    if (isGold && wholesaleMetalSlab) {
+    if (isGold) {
       const purityVal = purityPct(manualLineAsItemForGoldRate(line));
       billedWt = erpGoldBillableWeightGm(netWt, purityVal, wastPct);
-    } else if (isGold && slab === "R") {
-      if (wastPct > 0) billedWt = netWt * (1 + wastPct / 100);
     } else if (useMetalSlabMult) {
       billedWt = netWt * metalMult;
     } else if (wastPct > 0) {
@@ -1548,7 +1524,7 @@ var KcExhibitionBillingModule = (() => {
     const effMcRate = manualEffectiveMcRatePerUnit(line, slab, slabSettings);
     let mcWt = netWt;
     if (perGm) {
-      if (metalMult != null && metalMult > 0) {
+      if (isGold || metalMult != null && metalMult > 0) {
         mcWt = netWt;
       } else if (wastPct > 0) {
         mcWt = billedWt;
@@ -1979,8 +1955,8 @@ var KcExhibitionBillingModule = (() => {
       const adjusted = applyPieceSlabToLine(slabLine, slab);
       const tier = tierSettingsForSlab(slabSettings, erpSlabToKind(slab), line.metal_type);
       const silverOffset = opts?.literalCustomMetalRate ? 0 : slab === "R" ? Math.max(0, Number(tier.silver_rate_offset_per_g) || 0) : 0;
-      const effMc = erpEffectiveMcPerUnit(adjusted, slab, slabSettings);
-      const mcDisc = effMc > 0 ? 0 : Math.max(0, Number(tier.mc_gm_discount_pct ?? 0) || 0);
+      const effMc2 = erpEffectiveMcPerUnit(adjusted, slab, slabSettings);
+      const mcDisc = effMc2 > 0 ? 0 : Math.max(0, Number(tier.mc_gm_discount_pct ?? 0) || 0);
       let bd2 = computeErpPieceSlabBreakdown(
         adjusted,
         slab,
@@ -1989,10 +1965,10 @@ var KcExhibitionBillingModule = (() => {
         gstPct,
         silverOffset,
         mcDisc,
-        effMc > 0 ? effMc : null
+        effMc2 > 0 ? effMc2 : null
       );
       const catalogMc = erpCatalogMcPerUnit(adjusted);
-      if (catalogMc > effMc && effMc > 0 && bd2.mc > 0) {
+      if (catalogMc > effMc2 && effMc2 > 0 && bd2.mc > 0) {
         const qty = Math.max(1, Number(adjusted.qty) || 1);
         const mcWt = !isMcPerPiece(adjusted.mc_type) ? Number(bd2.net_weight ?? adjusted.originalWeightGm ?? adjusted.weightGm) || 0 : 0;
         const mcBefore = isMcPerPiece(adjusted.mc_type) ? Math.round(catalogMc * qty) : mcWt > 0 ? Math.round(catalogMc * mcWt * qty) : 0;
@@ -2000,7 +1976,7 @@ var KcExhibitionBillingModule = (() => {
           bd2 = {
             ...bd2,
             mc_before_discount: mcBefore,
-            mc_discount_pct: catalogMc > 0 ? Math.round((1 - effMc / catalogMc) * 100) : bd2.mc_discount_pct
+            mc_discount_pct: catalogMc > 0 ? Math.round((1 - effMc2 / catalogMc) * 100) : bd2.mc_discount_pct
           };
         }
       }
@@ -2010,7 +1986,9 @@ var KcExhibitionBillingModule = (() => {
       const taxable2 = bd2.taxable + box2;
       return applyGstToBreakdown({ ...bd2, taxable: taxable2 }, gstPct);
     }
-    const item = lineToItem(slabLine);
+    let item = lineToItem(slabLine);
+    const effMc = erpEffectiveMcPerUnit(slabLine, slab, slabSettings);
+    if (effMc > 0) item = { ...item, mc_rate: effMc };
     const ctx = buildSlabContext(
       slab,
       slabSettings,
@@ -2094,6 +2072,7 @@ var KcExhibitionBillingModule = (() => {
   var CATEGORY_LABELS = {
     articles: ["SILVER ARTICLES", "SILVER ARTICLE"],
     jewellery: ["SILVER JEWELLERY", "SILVER JEWELRY"],
+    gold_jewellery: ["GOLD JEWELLERY", "GOLD JEWELRY"],
     bullion: ["SILVER BAR", "GRAINS", "SILVER BULLION"],
     gift: ["GIFT ITEMS", "GIFT ITEM"],
     old: ["SILVER JEWELLERY", "SILVER JEWELRY"]
@@ -2108,6 +2087,7 @@ var KcExhibitionBillingModule = (() => {
   function resolveBillingScanShortcut(code) {
     const key = code.trim().toUpperCase();
     if (key === "SH") return "shipping";
+    if (key === "GJ") return "gold_jewellery";
     if (key.length !== 1) return null;
     return BILLING_SCAN_SHORTCUTS[key] ?? null;
   }
@@ -2147,7 +2127,7 @@ var KcExhibitionBillingModule = (() => {
       mc_type: null,
       box_charges: 0,
       stone_charges: 0,
-      metal_type: category === "gift" ? null : "silver",
+      metal_type: category === "gift" ? null : category === "gold_jewellery" ? "gold" : "silver",
       fixed_price: null,
       unitInr: null,
       stock_piece_id: null,
