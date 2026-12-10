@@ -34,7 +34,6 @@ import {
   Check,
   Upload,
 } from 'lucide-react'
-import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
 import { downloadDesignMasterSampleExcel, readDesignMasterExcelFile } from '@/lib/design-master-excel-import'
 import { appConfirm } from '@/lib/app-notice'
 import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
@@ -118,7 +117,6 @@ const COST_FIELDS: { key: string; label: string; hint: string }[] = [
 ]
 
 export function ErpDesignMasterWorkspace() {
-  const { enabled: metalLedgerOn } = useJewelleryLedgerMetalEnabled()
   const { canDeleteRecords } = useErpOperator()
   const { settings: shopSlabSettings } = useErpSlabSettings()
   const numFieldRows = NUM_FIELDS.map((f) => ({
@@ -604,58 +602,53 @@ export function ErpDesignMasterWorkspace() {
             <Layers className="size-4 text-emerald-700" />
             Design master
           </p>
-          {!metalLedgerOn ? (
-            <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-              Set default MC, wastage &amp; metal slabs per Style + SKU.
-            </p>
-          ) : null}
+          <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+            Set default MC, wastage &amp; metal slabs per Style + SKU. Import Style / SKU / product names from
+            Excel (all reseller shops).
+          </p>
         </div>
         <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-          {metalLedgerOn ? (
-            <>
-              <input
-                ref={excelInputRef}
-                type="file"
-                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                className="sr-only"
-                aria-label="Upload style SKU product Excel"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) void importSkuMapExcel(f)
-                }}
-              />
-              <button
-                type="button"
-                className={erpBtnGhost}
-                disabled={excelBusy}
-                onClick={() => void downloadDesignMasterSampleExcel()}
-              >
-                <Download className="size-4" />
-                Sample Excel
-              </button>
-              <button
-                type="button"
-                className={erpBtnPrimary}
-                disabled={excelBusy}
-                onClick={() => excelInputRef.current?.click()}
-              >
-                {excelBusy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-                Upload Style / SKU map
-              </button>
-              <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)] px-2.5 text-[11px] font-medium text-[var(--color-jewelry-black,#1a1814)]">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-[var(--kc-accent,#c41e3a)]"
-                  checked={excelOverwrite}
-                  onChange={(e) => setExcelOverwrite(e.target.checked)}
-                />
-                Replace product names
-              </label>
-            </>
-          ) : null}
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="sr-only"
+            aria-label="Upload style SKU product Excel"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void importSkuMapExcel(f)
+            }}
+          />
           <button
             type="button"
-            className={metalLedgerOn ? erpBtnGhost : erpBtnPrimary}
+            className={`${erpBtnGhost} min-h-[44px]`}
+            disabled={excelBusy}
+            onClick={() => void downloadDesignMasterSampleExcel()}
+          >
+            <Download className="size-4 shrink-0" />
+            Sample Excel
+          </button>
+          <button
+            type="button"
+            className={`${erpBtnPrimary} min-h-[44px] flex-1 sm:flex-none`}
+            disabled={excelBusy}
+            onClick={() => excelInputRef.current?.click()}
+          >
+            {excelBusy ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <Upload className="size-4 shrink-0" />}
+            Upload Style / SKU map
+          </button>
+          <label className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)] px-2.5 text-[11px] font-medium text-[var(--color-jewelry-black,#1a1814)] sm:w-auto">
+            <input
+              type="checkbox"
+              className="size-4 accent-[var(--kc-accent,#c41e3a)]"
+              checked={excelOverwrite}
+              onChange={(e) => setExcelOverwrite(e.target.checked)}
+            />
+            Replace product names
+          </label>
+          <button
+            type="button"
+            className={erpBtnGhost}
             disabled={seedBusy}
             onClick={() => void seedFromStock(false)}
           >

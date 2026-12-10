@@ -12,6 +12,8 @@ const REPO_ROOT = path.join(__dirname, '..');
 const NEXT_BUILD_ID = path.join(REPO_ROOT, 'client', '.next', 'BUILD_ID');
 const FRONTEND_PM2_NAME = 'kc-frontend';
 const PORT = parseInt(process.env.KC_FRONTEND_PORT || '3001', 10);
+const BACKEND_PORT = parseInt(process.env.KC_BACKEND_PORT || '4000', 10);
+const BACKEND_PM2_NAME = 'kc-backend';
 const WAIT_SEC = parseInt(process.env.KC_FRONTEND_WAIT_SEC || '45', 10);
 
 function pm2List() {
@@ -42,13 +44,13 @@ function pm2Pid() {
     }
 }
 
-function httpProbe() {
+function httpProbePath(port, path) {
     return new Promise((resolve) => {
         const req = http.get(
             {
                 hostname: '127.0.0.1',
-                port: PORT,
-                path: '/',
+                port,
+                path,
                 timeout: 4000,
             },
             (res) => {
@@ -62,6 +64,10 @@ function httpProbe() {
             resolve(false);
         });
     });
+}
+
+function httpProbe() {
+    return httpProbePath(PORT, '/');
 }
 
 function pm2Action(cmd) {
@@ -89,10 +95,39 @@ function stopFrontendCrashLoop() {
     }
 }
 
+async function ensureBackendListening() {
+    const proc = (() => {
+        try {
+            return pm2List().find((p) => p && p.name === BACKEND_PM2_NAME) || null;
+        } catch {
+            return null;
+        }
+    })();
+    if (!proc) return;
+
+    const healthy = await httpProbePath(BACKEND_PORT, '/api/health');
+    if (healthy) {
+        console.log(`   ✓ API OK (127.0.0.1:${BACKEND_PORT}/api/health)`);
+        return;
+    }
+    console.log(`   API not on 127.0.0.1:${BACKEND_PORT} — restarting ${BACKEND_PM2_NAME}…`);
+    try {
+        pm2Action(`pm2 restart ${BACKEND_PM2_NAME}`);
+    } catch {
+        pm2Action(`pm2 start ${BACKEND_PM2_NAME}`);
+    }
+    await sleep(3000);
+    if (!(await httpProbePath(BACKEND_PORT, '/api/health'))) {
+        console.error(`   ⚠️  ${BACKEND_PM2_NAME} still not answering /api/health — check pm2 logs.`);
+    }
+}
+
 async function main() {
     if (process.platform === 'win32') {
         return;
     }
+
+    await ensureBackendListening();
 
     if (!fs.existsSync(NEXT_BUILD_ID)) {
         console.error('');

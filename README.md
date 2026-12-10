@@ -68,6 +68,13 @@ Ctrl + A
 
 Create a customer ledger :
 create -> ledger -> customer name type -> sundry debtors -> ctrl+A ( to save)
+## Site “can’t be reached” / ERR_CONNECTION_REFUSED
+
+- **Wrong hostname:** Production storefronts use **`*.co.in`** (e.g. `kcjewellers.co.in`) and each reseller `custom_domain`. Opening bare **`kcjewellers.com`** often shows *connection refused* if that domain has no nginx `server_name` or DNS A record.
+- **On the VPS** (`159.65.145.51`): `pm2 status` — both **`kc-frontend`** (port **3001**) and **`kc-backend`** (port **4000**) must be `online`. `curl -s http://127.0.0.1:4000/api/health` should return `{"ok":true,...}`.
+- **Nginx:** Each domain needs a `server` block proxying `/` → `127.0.0.1:3001` and `/api` → backend (see reseller blocks above). After `./deploy.sh`, `scripts/ensure-frontend-after-deploy.js` restarts frontend/backend if they are down.
+- **New reseller domain:** Add `server_name`, `nginx -t`, `reload`, then `certbot --nginx -d …`.
+
 ## ?? License
 Proprietary - Gaurav Softwares
 ---

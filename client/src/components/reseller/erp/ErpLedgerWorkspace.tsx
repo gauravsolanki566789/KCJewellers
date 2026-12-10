@@ -553,6 +553,20 @@ function pvLineFineGm(weight_gm: string, gross_wt_gm: string, metal_pct: string)
   return Number(String(weight_gm).replace(/[,₹\s]/g, ''))
 }
 
+/** Fine / pure gold (g) — when net wt is entered, apply touch %; gross×% path already yields fine wt. */
+function pvLinePureGm(weight_gm: string, gross_wt_gm: string, metal_pct: string): number {
+  const wt = pvLineFineGm(weight_gm, gross_wt_gm, metal_pct)
+  if (!(Number.isFinite(wt) && wt > 0)) return 0
+  if (fineGmFromGrossPct(gross_wt_gm, metal_pct)) return wt
+  const p = Number(String(metal_pct).replace(/[,%\s]/g, ''))
+  if (!(Number.isFinite(p) && p > 0)) return 0
+  return Math.round(wt * (p / 100) * 1000) / 1000
+}
+
+function roundPvGm3(n: number): number {
+  return Math.round(n * 1000) / 1000
+}
+
 type DesignMasterStyle = {
   style_code: string
   style_name?: string | null
@@ -745,6 +759,50 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     () => pvPurityOptionsForSku(pvForm.sku),
     [pvPurityOptionsForSku, pvForm.sku],
   )
+  const pvDraftTotals = useMemo(() => {
+    const generalPurchase =
+      pvForm.metal_type === 'GENERAL' || pvForm.metal_type === 'OTHER'
+    if (generalPurchase) {
+      return {
+        lineCount: 0,
+        totalGrossGm: 0,
+        totalNetGm: 0,
+        totalPureGm: null as number | null,
+        show: false,
+      }
+    }
+    const isGold = String(pvForm.metal_type || '').toUpperCase().startsWith('GOLD')
+    const lines: { gross: number; net: number; pure: number }[] = []
+    const pushLine = (weight_gm: string, gross_wt_gm: string, metal_pct: string, include: boolean) => {
+      if (!include) return
+      const net = pvLineFineGm(weight_gm, gross_wt_gm, metal_pct)
+      if (!(Number.isFinite(net) && net > 0)) return
+      const grossRaw = Number(String(gross_wt_gm).replace(/[,₹\s]/g, ''))
+      const gross =
+        Number.isFinite(grossRaw) && grossRaw > 0 ? grossRaw : net
+      const pure = isGold ? pvLinePureGm(weight_gm, gross_wt_gm, metal_pct) : net
+      lines.push({ gross, net, pure })
+    }
+    if (pvItemCategory) {
+      pushLine(pvForm.weight_gm, pvForm.gross_wt_gm, pvForm.metal_pct, !!pvForm.sku.trim())
+      for (const l of pvExtraLines) {
+        pushLine(l.weight_gm, l.gross_wt_gm, l.metal_pct, !!l.sku.trim())
+      }
+    } else {
+      pushLine(pvForm.weight_gm, pvForm.gross_wt_gm, pvForm.metal_pct, true)
+    }
+    const totalGrossGm = roundPvGm3(lines.reduce((s, l) => s + l.gross, 0))
+    const totalNetGm = roundPvGm3(lines.reduce((s, l) => s + l.net, 0))
+    const pureSum = roundPvGm3(lines.reduce((s, l) => s + l.pure, 0))
+    const totalPureGm = isGold && pureSum > 0 ? pureSum : null
+    return {
+      lineCount: lines.length,
+      totalGrossGm,
+      totalNetGm,
+      totalPureGm,
+      show: lines.length > 0,
+    }
+  }, [pvForm, pvExtraLines, pvItemCategory])
   const categoryOptions = useMemo(
     () =>
       ledgerCategories.length
@@ -3653,6 +3711,38 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                   </button>
                 </div>
               </>
+            ) : null}
+            {pvDraftTotals.show ? (
+              <div
+                className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/60 px-3 py-3 sm:col-span-2 lg:col-span-3"
+                aria-live="polite"
+              >
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
+                  PV totals{pvDraftTotals.lineCount > 1 ? ` · ${pvDraftTotals.lineCount} lines` : ''}
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <div className="rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2">
+                    <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">Total gross (g)</p>
+                    <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                      {pvDraftTotals.totalGrossGm.toFixed(3)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2">
+                    <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">Total weight (g)</p>
+                    <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                      {pvDraftTotals.totalNetGm.toFixed(3)}
+                    </p>
+                  </div>
+                  {pvDraftTotals.totalPureGm != null ? (
+                    <div className="col-span-2 rounded-lg border border-emerald-200/90 bg-emerald-50/80 px-2.5 py-2 sm:col-span-1">
+                      <p className="text-[10px] text-emerald-900/70">Total pure (g)</p>
+                      <p className="text-sm font-semibold tabular-nums text-emerald-950">
+                        {pvDraftTotals.totalPureGm.toFixed(3)}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
             ) : null}
             <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
               Payment mode

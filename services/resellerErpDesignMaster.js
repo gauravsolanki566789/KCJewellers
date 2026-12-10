@@ -1793,13 +1793,6 @@ function registerDesignMasterRoutes(app, deps) {
 
     app.post('/api/reseller/erp/design-master/import-sku-map', checkAuth, erpGate, requireJson, async (req, res) => {
         try {
-            const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSettings');
-            if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
-                return res.status(403).json({
-                    error: 'Style / SKU / product Excel import is available when Ledger in metal is enabled for your shop.',
-                    code: 'METAL_LEDGER_REQUIRED',
-                });
-            }
             const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
             if (!rows.length) {
                 return res.status(400).json({ error: 'No rows to import. Upload an Excel with Style, SKU, and Product name columns.' });

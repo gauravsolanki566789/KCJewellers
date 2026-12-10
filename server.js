@@ -323,6 +323,15 @@ const uploadResellerLogo = multer({
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+
+/** Lightweight probe for nginx / uptime checks (no DB). */
+app.get('/api/health', (_req, res) => {
+    res.status(200).json({
+        ok: true,
+        service: 'kc-backend',
+        ts: Date.now(),
+    });
+});
 const server = http.createServer(app);
 const allowedOrigins = buildAllowedCorsOrigins();
 if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
