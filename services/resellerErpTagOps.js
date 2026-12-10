@@ -130,6 +130,12 @@ async function ensureTagOpsSchema(pool) {
             ADD COLUMN IF NOT EXISTS split_from_barcode VARCHAR(128);
         ALTER TABLE reseller_erp_stock_pieces
             ADD COLUMN IF NOT EXISTS merged_into_barcode VARCHAR(128);
+        ALTER TABLE reseller_erp_stock_pieces
+            ADD COLUMN IF NOT EXISTS chain_wt_only NUMERIC(12, 3);
+        ALTER TABLE reseller_erp_stock_pieces
+            ADD COLUMN IF NOT EXISTS pendant_wt_only NUMERIC(12, 3);
+        ALTER TABLE reseller_erp_stock_pieces
+            ADD COLUMN IF NOT EXISTS earring_wt_only NUMERIC(12, 3);
 
         CREATE TABLE IF NOT EXISTS reseller_erp_tag_operations (
             id SERIAL PRIMARY KEY,

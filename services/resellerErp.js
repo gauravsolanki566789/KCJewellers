@@ -2702,6 +2702,7 @@ function registerResellerErpRoutes(app, deps) {
                         mc_rate: p.mc_rate,
                         mc_type: p.mc_type,
                         mc_rate_slab_r: p.mc_rate_slab_r != null ? Number(p.mc_rate_slab_r) : null,
+                        mc_rate_slab_r1: p.mc_rate_slab_r1 != null ? Number(p.mc_rate_slab_r1) : null,
                         mc_rate_slab_w: p.mc_rate_slab_w != null ? Number(p.mc_rate_slab_w) : null,
                         mc_rate_slab_f: p.mc_rate_slab_f != null ? Number(p.mc_rate_slab_f) : null,
                         metal_slab_r_pct: p.metal_slab_r_pct != null ? Number(p.metal_slab_r_pct) : null,

@@ -444,10 +444,6 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-bold text-[var(--color-jewelry-black,#1a1814)]">Tag Split &amp; Merge</h2>
-          <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/60">
-            Scan a tag, type the first weight, press Enter. Last piece fills remaining weight — Enter again to split
-            and print.
-          </p>
         </div>
         <button type="button" className={erpBtnGhost} onClick={() => void loadHistory()} disabled={busy}>
           <History className="size-4" />
@@ -689,9 +685,6 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
                         <span className="font-semibold">Remaining on {source.barcode}: </span>
                         {remainder.pcs} pcs · {remainder.wt}g
                         {remainder.gross != null ? ` · gross ${remainder.gross}g` : ''}
-                        <span className="mt-1 block text-xs opacity-80">
-                          Press Enter to add the next piece, or Split now to keep this remainder on the original tag.
-                        </span>
                       </>
                     )}
                   </div>

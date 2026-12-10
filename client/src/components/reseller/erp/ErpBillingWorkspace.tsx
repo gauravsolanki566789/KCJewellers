@@ -382,7 +382,7 @@ function productToLine(p: ErpProductHit, code: string, slab: ErpRateSlab = 'R'):
       || defaultInvoiceItemName(metal, p.product_name || p.name),
     hsn_code: (p as ErpProductHit & { hsn_code?: string }).hsn_code || defaultHsnCode(metal),
   }
-  return applyPieceSlabToLine(base, slab)
+  return applyBillingSlabToLine(applyPieceSlabToLine(base, slab), slab)
 }
 
 function loadDraft(): Partial<BillingDraft> | null {

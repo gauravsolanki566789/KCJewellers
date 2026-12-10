@@ -65,16 +65,53 @@ function newBlock(id: string, copy?: StockExcelBuilderDefaults): BlockState {
   }
 }
 
+function normStyleKey(v: unknown): string {
+  return String(v || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+}
+
 type Props = {
   existingSkus?: string[]
   existingStyles?: string[]
   existingProducts?: string[]
+  /** Style code → SKUs that belong to that style (design master). */
+  styleSkuMap?: Record<string, string[]>
 }
 
-export function ErpStockExcelBuilder({ existingSkus = [], existingStyles = [], existingProducts = [] }: Props) {
+export function ErpStockExcelBuilder({
+  existingSkus = [],
+  existingStyles = [],
+  existingProducts = [],
+  styleSkuMap = {},
+}: Props) {
   const { settings: shopSlabSettings } = useErpSlabSettings()
   const [open, setOpen] = useState(false)
   const [blocks, setBlocks] = useState<BlockState[]>(() => [newBlock('b1')])
+
+  const styleSkuLookup = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const [style, skus] of Object.entries(styleSkuMap || {})) {
+      const key = normStyleKey(style)
+      if (!key) continue
+      const list = [...new Set((skus || []).map((s) => String(s || '').trim()).filter(Boolean))]
+      if (list.length) map.set(key, list)
+    }
+    return map
+  }, [styleSkuMap])
+
+  const skusForStyle = (styleCode: string): string[] => {
+    const key = normStyleKey(styleCode)
+    if (!key) return existingSkus
+    const scoped = styleSkuLookup.get(key)
+    if (scoped?.length) return scoped
+    // Exact key miss: try fuzzy match on style list keys
+    for (const [k, v] of styleSkuLookup) {
+      if (k === key || k.startsWith(key) || key.startsWith(k)) return v
+    }
+    return existingSkus
+  }
 
   const totalRows = useMemo(
     () => blocks.reduce((n, b) => n + (parseInt(b.rowCount, 10) || 0), 0),
@@ -92,9 +129,22 @@ export function ErpStockExcelBuilder({ existingSkus = [], existingStyles = [], e
 
   const setBlockField = (blockId: string, key: keyof StockExcelBuilderDefaults, value: string) => {
     setBlocks((prev) =>
-      prev.map((b) =>
-        b.id === blockId ? { ...b, defaults: { ...b.defaults, [key]: value } } : b,
-      ),
+      prev.map((b) => {
+        if (b.id !== blockId) return b
+        const defaults = { ...b.defaults, [key]: value }
+        if (key === 'style_code') {
+          const allowed = skusForStyle(value)
+          const curSku = String(defaults.sku || '').trim()
+          if (
+            curSku &&
+            allowed.length &&
+            !allowed.some((s) => normStyleKey(s) === normStyleKey(curSku))
+          ) {
+            defaults.sku = ''
+          }
+        }
+        return { ...b, defaults }
+      }),
     )
   }
 
@@ -133,22 +183,43 @@ export function ErpStockExcelBuilder({ existingSkus = [], existingStyles = [], e
     const listId = `${block.id}-${key}-list`
     const value = String(block.defaults[key] ?? '')
 
-    if (key === 'sku' && existingSkus.length) {
+    if (key === 'sku') {
+      const styleScoped = skusForStyle(String(block.defaults.style_code || ''))
+      const skuOptions =
+        normStyleKey(block.defaults.style_code) && styleScoped.length
+          ? styleScoped
+          : existingSkus
+      const hasStyle = !!normStyleKey(block.defaults.style_code)
       return (
         <label key={key} className="block text-[10px] font-semibold uppercase text-[var(--color-jewelry-black,#1a1814)]/45">
           {label}
           <input
             className={`${erpInputCls} mt-1 text-xs`}
-            list={listId}
-            placeholder={placeholder || 'Type or pick SKU…'}
+            list={skuOptions.length ? listId : undefined}
+            placeholder={
+              hasStyle && skuOptions.length
+                ? `SKU for this style (${skuOptions.length})…`
+                : hasStyle
+                  ? 'Type SKU…'
+                  : placeholder || 'Pick a style first, or type SKU…'
+            }
             value={value}
             onChange={(e) => setBlockField(block.id, 'sku', e.target.value.toUpperCase())}
           />
-          <datalist id={listId}>
-            {existingSkus.map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
+          {skuOptions.length ? (
+            <datalist id={listId}>
+              {skuOptions.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          ) : null}
+          {hasStyle && styleSkuLookup.size > 0 ? (
+            <span className="mt-0.5 block text-[10px] font-normal normal-case tracking-normal text-[var(--color-jewelry-black,#1a1814)]/50">
+              {skuOptions.length
+                ? `Showing ${skuOptions.length} SKU${skuOptions.length === 1 ? '' : 's'} for this style`
+                : 'No SKUs in design master for this style — type freely'}
+            </span>
+          ) : null}
         </label>
       )
     }

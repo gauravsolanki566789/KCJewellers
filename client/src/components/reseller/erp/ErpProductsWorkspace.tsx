@@ -1168,6 +1168,12 @@ export function ErpProductsWorkspace() {
         existingStyles={designStyles}
         existingSkus={designSkus}
         existingProducts={designProducts}
+        styleSkuMap={Object.fromEntries(
+          designTree.map((s) => [
+            s.style_code,
+            (s.skus || []).map((sk) => sk.sku).filter(Boolean) as string[],
+          ]),
+        )}
       />
       <div className={erpCardCls}>
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">

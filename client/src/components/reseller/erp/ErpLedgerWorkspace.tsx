@@ -803,6 +803,43 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       show: lines.length > 0,
     }
   }, [pvForm, pvExtraLines, pvItemCategory])
+  const payMetalDraftTotals = useMemo(() => {
+    if (form.currency !== 'metal') {
+      return { lineCount: 0, totalGrossGm: 0, totalNetGm: 0, totalPureGm: null as number | null, show: false }
+    }
+    const allowExtra =
+      form.metal_kind === 'received' || form.metal_kind === 'fixed_asset_receive'
+    const lines: { gross: number; net: number }[] = []
+    const push = (gross_wt_gm: string, metal_pct: string, metal_gm: string) => {
+      const net = paymentLineFineGm(gross_wt_gm, metal_pct, metal_gm)
+      if (!(Number.isFinite(net) && net > 0)) return
+      const g = Number(String(gross_wt_gm).replace(/[,gG\s]/g, ''))
+      lines.push({
+        gross: Number.isFinite(g) && g > 0 ? g : net,
+        net,
+      })
+    }
+    push(form.gross_wt_gm, form.metal_pct, form.metal_gm)
+    if (allowExtra) {
+      for (const l of payExtraLines) push(l.gross_wt_gm, l.metal_pct, l.metal_gm)
+    }
+    const totalGrossGm = roundPvGm3(lines.reduce((s, l) => s + l.gross, 0))
+    const totalNetGm = roundPvGm3(lines.reduce((s, l) => s + l.net, 0))
+    return {
+      lineCount: lines.length,
+      totalGrossGm,
+      totalNetGm,
+      totalPureGm: totalNetGm > 0 ? totalNetGm : null,
+      show: lines.length > 0,
+    }
+  }, [
+    form.currency,
+    form.metal_kind,
+    form.gross_wt_gm,
+    form.metal_pct,
+    form.metal_gm,
+    payExtraLines,
+  ])
   const categoryOptions = useMemo(
     () =>
       ledgerCategories.length
@@ -3108,10 +3145,92 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       <Plus className="size-4" />
                       Add another {form.jewellery_metal === 'gold' ? 'gold' : 'silver'} line
                     </button>
+                    {payMetalDraftTotals.show ? (
+                      <div
+                        className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/60 px-3 py-3"
+                        aria-live="polite"
+                      >
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
+                          Metal totals
+                          {payMetalDraftTotals.lineCount > 1
+                            ? ` · ${payMetalDraftTotals.lineCount} lines`
+                            : ''}
+                        </p>
+                        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          <div className="rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2">
+                            <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">
+                              Total gross (g)
+                            </p>
+                            <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                              {payMetalDraftTotals.totalGrossGm.toFixed(3)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2">
+                            <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">
+                              Total weight (g)
+                            </p>
+                            <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                              {payMetalDraftTotals.totalNetGm.toFixed(3)}
+                            </p>
+                          </div>
+                          {payMetalDraftTotals.totalPureGm != null ? (
+                            <div className="col-span-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2 sm:col-span-1">
+                              <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">
+                                Total pure (g)
+                              </p>
+                              <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                                {payMetalDraftTotals.totalPureGm.toFixed(3)}
+                              </p>
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
                     <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/50">
                       Each line saves as its own metal entry (MT0001, MT0002…). Same metal only (
                       {form.jewellery_metal === 'gold' ? 'gold' : 'silver'}).
                     </p>
+                  </div>
+                ) : null}
+                {form.currency === 'metal' &&
+                form.metal_kind !== 'received' &&
+                form.metal_kind !== 'fixed_asset_receive' &&
+                payMetalDraftTotals.show ? (
+                  <div
+                    className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/60 px-3 py-3 sm:col-span-2"
+                    aria-live="polite"
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
+                      Metal totals
+                    </p>
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      <div className="rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2">
+                        <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">
+                          Total gross (g)
+                        </p>
+                        <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                          {payMetalDraftTotals.totalGrossGm.toFixed(3)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2">
+                        <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">
+                          Total weight (g)
+                        </p>
+                        <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                          {payMetalDraftTotals.totalNetGm.toFixed(3)}
+                        </p>
+                      </div>
+                      {payMetalDraftTotals.totalPureGm != null ? (
+                        <div className="col-span-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2 sm:col-span-1">
+                          <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">
+                            Total pure (g)
+                          </p>
+                          <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
+                            {payMetalDraftTotals.totalPureGm.toFixed(3)}
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
               </>
@@ -3734,9 +3853,9 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     </p>
                   </div>
                   {pvDraftTotals.totalPureGm != null ? (
-                    <div className="col-span-2 rounded-lg border border-emerald-200/90 bg-emerald-50/80 px-2.5 py-2 sm:col-span-1">
-                      <p className="text-[10px] text-emerald-900/70">Total pure (g)</p>
-                      <p className="text-sm font-semibold tabular-nums text-emerald-950">
+                    <div className="col-span-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2 sm:col-span-1">
+                      <p className="text-[10px] text-[var(--color-jewelry-black,#1a1814)]/55">Total pure (g)</p>
+                      <p className="text-sm font-semibold tabular-nums text-[var(--color-jewelry-black,#1a1814)]">
                         {pvDraftTotals.totalPureGm.toFixed(3)}
                       </p>
                     </div>

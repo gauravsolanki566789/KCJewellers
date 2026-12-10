@@ -1027,6 +1027,9 @@ async function ensureStockPiecesSchema(pool) {
         ALTER TABLE reseller_erp_stock_pieces ADD COLUMN IF NOT EXISTS metal_slab_f_pct NUMERIC(8, 4);
         ALTER TABLE reseller_erp_stock_pieces ADD COLUMN IF NOT EXISTS floor_id UUID;
         ALTER TABLE reseller_erp_stock_pieces ADD COLUMN IF NOT EXISTS box_id UUID;
+        ALTER TABLE reseller_erp_stock_pieces ADD COLUMN IF NOT EXISTS chain_wt_only NUMERIC(12, 3);
+        ALTER TABLE reseller_erp_stock_pieces ADD COLUMN IF NOT EXISTS pendant_wt_only NUMERIC(12, 3);
+        ALTER TABLE reseller_erp_stock_pieces ADD COLUMN IF NOT EXISTS earring_wt_only NUMERIC(12, 3);
     `);
     await pool.query(`
         CREATE UNIQUE INDEX IF NOT EXISTS idx_reseller_erp_stock_pieces_rfid_active
