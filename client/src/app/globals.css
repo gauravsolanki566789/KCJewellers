@@ -75,6 +75,12 @@ body {
   -webkit-tap-highlight-color: color-mix(in oklab, var(--color-amber-500) 22%, transparent);
 }
 
+/* KC light themes invert slate-* (see kc-themes.css) — keep page text readable on mobile */
+html[data-kc-luminosity="light"] body {
+  background-color: var(--color-slate-950);
+  color: var(--color-slate-100);
+}
+
 .glass-card {
   background: var(--glass-bg);
   backdrop-filter: blur(12px);

@@ -293,7 +293,12 @@ if command -v pm2 >/dev/null 2>&1; then
   pm2_start_if_stopped kc-backend
   pm2_start_if_stopped gaurav-app
   if command -v node >/dev/null 2>&1 && [ -f scripts/ensure-frontend-after-deploy.js ]; then
-    node scripts/ensure-frontend-after-deploy.js
+    if ! node scripts/ensure-frontend-after-deploy.js; then
+      if [ -f scripts/vps-fix-frontend-now.sh ]; then
+        echo "   Running vps-fix-frontend-now.sh (KC_NEXT_DIST_DIR / PM2 start script)…"
+        bash scripts/vps-fix-frontend-now.sh || true
+      fi
+    fi
   fi
 
   echo ""
