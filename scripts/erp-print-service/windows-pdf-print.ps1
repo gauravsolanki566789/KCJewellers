@@ -15,20 +15,37 @@ if (-not (Test-Path -LiteralPath $FilePath)) {
 $names = @()
 try { $names = @(Get-Printer | Select-Object -ExpandProperty Name) } catch { $names = @() }
 $resolved = $PrinterName.Trim()
+function Resolve-InkjetPrinterName([string]$Requested, [string[]]$Installed) {
+    if ($Installed -contains $Requested) { return $Requested }
+    foreach ($n in $Installed) {
+        if ($n -ieq $Requested) { return $n }
+    }
+    $req = $Requested.Trim()
+    foreach ($n in $Installed) {
+        if ($n -like "*$req*" -or $req -like "*$n*") { return $n }
+    }
+    if ($req -match '(?i)L(\d{3,4})') {
+        $model = $Matches[0]
+        foreach ($n in $Installed) {
+            if ($n -match [regex]::Escape($model)) { return $n }
+        }
+    }
+    if ($req -match '(?i)EPSON([A-Z0-9]+)') {
+        $id = $Matches[1]
+        foreach ($n in $Installed) {
+            if ($n -match $id) { return $n }
+        }
+    }
+    foreach ($n in $Installed) {
+        if ($n -match 'L3250|L-3250|L3310|L-3310|EcoTank|L3210|L3110') { return $n }
+    }
+    foreach ($n in $Installed) {
+        if ($n -match 'EPSON|Epson') { return $n }
+    }
+    return $Requested
+}
 if ($names -notcontains $resolved) {
-    foreach ($n in $names) {
-        if ($n -eq $PrinterName) { $resolved = $n; break }
-    }
-    if ($names -notcontains $resolved) {
-        foreach ($n in $names) {
-            if ($n -match 'L3250|L-3250|L3310|L-3310|EcoTank|L3210|L3110') { $resolved = $n; break }
-        }
-    }
-    if ($names -notcontains $resolved) {
-        foreach ($n in $names) {
-            if ($n -match 'EPSON|Epson') { $resolved = $n; break }
-        }
-    }
+    $resolved = Resolve-InkjetPrinterName $resolved $names
 }
 
 function Get-SumatraPath {

@@ -78,6 +78,37 @@ function Resolve-ZebraPrinterName([string]$Requested) {
     return $Requested
 }
 
+function Resolve-EpsonInkjetPrinterName([string]$Requested) {
+    $names = Get-InstalledPrinterNames
+    if ($names -contains $Requested) { return $Requested }
+    foreach ($n in $names) {
+        if ($n -ieq $Requested) { return $n }
+    }
+    $req = [string]$Requested
+  foreach ($n in $names) {
+    if ($n -like "*$req*" -or $req -like "*$n*") { return $n }
+  }
+  if ($req -match '(?i)L(\d{3,4})') {
+    $model = $Matches[0]
+    foreach ($n in $names) {
+      if ($n -match [regex]::Escape($model)) { return $n }
+    }
+  }
+  if ($req -match '(?i)EPSON([A-Z0-9]+)') {
+    $id = $Matches[1]
+    foreach ($n in $names) {
+      if ($n -match $id) { return $n }
+    }
+  }
+  foreach ($n in $names) {
+    if ($n -match 'L3250|L-3250|L3310|L-3310|EcoTank|L3210|L3110') { return $n }
+  }
+  foreach ($n in $names) {
+    if ($n -match 'EPSON|Epson') { return $n }
+  }
+  return $Requested
+}
+
 function Resolve-LabelPrinterName([string]$Requested) {
     $names = Get-InstalledPrinterNames
     if ($names -contains $Requested) { return $Requested }
@@ -132,13 +163,8 @@ function Invoke-PdfPrint([string]$PrinterName, [string]$PdfBase64, [string]$Pape
     if (-not (Test-Path -LiteralPath $PdfPrintPs1)) {
         throw 'windows-pdf-print.ps1 missing. Recopy the full erp-print-service folder and restart START-KC-Label-Print.bat.'
     }
+    $resolved = Resolve-EpsonInkjetPrinterName $PrinterName
     $names = Get-InstalledPrinterNames
-    $resolved = $PrinterName
-    if ($names -notcontains $PrinterName) {
-        foreach ($n in $names) {
-            if ($n -match 'L3250|L-3250|L3310|L-3310|EcoTank|L3210|L3110') { $resolved = $n; break }
-        }
-    }
     $suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
     $tmp = Join-Path $env:TEMP "kc-erp-pdf-$(Get-Date -Format 'yyyyMMddHHmmss')-$suffix.pdf"
     $bytes = [Convert]::FromBase64String([string]$PdfBase64)

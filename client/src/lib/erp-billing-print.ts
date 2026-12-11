@@ -38,13 +38,37 @@ const DEFAULT_SHEET_PRINTER_NAME = 'Epson L3310 Series'
 const AGENT_UPGRADE_MSG =
   'Your print agent is outdated. Copy the latest erp-print-service folder to Desktop, restart START-KC-Label-Print.bat, then try again.'
 
+function matchInstalledPrinterName(requested: string, names: string[]): string | null {
+  const req = String(requested || '').trim()
+  if (!req) return null
+  if (names.includes(req)) return req
+  const reqLower = req.toLowerCase()
+  for (const n of names) {
+    if (n.toLowerCase() === reqLower) return n
+  }
+  for (const n of names) {
+    const nl = n.toLowerCase()
+    if (nl.includes(reqLower) || reqLower.includes(nl)) return n
+  }
+  const model = req.match(/l\d{3,4}/i)?.[0]
+  if (model) {
+    const hit = names.find((n) => n.toLowerCase().includes(model.toLowerCase()))
+    if (hit) return hit
+  }
+  const epsonId = req.match(/epson([a-z0-9]+)/i)?.[1]
+  if (epsonId) {
+    const hit = names.find((n) => n.toLowerCase().includes(epsonId.toLowerCase()))
+    if (hit) return hit
+  }
+  return null
+}
+
 export async function resolveLocalBillingPrinterName(configured?: string | null): Promise<string> {
   const requested = String(configured || DEFAULT_EPSON_NAME).trim() || DEFAULT_EPSON_NAME
   try {
     const names = await listLocalPrinters()
-    if (names.includes(requested)) return requested
-    const l3250 = names.find((n) => /L3250|L-3250/i.test(n))
-    if (l3250 && /L3250|L-3250|billing|invoice|series/i.test(requested)) return l3250
+    const matched = matchInstalledPrinterName(requested, names)
+    if (matched) return matched
     const epson = names.find((n) => /epson|tm-m|tm-t|receipt|billing|l3250|l3310|ecotank/i.test(n))
     if (epson) return epson
   } catch {
@@ -103,7 +127,8 @@ export async function resolveLocalSheetPrinterName(configured?: string | null): 
   const requested = String(configured || DEFAULT_SHEET_PRINTER_NAME).trim() || DEFAULT_SHEET_PRINTER_NAME
   try {
     const names = await listLocalPrinters()
-    if (names.includes(requested)) return requested
+    const matched = matchInstalledPrinterName(requested, names)
+    if (matched) return matched
     const match = names.find((n) => /L3310|L-3310|EcoTank|L3250|L3210|L3110/i.test(n))
     if (match) return match
   } catch {

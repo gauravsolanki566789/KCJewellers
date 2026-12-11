@@ -33,6 +33,7 @@ import {
   resolveErpSilverMetalRatePerG,
   type ErpRateSlab,
   erpSlabUsesWholesaleMetal,
+  isWholesalePieceSlab,
   mcSlabFieldForBillingSlab,
 } from '@/lib/erp-billing-pricing'
 import {
@@ -4569,7 +4570,7 @@ export function ErpBillingWorkspace() {
                   </p>
                 </div>
               ) : null}
-              {!metalLedgerOn && discountSummary.totalDiscountInr !== 0 ? (
+              {!metalLedgerOn && !isWholesalePieceSlab(rateSlab) && discountSummary.totalDiscountInr !== 0 ? (
                 <div>
                   <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Discount</p>
                   <p className="font-semibold tabular-nums text-emerald-700">

@@ -33,12 +33,27 @@ $script:lineIndex = 0
 
 $names = @()
 try { $names = @(Get-Printer | Select-Object -ExpandProperty Name) } catch { $names = @() }
-$resolved = $PrinterName
-if ($names -notcontains $PrinterName) {
-    foreach ($n in $names) {
-        if ($n -match 'L3310|L-3310|EcoTank|L3250|L3210') { $resolved = $n; break }
+function Resolve-InkjetPrinterNameGdi([string]$Requested, [string[]]$Installed) {
+    if ($Installed -contains $Requested) { return $Requested }
+    foreach ($n in $Installed) { if ($n -ieq $Requested) { return $n } }
+    $req = $Requested.Trim()
+    foreach ($n in $Installed) {
+        if ($n -like "*$req*" -or $req -like "*$n*") { return $n }
     }
+    if ($req -match '(?i)L(\d{3,4})') {
+        $model = $Matches[0]
+        foreach ($n in $Installed) { if ($n -match [regex]::Escape($model)) { return $n } }
+    }
+    if ($req -match '(?i)EPSON([A-Z0-9]+)') {
+        $id = $Matches[1]
+        foreach ($n in $Installed) { if ($n -match $id) { return $n } }
+    }
+    foreach ($n in $Installed) {
+        if ($n -match 'L3310|L-3310|EcoTank|L3250|L3210') { return $n }
+    }
+    return $Requested
 }
+$resolved = if ($names.Count) { Resolve-InkjetPrinterNameGdi $PrinterName $names } else { $PrinterName }
 
 $doc = New-Object System.Drawing.Printing.PrintDocument
 $doc.PrinterSettings.PrinterName = $resolved

@@ -91,6 +91,14 @@ export function exactLineWeightGm(line: ErpBillLine, slab: ErpRateSlab): number 
   return erpGoldBillableWeightGm(net, purity, wast)
 }
 
+/** Job-work metal bill — physical net × pcs (invoice / completed-sales list). */
+export function metalBillPhysicalWeightGm(line: ErpBillLine, slab: ErpRateSlab): number {
+  const net = erpLineNetWeightGm(line, slab) || Number(line.originalWeightGm ?? line.weightGm) || 0
+  if (!(net > 0)) return 0
+  const qty = Math.max(1, Number(line.qty) || 1)
+  return net * qty
+}
+
 export type MetalBillSummary = {
   weightGm: number
   mcInr: number
@@ -110,7 +118,7 @@ export function computeMetalBillSummary(opts: {
   let weightGm = 0
   let mcInr = 0
   for (const line of opts.lines) {
-    weightGm += exactLineWeightGm(line, opts.slab)
+    weightGm += metalBillPhysicalWeightGm(line, opts.slab)
     mcInr += exactLineMcInr(line, opts.slab)
   }
   weightGm = Math.round(weightGm * 1000) / 1000

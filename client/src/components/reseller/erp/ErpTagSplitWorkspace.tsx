@@ -27,7 +27,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { ErpTagLabelPrintSheet } from '@/components/reseller/erp/ErpTagLabelPrintSheet'
+import { printStockLabels } from '@/lib/erp-print-labels'
+import { useErpWorkstationSelection } from '@/components/reseller/erp/ErpWorkstationBar'
 
 type SplitLine = {
   id: string
@@ -123,9 +124,20 @@ function assignedTotals(lines: SplitLine[]) {
   return { pcs, wt: round3(wt) }
 }
 
+function formatPiecesPrintSummary(pieces: ErpStockPiece[]): string {
+  return pieces
+    .map((p) => {
+      const wt = Number(p.avg_weight) || 0
+      return `${p.barcode} (${p.pcs ?? 1} pcs · ${wt}g)`
+    })
+    .join(', ')
+}
+
 export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: boolean }) {
+  const [workstation] = useErpWorkstationSelection()
   const [tab, setTab] = useState<'split' | 'merge'>('split')
   const [busy, setBusy] = useState(false)
+  const [printBusy, setPrintBusy] = useState(false)
   const [error, setError] = useState('')
 
   const [scan, setScan] = useState('')
@@ -147,9 +159,6 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
     message: string
     pieces: ErpStockPiece[]
   } | null>(null)
-  const [printOpen, setPrintOpen] = useState(false)
-  const [printPieces, setPrintPieces] = useState<ErpStockPiece[]>([])
-
   const focusScan = useCallback(() => {
     window.setTimeout(() => {
       if (tab === 'split') scanRef.current?.focus()
@@ -251,10 +260,31 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
     })
   }
 
-  const openPrintSheet = (pieces: ErpStockPiece[]) => {
-    if (!pieces.length) return
-    setPrintPieces(pieces)
-    setPrintOpen(true)
+  const printPiecesNow = async (pieces: ErpStockPiece[], baseMessage: string) => {
+    const ids = pieces.map((p) => p.id).filter((id) => id > 0)
+    const barcodes = pieces.map((p) => p.barcode)
+    if (!ids.length) {
+      setLastResult({ barcodes, message: baseMessage, pieces })
+      return
+    }
+    setPrintBusy(true)
+    try {
+      const printRes = await printStockLabels({
+        pieceIds: ids,
+        printerProfileId: workstation.printerProfileId,
+      })
+      const labelDetail = formatPiecesPrintSummary(pieces)
+      const message = printRes.ok
+        ? `${baseMessage} Printed labels: ${labelDetail}.`
+        : `${baseMessage} ${printRes.message || 'Label print failed.'}`
+      setLastResult({ barcodes, message, pieces })
+      if (!printRes.ok) setError(printRes.message || 'Label print failed.')
+    } catch (e) {
+      setLastResult({ barcodes, message: baseMessage, pieces })
+      setError(erpErr(e))
+    } finally {
+      setPrintBusy(false)
+    }
   }
 
   const commitSplit = async (lines: SplitLine[] = splitLines) => {
@@ -292,12 +322,10 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
       const msg = remain
         ? `Split complete. ${res.data.source_barcode} kept ${remain.pcs} pcs · ${remain.weight}g. New tags: ${newCodes.join(', ') || '—'}.`
         : `Split complete — ${[res.data.source_barcode, ...newCodes].filter(Boolean).join(', ')}`
-      setLastResult({
-        barcodes: res.data.result_barcodes || [res.data.source_barcode, ...newCodes],
-        message: msg,
-        pieces: allPieces,
-      })
-      openPrintSheet(allPieces)
+      await printPiecesNow(
+        allPieces,
+        msg,
+      )
       setSource(null)
       setSplitLines([])
       focusScan()
@@ -405,12 +433,8 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
           bag_wt: mergeBagWt.trim() ? round3(Number(mergeBagWt)) : null,
         },
       )
-      setLastResult({
-        barcodes: [res.data.new_barcode],
-        message: `Merged into ${res.data.new_barcode} (${mergeTotals.pcs} pcs · ${mergeTotals.wt}g)`,
-        pieces: [res.data.piece],
-      })
-      openPrintSheet([res.data.piece])
+      const mergeMsg = `Merged into ${res.data.new_barcode} (${mergeTotals.pcs} pcs · ${mergeTotals.wt}g).`
+      await printPiecesNow([res.data.piece], mergeMsg)
       setMergeTags([])
       setMergeBags('')
       setMergeBagWt('')
@@ -483,20 +507,23 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
       ) : null}
 
       {lastResult ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-950">
+        <div className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white px-3 py-3 text-sm shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="font-semibold">Success</p>
-              <p className="mt-0.5 text-xs leading-relaxed">{lastResult.message}</p>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-[var(--color-jewelry-black,#1a1814)]">Success</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/85">
+                {lastResult.message}
+              </p>
             </div>
             {lastResult.pieces.length ? (
               <button
                 type="button"
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
-                onClick={() => openPrintSheet(lastResult.pieces)}
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)] px-3 text-xs font-semibold text-[var(--color-jewelry-black,#1a1814)] hover:bg-white"
+                disabled={printBusy || busy}
+                onClick={() => void printPiecesNow(lastResult.pieces, 'Reprint.')}
               >
-                <Printer className="size-3.5" />
-                Print labels
+                {printBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Printer className="size-3.5" />}
+                Reprint labels
               </button>
             ) : null}
           </div>
@@ -812,16 +839,6 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
         </DialogContent>
       </Dialog>
 
-      <ErpTagLabelPrintSheet
-        open={printOpen}
-        onOpenChange={setPrintOpen}
-        pieces={printPieces}
-        subtitle={
-          printPieces.length
-            ? `${printPieces.length} label(s) ready — thermal printer or browser print.`
-            : null
-        }
-      />
     </div>
   )
 }

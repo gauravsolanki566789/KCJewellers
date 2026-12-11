@@ -39,6 +39,11 @@ import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
 
 export type ErpRateSlab = 'R' | 'R1' | 'W' | 'F' | 'Q'
 
+/** W / R1 / F — slab-specific MC from stock; hide catalogue “rate ₹” discount footer. */
+export function isWholesalePieceSlab(slab: ErpRateSlab): boolean {
+  return slab === 'W' || slab === 'R1' || slab === 'F'
+}
+
 /** Slabs that use session wholesale gold/silver ₹/g (modal on switch). */
 export function erpSlabUsesWholesaleMetal(slab: ErpRateSlab): boolean {
   return slab === 'R1' || slab === 'W' || slab === 'F'

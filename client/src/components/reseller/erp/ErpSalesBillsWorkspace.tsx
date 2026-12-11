@@ -31,7 +31,10 @@ import { erpDateFilterToIso, formatErpDateDdMmYyyy, isoToDdMmYyyyInput, erpDefau
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
 import { summarizeBillsMetalTotals } from '@/lib/erp-bill-metal-totals'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
-import { formatMetalLedgerBillListTotal } from '@/lib/erp-metal-ledger-display'
+import {
+  billDominantMetalLabel,
+  formatMetalLedgerBillListTotal,
+} from '@/lib/erp-metal-ledger-display'
 import { Download, Eye, FileCheck, FileSpreadsheet, FileText, Loader2, Receipt, Trash2, Truck } from 'lucide-react'
 
 const STATUSES = ['draft', 'completed', 'paid', 'cancelled'] as const
@@ -486,6 +489,7 @@ export function ErpSalesBillsWorkspace() {
               <th className="px-3 py-2.5 font-semibold">Date</th>
               <th className="px-3 py-2.5 font-semibold">Customer</th>
               <th className="px-3 py-2.5 font-semibold">Items</th>
+              <th className="px-3 py-2.5 font-semibold">Metal</th>
               <th className="px-3 py-2.5 font-semibold">Net total</th>
               <th className="px-3 py-2.5 font-semibold">Status</th>
               <th className="px-3 py-2.5 font-semibold">GST</th>
@@ -495,7 +499,7 @@ export function ErpSalesBillsWorkspace() {
           <tbody>
             {bills.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-12 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
+                <td colSpan={10} className="px-4 py-12 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
                   No sales bills in this period.
                 </td>
               </tr>
@@ -509,6 +513,9 @@ export function ErpSalesBillsWorkspace() {
                   <td className="px-3 py-2.5 tabular-nums">{formatErpDateDdMmYyyy(b.created_at ?? b.bill_date)}</td>
                   <td className="max-w-[140px] truncate px-3 py-2.5">{b.customer_name || '—'}</td>
                   <td className="px-3 py-2.5 tabular-nums">{b.lines?.length ?? 0}</td>
+                  <td className="px-3 py-2.5 text-xs font-medium text-[var(--color-jewelry-black,#1a1814)]">
+                    {billDominantMetalLabel(b) || '—'}
+                  </td>
                   <td className="px-3 py-2.5 font-semibold tabular-nums text-[var(--kc-accent,#c41e3a)]">
                     {formatMetalLedgerBillListTotal(b, { metalLedgerShop: metalLedgerOn })}
                   </td>
