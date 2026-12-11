@@ -7,8 +7,6 @@
 const path = require('path');
 
 const ROOT = process.env.KC_REPO_ROOT || '/var/www/kcjewellers';
-const CLIENT = path.join(ROOT, 'client');
-const NEXT_BIN = path.join(CLIENT, 'node_modules/next/dist/bin/next');
 
 module.exports = {
   apps: [
@@ -32,24 +30,22 @@ module.exports = {
     },
     {
       name: 'kc-frontend',
-      script: NEXT_BIN,
-      args: 'start -H 127.0.0.1 -p 3001',
-      cwd: CLIENT,
-      interpreter: 'node',
-      node_args: '--max-old-space-size=576',
+      script: path.join(ROOT, 'scripts/start-kc-frontend.sh'),
+      interpreter: 'bash',
+      cwd: ROOT,
       env: {
         NODE_ENV: 'production',
-        PORT: '3001',
+        KC_FRONTEND_PORT: '3001',
       },
       env_production: {
         NODE_ENV: 'production',
-        PORT: '3001',
+        KC_FRONTEND_PORT: '3001',
       },
       autorestart: true,
       max_memory_restart: '650M',
       restart_delay: 8000,
       exp_backoff_restart_delay: 500,
-      max_restarts: 15,
+      max_restarts: 20,
       min_uptime: '45s',
       listen_timeout: 180000,
       kill_timeout: 15000,

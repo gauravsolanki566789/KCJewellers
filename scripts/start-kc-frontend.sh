@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CLIENT="$ROOT/client"
+FRONTEND_PORT="${KC_FRONTEND_PORT:-3001}"
 
 if [ ! -f "$CLIENT/.next/BUILD_ID" ]; then
   echo "FATAL: missing $CLIENT/.next/BUILD_ID — run: bash scripts/rebuild-frontend.sh" >&2
@@ -12,13 +13,13 @@ fi
 
 cd "$CLIENT"
 
-# Root .env on VPS (client/.env may be absent); Next also baked public vars at build time.
+# Root .env on VPS — only public Next vars; never PORT (root PORT=4000 is the API).
 if [ -f "$ROOT/.env" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line//$'\r'/}"
     case "$line" in
       ''|'#'*) continue ;;
-      NEXT_PUBLIC_*|NODE_ENV=*|PORT=*)
+      NEXT_PUBLIC_*|NODE_ENV=*)
         export "$line"
         ;;
     esac
@@ -26,12 +27,7 @@ if [ -f "$ROOT/.env" ]; then
 fi
 
 export NODE_ENV=production
-export PORT="${PORT:-3001}"
-# Build-only vars — client/.env must never point `next start` at .next-staging (nginx 502).
-unset KC_NEXT_DIST_DIR KC_NEXT_BUILD_STAGING
-export KC_NEXT_DIST_DIR=
-export KC_NEXT_BUILD_STAGING=
-# Avoid Next binding to a hostname that is not a listen address on the VPS.
-unset HOSTNAME
+export PORT="$FRONTEND_PORT"
+unset HOSTNAME KC_NEXT_DIST_DIR KC_NEXT_BUILD_STAGING
 
-exec node --max-old-space-size=512 ./node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$PORT"
+exec node --max-old-space-size=640 ./node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$PORT"
