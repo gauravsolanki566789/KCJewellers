@@ -194,9 +194,37 @@ function Invoke-PdfPrint([string]$PrinterName, [string]$PdfBase64, [string]$Pape
             throw "PDF print failed ($resolved). Installed printers: $list. $detail"
         }
     } finally {
-        Start-Sleep -Milliseconds 500
-        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        $fileToRemove = $tmp
+        Start-Job -ScriptBlock {
+            param($f)
+            Start-Sleep -Seconds 45
+            Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+        } -ArgumentList $fileToRemove | Out-Null
     }
+}
+
+function Test-PdfEngineReady {
+    $ensure = Join-Path $ScriptDir 'ensure-sumatra.ps1'
+    if (Test-Path -LiteralPath $ensure) {
+        try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ensure 2>$null } catch { }
+    }
+    $candidates = @(
+        (Join-Path $ScriptDir 'SumatraPDF-64.exe'),
+        "${env:ProgramFiles}\SumatraPDF\SumatraPDF.exe",
+        (Join-Path $env:LOCALAPPDATA 'KCJewellers\PrintService\SumatraPDF-64.exe')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c)) { return 'sumatra' }
+    }
+    if (Get-Command SumatraPDF.exe -ErrorAction SilentlyContinue) { return 'sumatra' }
+    $acro = @(
+        "${env:ProgramFiles(x86)}\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe",
+        "${env:ProgramFiles}\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe"
+    )
+    foreach ($a in $acro) {
+        if (Test-Path -LiteralPath $a) { return 'acrobat' }
+    }
+    return 'none'
 }
 
 function Invoke-GdiPrint(
@@ -425,6 +453,7 @@ function Handle-Request($Context) {
     }
 
     if ($request.HttpMethod -eq 'GET' -and $path -eq '/health') {
+        $pdfEngine = Test-PdfEngineReady
         Send-JsonResponse $Context 200 @{
             ok = $true
             service = 'kc-erp-local-print'
@@ -435,6 +464,8 @@ function Handle-Request($Context) {
             supportsTally = $true
             supportsDocument = $true
             supportsPdf = $true
+            pdfEngine = $pdfEngine
+            pdfSilent = ($pdfEngine -ne 'none')
         }
         return
     }

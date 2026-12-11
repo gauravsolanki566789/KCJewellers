@@ -120,12 +120,17 @@ export default function PdfViewerOverlay() {
     setPrintBusy(true)
     try {
       const target = opts?.printPrinterTarget ?? (opts?.invoiceCopy ? 'sheet' : 'billing')
-      const mode = await printPdfBlob(blob, { printerTarget: target, localOnly: false })
-      setPrintMsg(
-        mode === 'local'
-          ? `Sent to your printer on this PC (${target === 'sheet' ? 'sheet / A4' : 'billing'}).`
-          : 'Browser print dialog opened.',
-      )
+      const result = await printPdfBlob(blob, { printerTarget: target, localOnly: false })
+      if (result.mode === 'local') {
+        setPrintMsg(
+          `Sent to your printer on this PC (${target === 'sheet' ? 'sheet / Epson A4' : 'billing'}).`,
+        )
+      } else {
+        setPrintMsg(
+          result.fallbackNote ||
+            'Print dialog opened — choose your Epson printer, then confirm.',
+        )
+      }
     } catch (e) {
       setPrintMsg(e instanceof Error ? e.message : 'Print failed')
     } finally {

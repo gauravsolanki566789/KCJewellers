@@ -251,15 +251,33 @@ export function ErpStockCheckWorkspace() {
     window.setTimeout(() => scanRef.current?.focus(), 0)
   }
 
-  const pushScan = (raw: string) => {
+  const pushScan = async (raw: string) => {
     if (scannerBlocked) return
-    const barcode = raw.trim().toUpperCase()
-    if (!barcode) return
+    const trimmed = raw.trim()
+    if (!trimmed) return
     if (!scopeLoaded) {
       setMsg('Load scope first (floors/boxes).')
       return
     }
-    const hit = scopeBarcodes.get(barcode)
+    let barcode = trimmed.toUpperCase()
+    let hit = scopeBarcodes.get(barcode)
+    if (!hit) {
+      try {
+        const res = await axios.get<{ product?: { barcode?: string | null } }>(
+          '/api/reseller/erp/products/lookup',
+          { params: { code: trimmed } },
+        )
+        const internal = String(res.data?.product?.barcode || '')
+          .trim()
+          .toUpperCase()
+        if (internal) {
+          hit = scopeBarcodes.get(internal)
+          if (hit) barcode = internal
+        }
+      } catch {
+        /* not in stock / catalogue */
+      }
+    }
     if (!hit) {
       setScanCode('')
       setOutOfScopeBarcode(barcode)

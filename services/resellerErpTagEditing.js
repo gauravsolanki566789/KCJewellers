@@ -3,7 +3,7 @@
  */
 
 const poshRfid = require('./poshRfid');
-const { mapPiece, syncStockAlertCounts } = require('./resellerErpStockPieces');
+const { mapPiece, syncStockAlertCounts, findStockPieceRowByScanCode, normalizeScanBarcode } = require('./resellerErpStockPieces');
 const { requireErpModule } = require('./resellerErpOperators');
 
 const EDITABLE_KEYS = new Set([

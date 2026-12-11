@@ -7,6 +7,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$EnsurePs1 = Join-Path $ScriptDir 'ensure-sumatra.ps1'
+if (Test-Path -LiteralPath $EnsurePs1) {
+    try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $EnsurePs1 2>$null } catch { }
+}
 
 if (-not (Test-Path -LiteralPath $FilePath)) {
     throw "PDF not found: $FilePath"
@@ -48,17 +52,35 @@ if ($names -notcontains $resolved) {
     $resolved = Resolve-InkjetPrinterName $resolved $names
 }
 
+function Test-SumatraExe([string]$Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $false }
+    try { return (Get-Item -LiteralPath $Path).Length -gt 500000 } catch { return $false }
+}
+
 function Get-SumatraPath {
+    $appPortable = Join-Path $env:LOCALAPPDATA 'KCJewellers\PrintService\SumatraPDF-64.exe'
     $candidates = @(
         (Join-Path $ScriptDir 'SumatraPDF-64.exe'),
         (Join-Path $ScriptDir 'SumatraPDF.exe'),
+        $appPortable,
         "${env:ProgramFiles}\SumatraPDF\SumatraPDF.exe",
         "${env:ProgramFiles(x86)}\SumatraPDF\SumatraPDF.exe",
-        (Join-Path ${env:LocalAppData} 'SumatraPDF\SumatraPDF.exe')
+        (Join-Path ${env:LocalAppData} 'SumatraPDF\SumatraPDF.exe'),
+        (Join-Path ${env:LocalAppData} 'Programs\SumatraPDF\SumatraPDF.exe')
     )
     foreach ($c in $candidates) {
-        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+        if (Test-SumatraExe $c) { return $c }
     }
+    $cmd = Get-Command SumatraPDF.exe -ErrorAction SilentlyContinue
+    if ($cmd -and (Test-SumatraExe $cmd.Source)) { return $cmd.Source }
+    try {
+        $wingetRoot = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+        if (Test-Path -LiteralPath $wingetRoot) {
+            $hit = Get-ChildItem -LiteralPath $wingetRoot -Recurse -Filter 'SumatraPDF.exe' -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($hit -and (Test-SumatraExe $hit.FullName)) { return $hit.FullName }
+        }
+    } catch { }
     return $null
 }
 
@@ -105,21 +127,6 @@ function Invoke-AcrobatPrint([string]$Exe, [string]$Printer, [string]$Pdf) {
     }
 }
 
-function Invoke-ShellPrintTo([string]$Printer, [string]$Pdf) {
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $Pdf
-    $psi.Verb = 'PrintTo'
-    $psi.Arguments = "`"$Printer`""
-    $psi.UseShellExecute = $true
-    $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-    $p = [System.Diagnostics.Process]::Start($psi)
-    if ($p) {
-        $null = $p.WaitForExit(120000)
-    } else {
-        Start-Sleep -Seconds 4
-    }
-}
-
 $printed = $false
 $lastErr = ''
 
@@ -146,17 +153,15 @@ if (-not $printed) {
 }
 
 if (-not $printed) {
-    try {
-        Invoke-ShellPrintTo $resolved $FilePath
-        $printed = $true
-    } catch {
-        $lastErr = $_.Exception.Message
-    }
-}
-
-if (-not $printed) {
     $list = if ($names.Count) { ($names -join ', ') } else { 'none' }
-    throw "PDF print failed ($resolved). Install SumatraPDF beside this script for reliable silent print, or set a PDF app as default. Printers: $list. $lastErr"
+    throw @"
+PDF silent print needs SumatraPDF on this PC (same as one-click label print).
+1) Close this window, open PowerShell, run: winget install -e --id SumatraPDF.SumatraPDF
+2) Run START-KC-Label-Print.bat again.
+3) Retry Print in the PDF preview.
+Until then use the browser print dialog (ERP will open it automatically if local print fails).
+Printer resolved: $resolved. Installed: $list. $lastErr
+"@
 }
 
 Write-Output "OK printed to $resolved (paper hint: $Paper)"

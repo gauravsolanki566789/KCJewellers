@@ -3,6 +3,7 @@
  */
 const { randomUUID } = require('crypto');
 const erpPrint = require('../scripts/erp-print-templates');
+const { findStockPieceRowByScanCode } = require('./resellerErpStockPieces');
 
 function trimCode(raw, max = 128) {
     return String(raw || '')

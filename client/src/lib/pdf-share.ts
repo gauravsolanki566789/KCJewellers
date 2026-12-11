@@ -103,26 +103,41 @@ export function printPdfBlobInBrowser(blob: Blob): void {
  * Print a PDF: on shop PCs with KC Print Service running, sends to the Epson named in Hardware;
  * otherwise opens the browser print dialog (mobile / no agent).
  */
-export async function printPdfBlob(blob: Blob, opts?: PrintPdfBlobOptions): Promise<'local' | 'browser'> {
+export type PrintPdfBlobResult = {
+  mode: 'local' | 'browser'
+  /** Shown when local agent failed and the browser print dialog was used instead. */
+  fallbackNote?: string
+}
+
+export async function printPdfBlob(blob: Blob, opts?: PrintPdfBlobOptions): Promise<PrintPdfBlobResult> {
   const preferLocal = opts?.preferLocalAgent !== false && !isMobileBrowser()
+  let fallbackNote: string | undefined
   if (preferLocal) {
     try {
       const info = await getLocalPrintAgentInfo()
       if (info.ok) {
-        await printPdfBlobViaLocalAgent(blob, opts?.printerTarget ?? 'billing')
-        return 'local'
-      }
-      if (opts?.localOnly) {
+        if (info.pdfSilent === false) {
+          fallbackNote =
+            'One-click PDF needs SumatraPDF on this PC. Close the print window, run: winget install -e --id SumatraPDF.SumatraPDF, then restart START-KC-Label-Print.bat. Opening the browser print dialog now.'
+        } else {
+          await printPdfBlobViaLocalAgent(blob, opts?.printerTarget ?? 'billing')
+          return { mode: 'local' }
+        }
+      } else if (opts?.localOnly) {
         throw new Error('Local print service is not running on this PC.')
       }
     } catch (e) {
       if (opts?.localOnly) throw e
+      const msg = e instanceof Error ? e.message : ''
+      if (msg.trim()) {
+        fallbackNote = `${msg} Opening the browser print dialog — choose your Epson printer there.`
+      }
     }
   } else if (opts?.localOnly) {
     throw new Error('Local print is not available on this device.')
   }
   printPdfBlobInBrowser(blob)
-  return 'browser'
+  return { mode: 'browser', fallbackNote }
 }
 
 export type InvoiceCopyViewerControl = {

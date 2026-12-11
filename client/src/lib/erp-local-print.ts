@@ -22,6 +22,9 @@ export type LocalPrintAgentInfo = {
   supportsTally?: boolean
   supportsDocument?: boolean
   supportsPdf?: boolean
+  /** sumatra | acrobat | none — from local print service /health */
+  pdfEngine?: string
+  pdfSilent?: boolean
   runtime?: string
   agentBaseUrl?: string
 }

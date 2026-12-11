@@ -1,6 +1,7 @@
 ssh root@159.65.145.51
 cd /var/www/kcjewellers
 ./deploy.sh
+winget install -e --id SumatraPDF.SumatraPDF 
 
 git fetch --all
 git pull origin master 

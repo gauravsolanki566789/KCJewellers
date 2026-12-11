@@ -663,16 +663,106 @@ async function registerBarcodeAliases(query, resellerUserId, pieceId, aliases) {
     }
 }
 
+function normalizeScanBarcode(raw) {
+    return String(raw || '')
+        .trim()
+        .replace(/[\u2010-\u2015\u2212\u00ad]/g, '-')
+        .slice(0, 128);
+}
+
 async function findPieceIdByBarcodeAlias(query, resellerUserId, scanned) {
-    const code = String(scanned || '').trim();
+    const code = normalizeScanBarcode(scanned);
     if (!code) return null;
-    const rows = await query(
-        `SELECT piece_id FROM reseller_erp_stock_barcode_aliases
-         WHERE reseller_user_id = $1 AND lower(trim(alias)) = lower(trim($2))
+    try {
+        const rows = await query(
+            `SELECT piece_id FROM reseller_erp_stock_barcode_aliases
+             WHERE reseller_user_id = $1 AND lower(trim(alias)) = lower(trim($2))
+             LIMIT 1`,
+            [resellerUserId, code],
+        );
+        return rows[0]?.piece_id ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Resolve scan/paste (internal barcode, vendor Excel code, or alias) to a stock row.
+ */
+async function findStockPieceRowByScanCode(query, resellerUserId, scanned) {
+    const trimmed = normalizeScanBarcode(scanned);
+    if (!trimmed) return null;
+
+    let rows = await query(
+        `SELECT * FROM reseller_erp_stock_pieces
+         WHERE reseller_user_id = $1 AND lower(trim(barcode)) = lower(trim($2))
+         ORDER BY CASE WHEN status = 'in_stock' THEN 0 ELSE 1 END, updated_at DESC
          LIMIT 1`,
-        [resellerUserId, code],
+        [resellerUserId, trimmed],
     );
-    return rows[0]?.piece_id ?? null;
+    if (rows.length) return rows[0];
+
+    const pieceId = await findPieceIdByBarcodeAlias(query, resellerUserId, trimmed);
+    if (pieceId) {
+        rows = await query(`SELECT * FROM reseller_erp_stock_pieces WHERE id = $1 AND reseller_user_id = $2`, [
+            pieceId,
+            resellerUserId,
+        ]);
+        if (rows.length) return rows[0];
+    }
+
+    rows = await query(
+        `SELECT * FROM reseller_erp_stock_pieces
+         WHERE reseller_user_id = $1
+           AND (
+             lower(trim(COALESCE(payload_json->>'excel_barcode', ''))) = lower(trim($2))
+             OR EXISTS (
+               SELECT 1
+               FROM jsonb_array_elements_text(
+                 CASE
+                   WHEN jsonb_typeof(payload_json->'barcode_aliases') = 'array'
+                   THEN payload_json->'barcode_aliases'
+                   ELSE '[]'::jsonb
+                 END
+               ) AS alias_txt(val)
+               WHERE lower(trim(alias_txt.val)) = lower(trim($2))
+             )
+           )
+         ORDER BY CASE WHEN status = 'in_stock' THEN 0 ELSE 1 END, updated_at DESC
+         LIMIT 1`,
+        [resellerUserId, trimmed],
+    );
+    if (rows.length) {
+        let payload = rows[0].payload_json;
+        if (typeof payload === 'string') {
+            try {
+                payload = JSON.parse(payload);
+            } catch {
+                payload = {};
+            }
+        }
+        const healAliases = pendingAliasesFromPiece({
+            payload_json: payload && typeof payload === 'object' ? payload : {},
+            barcode: rows[0].barcode,
+        });
+        if (healAliases.length) {
+            await registerBarcodeAliases(query, resellerUserId, rows[0].id, healAliases).catch(() => {});
+        }
+        return rows[0];
+    }
+    return null;
+}
+
+async function resolveScanBarcodesForStockLookup(query, resellerUserId, barcodes) {
+    const out = new Set();
+    for (const bc of barcodes || []) {
+        const n = normalizeScanBarcode(bc);
+        if (!n) continue;
+        out.add(n.toLowerCase());
+        const row = await findStockPieceRowByScanCode(query, resellerUserId, n);
+        if (row?.barcode) out.add(String(row.barcode).trim().toLowerCase());
+    }
+    return [...out];
 }
 
 function pendingAliasesFromPiece(p) {
@@ -1153,6 +1243,17 @@ async function ensureStockPiecesSchema(pool) {
         CREATE INDEX IF NOT EXISTS idx_reseller_erp_stock_barcode_aliases_piece
             ON reseller_erp_stock_barcode_aliases (piece_id);
     `);
+    await pool.query(`
+        INSERT INTO reseller_erp_stock_barcode_aliases (reseller_user_id, piece_id, alias)
+        SELECT p.reseller_user_id, p.id, left(trim(p.payload_json->>'excel_barcode'), 128)
+        FROM reseller_erp_stock_pieces p
+        WHERE coalesce(trim(p.payload_json->>'excel_barcode'), '') <> ''
+          AND NOT EXISTS (
+            SELECT 1 FROM reseller_erp_stock_barcode_aliases a
+            WHERE a.reseller_user_id = p.reseller_user_id
+              AND lower(trim(a.alias)) = lower(trim(p.payload_json->>'excel_barcode'))
+          )
+    `).catch(() => {});
     await pool.query(`
         UPDATE reseller_erp_stock_pieces
         SET status = 'in_stock', sold_bill_id = NULL, updated_at = NOW()
@@ -1977,25 +2078,9 @@ async function healLanePiecesToInStock(query, resellerUserId) {
 
 async function lookupStockPiece(query, resellerUserId, code, opts = {}) {
     await healLanePiecesToInStock(query, resellerUserId);
-    const trimmed = String(code || '').trim();
-    if (!trimmed) return null;
-    let rows = await query(
-        `SELECT * FROM reseller_erp_stock_pieces
-         WHERE reseller_user_id = $1 AND lower(trim(barcode)) = lower(trim($2))
-         LIMIT 1`,
-        [resellerUserId, trimmed],
-    );
-    if (!rows.length) {
-        const pieceId = await findPieceIdByBarcodeAlias(query, resellerUserId, trimmed);
-        if (pieceId) {
-            rows = await query(`SELECT * FROM reseller_erp_stock_pieces WHERE id = $1 AND reseller_user_id = $2`, [
-                pieceId,
-                resellerUserId,
-            ]);
-        }
-    }
-    if (!rows.length) return null;
-    const p = mapPiece(rows[0]);
+    const row = await findStockPieceRowByScanCode(query, resellerUserId, code);
+    if (!row) return null;
+    const p = mapPiece(row);
     if (!opts.includeHiddenSold && (p.status === 'lane' || p.status === 'shadow_sold')) {
         return null;
     }
@@ -2061,7 +2146,8 @@ async function mapSoldBillRow(row) {
 
 /** Find barcodes already sold in completed sales bills or marked sold in stock. */
 async function findSoldBarcodeConflicts(query, resellerUserId, barcodes, excludeBillId = null) {
-    let normalized = normalizeBarcodeList(barcodes);
+    let normalized = await resolveScanBarcodesForStockLookup(query, resellerUserId, barcodes);
+    normalized = [...new Set(normalized)];
     if (!normalized.length) return [];
     try {
         const tagSet = await loadRunningTagBarcodeSet(query, resellerUserId);
@@ -2142,6 +2228,22 @@ async function findSoldBarcodeConflicts(query, resellerUserId, barcodes, exclude
     );
     for (const row of billRows) {
         const key = String(row.bc_key || '').trim();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        conflicts.push({
+            barcode: String(row.barcode || key).trim(),
+            source: 'prior_sale',
+            sold_bill: await mapSoldBillRow(row),
+        });
+    }
+
+    return conflicts;
+}
+
+/** Barcodes already on an open estimate or approval (still in_stock until sold). */
+async function findOpenEstimateBarcodeConflicts(query, resellerUserId, barcodes, excludeBillId = null) {
+    let normalized = await resolveScanBarcodesForStockLookup(query, resellerUserId, barcodes);
+    normalized = [...new Set(normalized)];
         if (!key || seen.has(key)) continue;
         seen.add(key);
         conflicts.push({
@@ -2722,6 +2824,12 @@ function registerStockPieceRoutes(app, deps) {
                     if (rfidTag) {
                         try {
                             const mapped = mapPiece(
+                    await registerBarcodeAliases(
+                        query,
+                        req.user.id,
+                        existing[0].id,
+                        pendingAliasesFromPiece(p),
+                    );
                                 (
                                     await query(
                                         `SELECT * FROM reseller_erp_stock_pieces WHERE id = $1`,
@@ -3621,37 +3729,8 @@ function registerStockPieceRoutes(app, deps) {
 
             let rows = await query(
                 `SELECT * FROM reseller_erp_stock_pieces
-                 WHERE reseller_user_id = $1 AND lower(rfid_tag) = lower($2)
-                 ORDER BY CASE WHEN status = 'in_stock' THEN 0 ELSE 1 END, updated_at DESC
-                 LIMIT 1`,
-                [req.user.id, q],
-            );
-            if (rows.length) {
-                return res.json({
-                    found: true,
-                    lookup_by: 'rfid',
-                    rfid_tag: rows[0].rfid_tag,
-                    barcode: rows[0].barcode,
-                    piece: mapPiece(rows[0]),
-                });
-            }
-
-            rows = await query(
-                `SELECT * FROM reseller_erp_stock_pieces
-                 WHERE reseller_user_id = $1 AND lower(barcode) = lower($2)
-                 ORDER BY CASE WHEN status = 'in_stock' THEN 0 ELSE 1 END, updated_at DESC
-                 LIMIT 1`,
-                [req.user.id, q],
-            );
-            if (!rows.length) {
-                const pieceId = await findPieceIdByBarcodeAlias(query, req.user.id, q);
-                if (pieceId) {
-                    rows = await query(
-                        `SELECT * FROM reseller_erp_stock_pieces WHERE id = $1 AND reseller_user_id = $2`,
-                        [pieceId, req.user.id],
-                    );
-                }
-            }
+            const rowByScan = await findStockPieceRowByScanCode(query, req.user.id, q);
+            rows = rowByScan ? [rowByScan] : [];
             if (rows.length) {
                 return res.json({
                     found: true,
@@ -4091,6 +4170,24 @@ module.exports = {
     markPiecesShadowSold,
     restorePiecesFromShadowSold,
     restorePiecesInStock,
+    markReturnedPiecesSoldAgain,
+    reclassifyOfficialSoldToShadow,
+    mapPiece,
+    mapPieceForClient,
+    parseExcelRowToPiece,
+    findSoldBarcodeConflicts,
+    findOpenEstimateBarcodeConflicts,
+    syncStockAlertCounts,
+    assertStockAvailableForBillLines,
+    isQtyTrackedFixedPricePiece,
+    healRunningTagIntakeShadowSold,
+    healOrphanSoldPiecesInBatch,
+    generateUniqueStockBarcode,
+    loadStockBarcodeSettings,
+    registerBarcodeAliases,
+    findStockPieceRowByScanCode,
+    normalizeScanBarcode,
+    resolveScanBarcodesForStockLookup,
     markReturnedPiecesSoldAgain,
     reclassifyOfficialSoldToShadow,
     mapPiece,

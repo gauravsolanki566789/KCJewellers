@@ -54,3 +54,12 @@ Chrome on kcjewellers.co.in (HTTPS):
   Re-copy this entire folder after software updates (CORS fix for local printing).
 
 If start fails: right-click START-KC-Label-Print.bat → Run as administrator (once).
+
+PDF / invoice print (Epson L3250, L3310, A4):
+  Preview → Print sends the PDF to the Epson named in ERP Hardware.
+  Silent one-click PDF uses SumatraPDF (small viewer). On first start the batch file
+  tries winget: winget install -e --id SumatraPDF.SumatraPDF
+  If download fails, run that winget command once manually, then restart START-KC-Label-Print.bat.
+  If Sumatra is missing, ERP opens the browser print dialog instead (pick your Epson there).
+
+Files also used: windows-pdf-print.ps1, ensure-sumatra.ps1

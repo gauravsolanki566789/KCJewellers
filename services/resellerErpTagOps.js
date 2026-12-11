@@ -6,6 +6,7 @@ const { randomUUID } = require('crypto');
 const poshRfid = require('./poshRfid');
 const {
     lookupStockPiece,
+    findStockPieceRowByScanCode,
     generateUniqueStockBarcode,
     loadStockBarcodeSettings,
 } = require('./resellerErpStockPieces');
@@ -282,7 +283,6 @@ function registerTagOpsRoutes(app, deps) {
 
             let totalSplitPcs = 0;
             let totalSplitWt = 0;
-            const normalizedSplits = splits.map((s) => ({
                 pcs: Math.max(1, parseInt(String(s.pcs || 1), 10) || 1),
                 weight: round3(s.weight),
                 bags: s.bags != null ? String(s.bags).trim().slice(0, 200) : null,
@@ -542,14 +542,28 @@ function registerTagOpsRoutes(app, deps) {
                 `SELECT * FROM reseller_erp_stock_pieces
                  WHERE reseller_user_id = $1
                    AND lower(trim(barcode)) = ANY($2::text[])
-                 FOR UPDATE`,
-                [req.user.id, sourceBarcodes.map((b) => b.toLowerCase())],
-            );
-            if (srcRows.rows.length !== sourceBarcodes.length) {
-                await client.query('ROLLBACK');
-                return res.status(400).json({ error: 'Some barcodes not found' });
+            const queryFn = (sql, params) => client.query(sql, params).then((r) => r.rows);
+            const pieceIds = [];
+            for (const b of sourceBarcodes) {
+                const hit = await findStockPieceRowByScanCode(queryFn, req.user.id, b);
+                if (!hit?.id) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: `Barcode not found: ${b}` });
+                }
+                pieceIds.push(hit.id);
             }
-            const sources = srcRows.rows;
+            const uniqueIds = [...new Set(pieceIds)];
+            if (uniqueIds.length !== sourceBarcodes.length) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Duplicate barcodes in merge list' });
+            }
+            const srcRows = await client.query(
+                `SELECT * FROM reseller_erp_stock_pieces
+                 WHERE reseller_user_id = $1 AND id = ANY($2::int[])
+                 FOR UPDATE`,
+                [req.user.id, uniqueIds],
+            );
+            if (srcRows.rows.length !== uniqueIds.length) {
             for (const s of sources) {
                 if (s.status !== 'in_stock') {
                     await client.query('ROLLBACK');
