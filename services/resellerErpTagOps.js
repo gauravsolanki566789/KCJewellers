@@ -9,6 +9,8 @@ const {
     findStockPieceRowByScanCode,
     generateUniqueStockBarcode,
     loadStockBarcodeSettings,
+    isKcSystemStockBarcode,
+    registerBarcodeAliases,
 } = require('./resellerErpStockPieces');
 
 function round3(n) {
@@ -338,6 +340,9 @@ function registerTagOpsRoutes(app, deps) {
             const created = [];
             let remainderOnSource = null;
             let updatedSource = null;
+            const barcodeSettings = await loadStockBarcodeSettings(queryFn, req.user.id);
+            const systemBarcode = isKcSystemStockBarcode(source, barcodeSettings);
+            const vendorPrimaryBarcode = String(source.barcode || '').trim();
 
             const remainPcs = sourcePcs - totalSplitPcs;
             const remainWt = round3(Math.max(0, sourceWt - totalSplitWt));
@@ -353,6 +358,10 @@ function registerTagOpsRoutes(app, deps) {
                 const allocateSplitBarcodes = useSuffix
                     ? (n) => allocateNumericSuffixBarcodes(queryFn, req.user.id, source.barcode, n)
                     : (n) => allocateSequentialStockBarcodes(queryFn, req.user.id, n);
+                const linkVendorAlias = async (pieceId, alias) => {
+                    if (!alias || systemBarcode) return;
+                    await registerBarcodeAliases(queryFn, req.user.id, pieceId, [alias]).catch(() => {});
+                };
                 const insertSplitRow = async (s, newBc, splitIndex) => {
                     const pieceName =
                         s.product_name ||
@@ -404,6 +413,7 @@ function registerTagOpsRoutes(app, deps) {
                                 split_from: source.barcode,
                                 split_index: splitIndex,
                                 part_label: s.part_label,
+                                kc_system_barcode: true,
                             }),
                         ],
                     );
@@ -442,6 +452,70 @@ function registerTagOpsRoutes(app, deps) {
                         earring_wt_only: null,
                     });
                     remainderOnSource = { pcs: remainPcs, weight: remainWt, gross_weight: remainGross };
+                } else if (!systemBarcode && !isComponentSplit) {
+                    const allBarcodes = await allocateSequentialStockBarcodes(
+                        queryFn,
+                        req.user.id,
+                        normalizedSplits.length,
+                    );
+                    const first = normalizedSplits[0];
+                    const firstName =
+                        first.product_name ||
+                        appendPartLabel(source.product_name, first.part_label) ||
+                        source.product_name;
+                    const firstGross =
+                        sourceGross != null && sourceWt > 0
+                            ? round3((sourceGross * first.weight) / sourceWt)
+                            : first.weight;
+                    const firstBc = allBarcodes[0];
+
+                    await client.query(
+                        `UPDATE reseller_erp_stock_pieces SET
+                            barcode = $1,
+                            pcs = $2, avg_weight = $3, gross_weight = $4, product_name = $5,
+                            bags = COALESCE($6, bags), bag_wt = COALESCE($7, bag_wt),
+                            rfid_tag = COALESCE($8, rfid_tag),
+                            split_from_barcode = COALESCE(split_from_barcode, $9),
+                            chain_wt_only = NULL, pendant_wt_only = NULL, earring_wt_only = NULL,
+                            updated_at = NOW(), status = 'in_stock'
+                         WHERE id = $10`,
+                        [
+                            firstBc,
+                            first.pcs,
+                            first.weight,
+                            firstGross,
+                            firstName,
+                            first.bags,
+                            first.bag_wt,
+                            first.rfid_tag,
+                            vendorPrimaryBarcode,
+                            source.id,
+                        ],
+                    );
+                    await linkVendorAlias(source.id, vendorPrimaryBarcode);
+                    await client.query(
+                        `UPDATE reseller_erp_stock_pieces SET
+                            payload_json = COALESCE(payload_json, '{}'::jsonb) || '{"kc_system_barcode":true}'::jsonb
+                         WHERE id = $1`,
+                        [source.id],
+                    );
+
+                    updatedSource = mapPieceRow({
+                        ...source,
+                        barcode: firstBc,
+                        pcs: first.pcs,
+                        avg_weight: first.weight,
+                        gross_weight: firstGross,
+                        product_name: firstName,
+                        bags: first.bags || source.bags,
+                        bag_wt: first.bag_wt != null ? first.bag_wt : source.bag_wt,
+                        rfid_tag: first.rfid_tag || source.rfid_tag,
+                        split_from_barcode: source.split_from_barcode || vendorPrimaryBarcode,
+                    });
+
+                    for (let i = 1; i < normalizedSplits.length; i += 1) {
+                        await insertSplitRow(normalizedSplits[i], allBarcodes[i], i + 1);
+                    }
                 } else {
                     const first = normalizedSplits[0];
                     const rest = normalizedSplits.slice(1);
@@ -492,7 +566,7 @@ function registerTagOpsRoutes(app, deps) {
             }
 
             const resultBarcodes = [
-                source.barcode,
+                updatedSource?.barcode || source.barcode,
                 ...created.map((p) => p.barcode),
             ].filter(Boolean);
 

@@ -481,6 +481,10 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-bold text-[var(--color-jewelry-black,#1a1814)]">Tag Split &amp; Merge</h2>
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/75">
+            Vendor tags (e.g. CCP24-…) get new shop barcodes for every split piece. Numeric shop tags
+            (00121) keep the original on the first piece; extra pieces use the next free shop numbers.
+          </p>
         </div>
         <button type="button" className={erpBtnGhost} onClick={() => void loadHistory()} disabled={busy}>
           <History className="size-4" />

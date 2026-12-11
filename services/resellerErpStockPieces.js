@@ -531,8 +531,44 @@ function trimCatalogKey(v, max = 255) {
 }
 
 const STOCK_BARCODE_PREFIX_SOURCES = new Set(['product_name', 'sku', 'style_code', 'none']);
-/** Long Excel/vendor codes get a short internal barcode; scan either code resolves to the piece. */
+/** Legacy: used only for dedupe keys on old data — uploads no longer shorten long vendor barcodes. */
 const STOCK_BARCODE_MAX_TAG_LEN = 14;
+
+function piecePayloadJson(pieceOrPayload) {
+    if (!pieceOrPayload) return {};
+    if (typeof pieceOrPayload === 'object' && pieceOrPayload.payload_json != null) {
+        const pj = pieceOrPayload.payload_json;
+        if (typeof pj === 'string') {
+            try {
+                return JSON.parse(pj);
+            } catch {
+                return {};
+            }
+        }
+        return pj && typeof pj === 'object' ? pj : {};
+    }
+    return {};
+}
+
+/** Sequential numeric barcodes issued by generateUniqueStockBarcode (not vendor Excel codes). */
+function isKcSystemStockBarcode(piece, barcodeSettings) {
+    const pj = piecePayloadJson(piece);
+    if (pj.kc_system_barcode === true) return true;
+    if (pj.excel_barcode || (Array.isArray(pj.barcode_aliases) && pj.barcode_aliases.length)) return false;
+    const bc = String(piece?.barcode || '').trim();
+    if (!bc || !/^\d+$/.test(bc)) return false;
+    const digitCount =
+        barcodeSettings?.digitCount != null
+            ? normalizeStockBarcodeDigitCount(barcodeSettings.digitCount)
+            : 5;
+    if (bc.length > 12) return false;
+    return bc.length === digitCount || bc === bc.padStart(digitCount, '0');
+}
+
+function markPieceSystemBarcode(p) {
+    const prev = piecePayloadJson(p);
+    p.payload_json = { ...prev, kc_system_barcode: true };
+}
 
 function normalizeItemCodeBase(itemCode, productName) {
     const raw = String(productName || itemCode || 'ITEM')
@@ -782,7 +818,7 @@ function pendingAliasesFromPiece(p) {
 }
 
 /**
- * Assign in_stock barcode: short codes kept; long Excel codes -> next 00001-style + alias link.
+ * Assign in_stock barcode: keep Excel/vendor codes as uploaded; empty → next system barcode.
  */
 async function assignIncomingStockBarcode(p, barcodeSettings, usedInBatch, query, resellerUserId, runningTagSet) {
     const raw = p.barcode ? String(p.barcode).trim() : '';
@@ -794,6 +830,7 @@ async function assignIncomingStockBarcode(p, barcodeSettings, usedInBatch, query
             usedInBatch,
             barcodeSettings,
         );
+        markPieceSystemBarcode(p);
         usedInBatch.add(String(p.barcode).trim());
         p._pendingBarcodeAliases = [];
         return;
@@ -808,23 +845,7 @@ async function assignIncomingStockBarcode(p, barcodeSettings, usedInBatch, query
         p._pendingBarcodeAliases = [];
         return;
     }
-    if (raw.length <= STOCK_BARCODE_MAX_TAG_LEN) {
-        p._pendingBarcodeAliases = [];
-        return;
-    }
-    const external = raw;
-    const existingAlias = await findPieceIdByBarcodeAlias(query, resellerUserId, external);
-    if (existingAlias) {
-        throw new Error(`External barcode already linked: ${external}`);
-    }
-    p.barcode = await generateUniqueStockBarcode(query, resellerUserId, p, usedInBatch, barcodeSettings);
-    usedInBatch.add(String(p.barcode).trim());
-    p.payload_json = {
-        ...(p.payload_json && typeof p.payload_json === 'object' ? p.payload_json : {}),
-        excel_barcode: external,
-        barcode_aliases: [external],
-    };
-    p._pendingBarcodeAliases = [external];
+    p._pendingBarcodeAliases = [];
 }
 
 async function generateUniqueStockBarcode(query, resellerUserId, piece, usedInBatch, barcodeSettings) {
@@ -2539,9 +2560,7 @@ function registerStockPieceRoutes(app, deps) {
                     const isRt = runningTagSet.has(excelBcBefore.toLowerCase());
                     const dedupeKey = isRt
                         ? runningTagDedupeKey(excelBcBefore, p.avg_weight)
-                        : excelBcBefore.length > STOCK_BARCODE_MAX_TAG_LEN
-                          ? excelBcBefore.toLowerCase()
-                          : excelBcBefore;
+                        : excelBcBefore.toLowerCase();
                     if (usedBarcodes.has(dedupeKey)) {
                         duplicateInFile.push(isRt ? `${excelBcBefore} @ ${roundGm(p.avg_weight)}g` : excelBcBefore);
                         continue;
@@ -3196,6 +3215,7 @@ function registerStockPieceRoutes(app, deps) {
                             new Set(),
                             barcodeSettings,
                         );
+                        markPieceSystemBarcode(pieceRow);
                     }
                     if (!pieceRow.image_url) {
                         try {
@@ -4184,6 +4204,7 @@ module.exports = {
     healOrphanSoldPiecesInBatch,
     generateUniqueStockBarcode,
     loadStockBarcodeSettings,
+    isKcSystemStockBarcode,
     registerBarcodeAliases,
     findStockPieceRowByScanCode,
     normalizeScanBarcode,
@@ -4202,5 +4223,6 @@ module.exports = {
     healOrphanSoldPiecesInBatch,
     generateUniqueStockBarcode,
     loadStockBarcodeSettings,
+    isKcSystemStockBarcode,
     registerBarcodeAliases,
 };
