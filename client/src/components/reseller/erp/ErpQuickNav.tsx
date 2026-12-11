@@ -79,7 +79,7 @@ export function ErpQuickNav() {
           href={RESELLER_ERP_PATH}
           data-nav-active={active === 'hub' ? 'true' : undefined}
           onClick={persistScroll}
-          className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+          className={`inline-flex min-h-[44px] shrink-0 items-center rounded-xl border px-3 py-2 text-xs font-semibold transition ${
             active === 'hub'
               ? 'border-[var(--kc-accent,#c41e3a)] bg-[var(--kc-accent,#c41e3a)]/10 text-[var(--kc-accent,#c41e3a)]'
               : 'border-[var(--color-slate-700,#e8e4df)] bg-white text-[var(--color-jewelry-black,#1a1814)] hover:border-[var(--kc-accent,#c41e3a)]/30'
@@ -97,7 +97,7 @@ export function ErpQuickNav() {
               href={href}
               data-nav-active={isActive ? 'true' : undefined}
               onClick={persistScroll}
-              className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] shrink-0 items-center rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                 isActive
                   ? jainavTab
                     ? 'border-emerald-800 bg-emerald-800 !text-white shadow-sm'

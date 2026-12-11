@@ -65,6 +65,22 @@ type ExcelPreviewRow = {
   raw: Record<string, unknown>
 }
 
+function ProductsStatusFlash({ msg, tone }: { msg: string | null; tone: 'ok' | 'err' }) {
+  if (!msg) return null
+  return (
+    <p
+      role="status"
+      className={`rounded-xl border px-3 py-2.5 text-xs font-semibold leading-snug ${
+        tone === 'err'
+          ? 'border-rose-200 bg-rose-50 text-rose-800'
+          : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+      }`}
+    >
+      {msg}
+    </p>
+  )
+}
+
 function PvWeightTally({ pv }: { pv: ActivePv }) {
   const holdGm = pv.weight_gm ?? Number(pv.weight_kg || 0) * 1000
   const uploadedGm = pv.received_weight_gm ?? Number(pv.received_weight_kg || 0) * 1000
@@ -757,6 +773,7 @@ export function ErpProductsWorkspace() {
   if (activeBatchId && activeBatch) {
     return (
       <div className="space-y-4">
+        <ProductsStatusFlash msg={msg} tone={msgTone} />
         {/* Batch header */}
         <div className={`${erpCardCls} space-y-3`}>
           <div className="flex flex-wrap items-start gap-3">
@@ -946,17 +963,6 @@ export function ErpProductsWorkspace() {
           </details>
         ) : null}
 
-        {msg ? (
-          <p
-            className={`rounded-lg border px-3 py-2 text-xs font-medium ${
-              msgTone === 'err'
-                ? 'border-red-200 bg-red-50 text-red-800'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            }`}
-          >
-            {msg}
-          </p>
-        ) : null}
         <ErpManualAddProduct
           batches={batches.map((b) => ({ id: b.id, batch_label: b.batch_label }))}
           designTree={designTree}
@@ -1089,6 +1095,7 @@ export function ErpProductsWorkspace() {
 
   return (
     <div className="space-y-5">
+      <ProductsStatusFlash msg={msg} tone={msgTone} />
       <div className={`${erpCardCls} border-rose-100 bg-gradient-to-br from-white to-rose-50/40`}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <ScanBarcode className="size-4 text-rose-700" aria-hidden />
@@ -1121,18 +1128,6 @@ export function ErpProductsWorkspace() {
             Delete tag
           </button>
         </div>
-        {msg ? (
-          <p
-            role="status"
-            className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
-              msgTone === 'err'
-                ? 'border-rose-200 bg-rose-50 text-rose-800'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            }`}
-          >
-            {msg}
-          </p>
-        ) : null}
       </div>
       <div className={`${erpCardCls} border-blue-100 bg-gradient-to-br from-white to-blue-50/30`}>
         <p className="mb-3 text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">Open purchase voucher (PV)</p>
@@ -1146,7 +1141,12 @@ export function ErpProductsWorkspace() {
               if (e.key === 'Enter') void openPvBatch()
             }}
           />
-          <button type="button" className={erpBtnPrimary} disabled={pvBusy || !pvNumber.trim()} onClick={() => void openPvBatch()}>
+          <button
+            type="button"
+            className={`${erpBtnPrimary} w-full sm:w-auto`}
+            disabled={pvBusy || !pvNumber.trim()}
+            onClick={() => void openPvBatch()}
+          >
             {pvBusy ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
             Open PV batch
           </button>
@@ -1201,11 +1201,12 @@ export function ErpProductsWorkspace() {
             </>
           )}
         </label>
-        {msg ? (
-          <p className={`mt-2 text-xs font-medium ${msgTone === 'err' ? 'text-red-600' : 'text-emerald-600'}`}>{msg}</p>
-        ) : null}
       </div>
 
+      <div>
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
+          Recent batches
+        </p>
       <ul className="space-y-2">
         {batches.length === 0 ? (
           <li className="rounded-2xl border border-dashed border-[var(--color-slate-700,#e8e4df)] bg-white/70 px-4 py-10 text-center text-sm text-[var(--color-jewelry-black,#1a1814)]/55">
@@ -1216,13 +1217,14 @@ export function ErpProductsWorkspace() {
             <li key={b.id}>
               <button
                 type="button"
-                className={`${erpCardCls} flex w-full items-center justify-between text-left transition hover:border-[var(--kc-accent,#c41e3a)]/35`}
+                className={`${erpCardCls} flex w-full flex-col gap-2 text-left transition hover:border-[var(--kc-accent,#c41e3a)]/35 sm:flex-row sm:items-center sm:justify-between`}
                 onClick={() => void loadBatch(b.id)}
               >
-                <div>
-                  <p className="font-semibold text-[var(--color-jewelry-black,#1a1814)]">{b.batch_label}</p>
-                  <p className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-                    {b.piece_count ?? b.row_count} pieces · {formatErpDateDdMmYyyy(b.created_at)}
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-semibold text-[var(--color-jewelry-black,#1a1814)]">{b.batch_label}</p>
+                  <p className="mt-0.5 text-xs leading-snug text-[var(--color-jewelry-black,#1a1814)]/60">
+                    {b.piece_count ?? b.row_count} pieces ·{' '}
+                    <span suppressHydrationWarning>{formatErpDateDdMmYyyy(b.created_at)}</span>
                     {b.pv_number || b.pv_category || b.pv_metal_type
                       ? ` · ${formatPvDisplaySummary(
                           {
@@ -1239,12 +1241,15 @@ export function ErpProductsWorkspace() {
                       : ''}
                   </p>
                 </div>
-                <span className="text-xs font-semibold text-[var(--kc-accent,#c41e3a)]">Open</span>
+                <span className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-lg bg-[var(--kc-accent,#c41e3a)]/10 px-3 text-xs font-semibold text-[var(--kc-accent,#c41e3a)] sm:min-h-0">
+                  Open batch
+                </span>
               </button>
             </li>
           ))
         )}
       </ul>
+      </div>
     </div>
   )
 }

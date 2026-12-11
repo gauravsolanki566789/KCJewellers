@@ -45,8 +45,7 @@ NEW_REF=$(git rev-parse HEAD)
 # Bash keeps the old deploy.sh in memory after reset — must re-exec or staging/PORT fixes never run.
 if [ "${KC_DEPLOY_REEXEC:-}" != "1" ] && [ -n "$PREV_REF" ] && [ "$PREV_REF" != "$NEW_REF" ]; then
   echo "   Git updated — re-running deploy with new deploy.sh from disk…"
-  export KC_DEPLOY_REEXEC=1
-  exec env KC_DEPLOY_REEXEC=1 "$REPO_ROOT/deploy.sh" "$@"
+  exec env KC_DEPLOY_REEXEC=1 KC_DEPLOY_FROM_REF="$PREV_REF" "$REPO_ROOT/deploy.sh" "$@"
 fi
 step_time
 
@@ -56,7 +55,10 @@ node scripts/verify-backend-syntax.js
 step_time
 
 CHANGED=""
-if [ -n "$PREV_REF" ] && [ "$PREV_REF" != "$NEW_REF" ]; then
+if [ -n "${KC_DEPLOY_FROM_REF:-}" ]; then
+  CHANGED=$(git diff --name-only "$KC_DEPLOY_FROM_REF" "$NEW_REF" || true)
+  echo "   Changed since prior deploy: ${KC_DEPLOY_FROM_REF:0:8} → ${NEW_REF:0:8}"
+elif [ -n "$PREV_REF" ] && [ "$PREV_REF" != "$NEW_REF" ]; then
   CHANGED=$(git diff --name-only "$PREV_REF" "$NEW_REF" || true)
 fi
 
@@ -305,7 +307,7 @@ if command -v pm2 >/dev/null 2>&1; then
     if [ "$restarted" = "0" ]; then
       pm2 restart all --update-env || pm2 restart all
     fi
-  elif [ "$CLIENT_BUILD" = "0" ]; then
+  elif [ "$CLIENT_BUILD" = "0" ] && [ "$BACKEND_TOUCHED" = "0" ]; then
     echo "   No backend/client code changes — PM2 left running (health check below)."
   fi
   # Backend-only deploy must not leave Next.js down (502 from nginx).

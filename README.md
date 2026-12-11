@@ -8,6 +8,7 @@ VPS rules:
 - Deploy said `.next-staging/BUILD_ID` but build finished: `bash scripts/recover-after-failed-deploy.sh` then `./deploy.sh` again
 - Site down / `curl` shows `frontend 000`: `bash scripts/bring-frontend-up-now.sh`
 - Full frontend rebuild: `bash scripts/rebuild-frontend.sh`
+- Backend-only on disk (deploy skipped restart): `bash scripts/restart-backend.sh`
 
 To add a domain as reseller:
 sudo nano /etc/nginx/sites-available/kcjewellers

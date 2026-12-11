@@ -10,6 +10,7 @@ import {
   erpInputCls,
   type ErpStockPiece,
 } from '@/components/reseller/erp/erp-ui'
+import { formatErpDateTime } from '@/lib/erp-date-format'
 import {
   Dialog,
   DialogContent,
@@ -846,7 +847,7 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
                   </p>
                   {op.created_at ? (
                     <p className="mt-1 text-[var(--color-jewelry-black,#1a1814)]/45">
-                      {new Date(op.created_at).toLocaleString('en-IN')}
+                      <span suppressHydrationWarning>{formatErpDateTime(op.created_at)}</span>
                     </p>
                   ) : null}
                 </li>
