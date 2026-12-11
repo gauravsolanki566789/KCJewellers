@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
 import { cormorantDisplay } from "@/lib/fonts/cormorant-display";
 import { Suspense } from "react";
 import { headers } from "next/headers";
@@ -43,16 +44,6 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
 };
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 const site = process.env.NEXT_PUBLIC_SITE_URL || "https://kcjewellers.co.in";
 
@@ -238,7 +229,7 @@ export default async function RootLayout({
         ) : null}
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${cormorantDisplay.variable} font-sans antialiased bg-slate-950 text-slate-100 min-h-screen flex flex-col`}
+        className={`${GeistSans.variable} ${GeistMono.variable} ${cormorantDisplay.variable} font-sans antialiased bg-slate-950 text-slate-100 min-h-screen flex flex-col`}
       >
         <KcThemeProvider initialKcThemeId={resolvedKcThemeId}>
         <CatalogPricingSettingsProvider>

@@ -53,6 +53,8 @@ const stagingDist =
     : undefined;
 
 const nextConfig: NextConfig = {
+  // Self-hosted Geist via `geist` package (no fonts.googleapis.com at build time on VPS).
+  transpilePackages: ["geist"],
   // VPS: deploy.sh builds into .next-staging while kc-frontend still serves .next (no 502 during build).
   ...(stagingDist ? { distDir: stagingDist } : {}),
   // Monorepo: root + client each have a lockfile; pin tracing to the repo root.

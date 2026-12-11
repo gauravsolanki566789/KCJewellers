@@ -127,6 +127,15 @@ npm run migrate
 step_time
 
 if [ "$CLIENT_BUILD" = "1" ]; then
+  # API fetches during `next build` log "Retrying 1/3…" when kc-backend is stopped.
+  if command -v pm2 >/dev/null 2>&1 && pm2 describe kc-backend >/dev/null 2>&1; then
+    backend_pid=$(pm2 pid kc-backend 2>/dev/null || true)
+    if [ -z "$backend_pid" ] || [ "$backend_pid" = "0" ]; then
+      echo "   Starting kc-backend before client build…"
+      pm2 start kc-backend 2>/dev/null || true
+      sleep 2
+    fi
+  fi
   echo ""
   echo "3/5: Preparing client build (staging — storefront stays online)…"
   cd client
@@ -207,6 +216,10 @@ if command -v pm2 >/dev/null 2>&1; then
     pm2_restart_if_exists gaurav-app && restarted=1
     if [ "$restarted" = "0" ]; then
       pm2 restart all
+    fi
+    # Backend restart can briefly drop nginx upstream; bounce Next if it is not answering.
+    if ! pm2 pid kc-frontend >/dev/null 2>&1 || [ "$(pm2 pid kc-frontend 2>/dev/null)" = "0" ]; then
+      pm2_start_if_stopped kc-frontend
     fi
   fi
   # Backend-only deploy must not leave Next.js down (502 from nginx).
