@@ -120,7 +120,7 @@ fi
 
 chmod +x scripts/start-kc-frontend.sh scripts/pm2-apply-kcjewellers.sh scripts/pm2-apply-frontend.sh 2>/dev/null || true
 FRONTEND_UNHEALTHY="client/.deploy-frontend-unhealthy"
-BUILD_IN_PROGRESS="client/.next-staging/BUILD_IN_PROGRESS"
+BUILD_IN_PROGRESS="client/.next/BUILD_IN_PROGRESS"
 
 if [ -f "$FRONTEND_UNHEALTHY" ] || [ -f "$BUILD_IN_PROGRESS" ]; then
   echo "ℹ️  Prior deploy/rebuild did not finish healthy — forcing client rebuild."
@@ -128,14 +128,11 @@ if [ -f "$FRONTEND_UNHEALTHY" ] || [ -f "$BUILD_IN_PROGRESS" ]; then
   CLIENT_INSTALL=1
 fi
 
-if [ -f client/.next-staging/BUILD_ID ] && [ ! -f "$BUILD_IN_PROGRESS" ]; then
-  if [ ! -f client/.next/BUILD_ID ] || [ client/.next-staging/BUILD_ID -nt client/.next/BUILD_ID ]; then
-    echo "ℹ️  Completed staging build found — swapping to client/.next…"
-    if ! node scripts/swap-client-next-build.js; then
-      CLIENT_BUILD=1
-      CLIENT_INSTALL=1
-    fi
-  fi
+# One-time recovery: older deploys used .next-staging
+if [ ! -f client/.next/BUILD_ID ] && [ -f client/.next-staging/BUILD_ID ]; then
+  echo "ℹ️  Promoting legacy client/.next-staging → .next …"
+  rm -rf client/.next
+  mv client/.next-staging client/.next
 fi
 
 if [ "$CLIENT_BUILD" = "1" ]; then
@@ -180,13 +177,23 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     fi
   fi
   echo ""
-  echo "3/5: Preparing client build (staging — storefront stays online)…"
+  echo "3/5: Preparing client build (output → client/.next)…"
+  if command -v pm2 >/dev/null 2>&1; then
+    echo "   Stopping kc-frontend during build (frees RAM; site down until step 5)…"
+    pm2 stop kc-frontend 2>/dev/null || true
+  fi
   cd client
+  for f in .env .env.production .env.local; do
+    if [ -f "$f" ]; then
+      sed -i '/^KC_NEXT_DIST_DIR=/d' "$f" 2>/dev/null || true
+    fi
+  done
   if [ "$CLIENT_CLEAN" = "1" ]; then
-    echo "   Removing client/.next-staging (clean staging build)…"
-    rm -rf .next-staging
-  else
-    echo "   Incremental build → client/.next-staging (live .next untouched)."
+    echo "   Removing client/.next (clean build)…"
+    rm -rf .next
+  elif [ -d .next ] && [ ! -f .next/BUILD_ID ]; then
+    echo "   Removing broken client/.next (no BUILD_ID)…"
+    rm -rf .next
   fi
   step_time
 
@@ -199,34 +206,30 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     echo "   Skipping npm install (client lockfile unchanged)."
   fi
   export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
-  export KC_NEXT_BUILD_STAGING=1
-  export KC_NEXT_DIST_DIR=".next-staging"
   export NEXT_TELEMETRY_DISABLED=1
-  mkdir -p .next-staging
-  date -Iseconds >.next-staging/BUILD_IN_PROGRESS
+  unset KC_NEXT_DIST_DIR KC_NEXT_BUILD_STAGING
+  mkdir -p .next
+  date -Iseconds >.next/BUILD_IN_PROGRESS
   if ! npm run build; then
-    rm -f .next-staging/BUILD_IN_PROGRESS
-    echo "❌ next build failed — left client/.next-staging/BUILD_IN_PROGRESS for retry."
+    rm -f .next/BUILD_IN_PROGRESS
+    echo "❌ next build failed — left client/.next/BUILD_IN_PROGRESS for retry."
     cd ..
+    if has_next_prod_build; then
+      echo "   Restarting kc-frontend with last good .next…"
+      bash scripts/pm2-apply-frontend.sh || true
+    fi
     exit 1
   fi
-  rm -f .next-staging/BUILD_IN_PROGRESS
-  if [ ! -f .next-staging/BUILD_ID ]; then
-    echo "❌ next build did not produce .next-staging/BUILD_ID — aborting."
+  rm -f .next/BUILD_IN_PROGRESS
+  if [ ! -f .next/BUILD_ID ]; then
+    echo "❌ next build did not produce client/.next/BUILD_ID — aborting."
     cd ..
     exit 1
   fi
   cd ..
-  unset KC_NEXT_BUILD_STAGING KC_NEXT_DIST_DIR
-  for f in client/.env client/.env.production client/.env.local; do
-    if [ -f "$f" ] && grep -q '^KC_NEXT_DIST_DIR=' "$f" 2>/dev/null; then
-      echo "   Removing KC_NEXT_DIST_DIR from $f (must not affect next start)…"
-      sed -i '/^KC_NEXT_DIST_DIR=/d' "$f" || true
-    fi
-  done
   FP=$(node scripts/client-deploy-fingerprint.js print)
-  printf '%s\n' "$FP" > client/.next-staging/DEPLOY_FINGERPRINT
-  node scripts/swap-client-next-build.js
+  printf '%s\n' "$FP" > client/.next/DEPLOY_FINGERPRINT
+  node scripts/client-deploy-fingerprint.js write 2>/dev/null || true
   step_time
 else
   echo ""
@@ -276,7 +279,7 @@ pm2_restart_update_env() {
 
 if command -v pm2 >/dev/null 2>&1; then
   if [ "$CLIENT_BUILD" = "1" ]; then
-    echo "   Starting kc-frontend after .next swap…"
+    echo "   Starting kc-frontend after client build…"
     bash scripts/pm2-apply-frontend.sh
     if [ "$BACKEND_TOUCHED" = "1" ]; then
       pm2_restart_update_env kc-backend || pm2_restart_if_exists kc-backend || true

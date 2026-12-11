@@ -1,6 +1,24 @@
+## VPS deploy (only this — do not `git pull` on the server)
+
+```bash
 ssh root@159.65.145.51
 cd /var/www/kcjewellers
 ./deploy.sh
+```
+
+502 / frontend down but build exists:
+
+```bash
+bash scripts/bring-frontend-up-now.sh
+```
+
+Full Next rebuild (~10 min on 2GB VPS):
+
+```bash
+bash scripts/rebuild-frontend.sh
+```
+
+Client builds go to **`client/.next`** (no `.next-staging`). Storefront is stopped during `next build`, then PM2 restarts `kc-frontend`.
 
 To add a domain as reseller:
 sudo nano /etc/nginx/sites-available/kcjewellers

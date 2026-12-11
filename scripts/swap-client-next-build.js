@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Atomically promote client/.next-staging → client/.next (called from deploy.sh on Linux VPS).
+ * Legacy: promote client/.next-staging → client/.next (old deploy path).
+ * Current deploy.sh builds directly into .next — you usually do not need this.
  */
 const fs = require('fs');
 const path = require('path');
@@ -28,7 +29,7 @@ function main() {
         return;
     }
     if (!exists(path.join(STAGING, 'BUILD_ID'))) {
-        console.error('❌ client/.next-staging/BUILD_ID missing — build did not finish.');
+        console.error('❌ client/.next-staging/BUILD_ID missing — nothing to swap.');
         process.exit(1);
     }
 

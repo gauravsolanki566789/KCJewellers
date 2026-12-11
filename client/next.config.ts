@@ -47,19 +47,9 @@ function uploadsRemotePatterns(): NonNullable<NextConfig["images"]>["remotePatte
   return out;
 }
 
-/** Only during `deploy.sh` / rebuild (`KC_NEXT_BUILD_STAGING=1`). Never from client/.env at `next start`. */
-const stagingDist =
-  process.env.KC_NEXT_BUILD_STAGING === "1" &&
-  process.env.KC_NEXT_DIST_DIR &&
-  process.env.KC_NEXT_DIST_DIR.trim()
-    ? process.env.KC_NEXT_DIST_DIR.trim()
-    : undefined;
-
 const nextConfig: NextConfig = {
   // Self-hosted Geist via `geist` package (no fonts.googleapis.com at build time on VPS).
   transpilePackages: ["geist"],
-  // VPS: deploy.sh builds into .next-staging while kc-frontend still serves .next (no 502 during build).
-  ...(stagingDist ? { distDir: stagingDist } : {}),
   // Monorepo: root + client each have a lockfile; pin tracing to the repo root.
   outputFileTracingRoot: path.join(__dirname, ".."),
   async rewrites() {
