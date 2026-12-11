@@ -23,6 +23,7 @@ import { printStockLabels } from '@/lib/erp-print-labels'
 import { useErpWorkstationSelection } from '@/components/reseller/erp/ErpWorkstationBar'
 import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
 import { isSlabRelatedFieldKey, slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
+import { useBarcodeWedgeAutoSubmit } from '@/lib/erp-barcode-wedge'
 
 type Toast = { tone: 'ok' | 'err'; message: string }
 
@@ -59,8 +60,8 @@ export function ErpTagEditingWorkspace() {
     focusScan()
   }, [focusScan])
 
-  const onScanSubmit = async () => {
-    const code = scan.trim()
+  const onScanSubmit = async (raw?: string) => {
+    const code = String(raw ?? scan).trim()
     if (!code || busy) return
     setBusy(true)
     setToast(null)
@@ -89,6 +90,8 @@ export function ErpTagEditingWorkspace() {
       setBusy(false)
     }
   }
+
+  useBarcodeWedgeAutoSubmit(scan, (code) => onScanSubmit(code), () => setScan(''), { disabled: busy })
 
   const persist = useCallback(async (): Promise<ErpStockPiece | null> => {
     if (!piece) return null

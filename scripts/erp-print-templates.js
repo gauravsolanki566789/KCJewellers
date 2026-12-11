@@ -1285,6 +1285,35 @@ function preserveMultilineTemplate(raw) {
     return String(raw).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
+/**
+ * Long split barcodes (e.g. 4409262-04) widen Code 128 — tighten bars and shift right-column text.
+ */
+function adaptZplLongBarcodeLayout(zpl, barcode) {
+    const bc = String(barcode || '').trim();
+    if (!isZplLabelTemplate(zpl) || bc.length <= 10) return zpl;
+    let out = zpl;
+    const shift = bc.length > 12 ? 62 : 48;
+  const barH = bc.length > 12 ? 26 : 30;
+    out = out.replace(/\^BY1,3,(\d+)/gi, (_, h) => {
+        const prev = Number(h) || 40;
+        return `^BY1,2,${Math.min(prev, barH)}`;
+    });
+    out = out.replace(/\^BY1,2,(\d+)/gi, (_, h) => `^BY1,2,${Math.min(Number(h) || barH, barH)}`);
+    out = out.replace(/\^BCN,,N,N/gi, `^BCN,${barH},N,N`);
+    out = out.replace(/\^BCN,(\d+),N,N/gi, () => `^BCN,${barH},N,N`);
+    out = out.replace(/\^FT(\d+),(\d+)/g, (full, xStr, yStr) => {
+        const x = Number(xStr);
+        if (x >= 135 && x <= 175) return `^FT${x + shift},${yStr}`;
+        return full;
+    });
+    if (bc.length > 12) {
+        out = out.replace(/\^FT10,114\^A0N,23,25/gi, '^FT10,114^A0N,17,19');
+        out = out.replace(/\^FT20,120\^A0N,23,21/gi, '^FT20,120^A0N,17,19');
+        out = out.replace(/\^FT10,114\^A0N,23,2\d/gi, '^FT10,114^A0N,17,19');
+    }
+    return out;
+}
+
 function renderTemplate(template, vars, opts) {
     const plainText = opts && opts.plainText;
     const zpl = isZplLabelTemplate(template);
@@ -1301,6 +1330,8 @@ function renderTemplate(template, vars, opts) {
     if (!zpl) {
         out = stripEmptyRfidLabelLines(out);
         out = fixTsplQrcodeCommands(stripBareSetLines(out));
+    } else {
+        out = adaptZplLongBarcodeLayout(out, vars && vars.barcode);
     }
     return out;
 }

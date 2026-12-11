@@ -32,6 +32,7 @@ if not exist "%~dp0windows-gdi-print.ps1" (
   echo.
 )
 
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0ensure-sumatra.ps1"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0erp-local-print-agent.ps1"
 echo.
 echo Print service stopped.

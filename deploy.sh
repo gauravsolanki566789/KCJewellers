@@ -128,13 +128,13 @@ step_time
 
 if [ "$CLIENT_BUILD" = "1" ]; then
   echo ""
-  echo "3/5: Preparing client build…"
+  echo "3/5: Preparing client build (staging — storefront stays online)…"
   cd client
   if [ "$CLIENT_CLEAN" = "1" ]; then
-    echo "   Removing client/.next (clean build)…"
-    rm -rf .next
+    echo "   Removing client/.next-staging (clean staging build)…"
+    rm -rf .next-staging
   else
-    echo "   Keeping client/.next for incremental webpack build (faster)."
+    echo "   Incremental build → client/.next-staging (live .next untouched)."
   fi
   step_time
 
@@ -147,13 +147,15 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     echo "   Skipping npm install (client lockfile unchanged)."
   fi
   export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
+  export KC_NEXT_DIST_DIR=".next-staging"
   npm run build
-  if [ ! -f .next/BUILD_ID ]; then
-    echo "❌ next build did not produce .next/BUILD_ID — aborting."
+  if [ ! -f .next-staging/BUILD_ID ]; then
+    echo "❌ next build did not produce .next-staging/BUILD_ID — aborting."
     cd ..
     exit 1
   fi
   cd ..
+  node scripts/swap-client-next-build.js
   step_time
 else
   echo ""
@@ -193,11 +195,12 @@ pm2_start_if_stopped() {
   return 1
 }
 if command -v pm2 >/dev/null 2>&1; then
-  if [ "$CLIENT_BUILD" = "1" ] && [ "$BACKEND_TOUCHED" = "1" ]; then
-    pm2 restart all
-  elif [ "$CLIENT_BUILD" = "1" ]; then
-    pm2_restart_if_exists kc-frontend || pm2 restart all
-    pm2_restart_if_exists kc-backend || true
+  if [ "$CLIENT_BUILD" = "1" ]; then
+    echo "   Starting kc-frontend after .next swap…"
+    pm2_restart_if_exists kc-frontend || pm2 start kc-frontend || pm2 restart all
+    if [ "$BACKEND_TOUCHED" = "1" ]; then
+      pm2_restart_if_exists kc-backend || true
+    fi
   elif [ "$BACKEND_TOUCHED" = "1" ]; then
     restarted=0
     pm2_restart_if_exists kc-backend && restarted=1

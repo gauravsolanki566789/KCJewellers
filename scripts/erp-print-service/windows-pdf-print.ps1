@@ -50,8 +50,8 @@ if ($names -notcontains $resolved) {
 
 function Get-SumatraPath {
     $candidates = @(
-        (Join-Path $ScriptDir 'SumatraPDF.exe'),
         (Join-Path $ScriptDir 'SumatraPDF-64.exe'),
+        (Join-Path $ScriptDir 'SumatraPDF.exe'),
         "${env:ProgramFiles}\SumatraPDF\SumatraPDF.exe",
         "${env:ProgramFiles(x86)}\SumatraPDF\SumatraPDF.exe",
         (Join-Path ${env:LocalAppData} 'SumatraPDF\SumatraPDF.exe')

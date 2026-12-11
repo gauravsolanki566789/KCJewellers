@@ -19,8 +19,6 @@ const pool = new Pool({
 });
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations');
-const { stopFrontendForDeployIfNeeded } = require('./stop-frontend-for-deploy');
-
 async function runMigrations() {
     console.log('');
     console.log('================================================');
@@ -101,8 +99,6 @@ async function runMigrations() {
         console.log(`   Skipped:  ${skippedCount}`);
         console.log('');
         }
-
-        stopFrontendForDeployIfNeeded();
 
     } catch (error) {
         console.error('');

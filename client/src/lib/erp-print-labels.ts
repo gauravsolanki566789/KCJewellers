@@ -190,32 +190,16 @@ export async function printStockLabels(opts: PrintStockLabelsOptions): Promise<P
     }
 
     if (conn === 'usb') {
-      const winName =
-        res.data.printerProfile?.windowsPrinter?.name ||
-        printerProfile?.windowsPrinter?.name ||
-        'TSC TTP-244 Pro'
-      const rowHint =
-        tsplJobs.length === 1 && (tsplJobs[0].pieceCount ?? 0) > 1
-          ? ` · ${tsplJobs[0].pieceCount} tags on one row`
-          : tsplJobs.length > 1 &&
-              (opts.pieceIds?.length ?? 0) >= 2 &&
-              tsplJobs.length === (opts.pieceIds?.length ?? 0) &&
-              prnLayout !== TSC_PRN_LAYOUT_3ACROSS
-            ? ` · ${tsplJobs.length} separate rows — pick “TSC 3-across” printer or 3-across layout on This workstation`
-            : tsplJobs.length > 1
-              ? ` · ${tsplJobs.length} row(s)`
-              : ''
       return {
         ok: true,
-        message: `Printed ${count} label job(s) · USB · ${winName}${rowHint}`,
+        message: `Printed ${count} label job(s)`,
         printedCount: count,
       }
     }
 
-    const serial = resolvePrinterSerialSettings(hardware, opts.printerProfileId, res.data.printerProfile)
     return {
       ok: true,
-      message: `Printed ${count} label(s) · ${normalizeComPort(serial.port)} @ ${serial.baudRate}`,
+      message: `Printed ${count} label job(s)`,
       printedCount: count,
     }
   }
@@ -224,7 +208,7 @@ export async function printStockLabels(opts: PrintStockLabelsOptions): Promise<P
   if (ok) {
     return {
       ok: true,
-      message: `Printed ${ok} label(s)${res.data.printerProfile ? ` · ${res.data.printerProfile.name}` : ''}`,
+      message: `Printed ${ok} label job(s)`,
       printedCount: ok,
     }
   }

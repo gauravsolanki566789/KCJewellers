@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { printStockLabels } from '@/lib/erp-print-labels'
 import { useErpWorkstationSelection } from '@/components/reseller/erp/ErpWorkstationBar'
+import { useBarcodeWedgeAutoSubmit } from '@/lib/erp-barcode-wedge'
 
 type SplitLine = {
   id: string
@@ -225,11 +226,13 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
     focusWeight(lines[0].id)
   }
 
-  const onScanSplit = async () => {
+  const onScanSplit = async (raw?: string) => {
+    const code = String(raw ?? scan).trim()
+    if (!code || busy) return
     setError('')
     setBusy(true)
     try {
-      const piece = await lookupBarcode(scan)
+      const piece = await lookupBarcode(code)
       if (!piece) return
       setScan('')
       startSplitFromPiece(piece)
@@ -383,9 +386,9 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
     })
   }
 
-  const onAddMergeTag = async () => {
+  const onAddMergeTagWithCode = async (raw: string) => {
     setError('')
-    const code = mergeScan.trim()
+    const code = raw.trim()
     if (!code) return
     if (mergeTags.some((t) => t.barcode.toLowerCase() === code.toLowerCase())) {
       setError('Tag already in merge list')
@@ -404,6 +407,16 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
       mergeScanRef.current?.focus()
     }
   }
+
+  const onAddMergeTag = async () => onAddMergeTagWithCode(mergeScan)
+
+  useBarcodeWedgeAutoSubmit(scan, (code) => onScanSplit(code), () => setScan(''), { disabled: busy })
+  useBarcodeWedgeAutoSubmit(
+    mergeScan,
+    (code) => void onAddMergeTagWithCode(code),
+    () => setMergeScan(''),
+    { disabled: busy },
+  )
 
   const mergeTotals = useMemo(() => {
     let pcs = 0

@@ -4,23 +4,23 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-echo "⏸️  Stopping kc-frontend (avoid crash loop)…"
-pm2 stop kc-frontend 2>/dev/null || true
-
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
 cd client
 if [ ! -d node_modules ]; then
   echo "📦 npm ci (client)…"
   npm ci --prefer-offline --no-audit --no-fund
 fi
-echo "🔨 npm run build (may take several minutes on 2GB VPS)…"
+echo "🔨 npm run build → .next-staging (live site stays up until swap)…"
+export KC_NEXT_DIST_DIR=".next-staging"
 npm run build
 cd "$ROOT"
 
-if [ ! -f client/.next/BUILD_ID ]; then
-  echo "❌ Build finished but client/.next/BUILD_ID missing — build failed."
+if [ ! -f client/.next-staging/BUILD_ID ]; then
+  echo "❌ Build finished but client/.next-staging/BUILD_ID missing — build failed."
   exit 1
 fi
+
+node scripts/swap-client-next-build.js
 
 echo "▶️  Starting kc-frontend…"
 pm2 restart kc-frontend 2>/dev/null || pm2 start kc-frontend

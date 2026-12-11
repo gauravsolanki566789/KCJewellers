@@ -47,6 +47,7 @@ import {
 } from '@/lib/erp-billing-display'
 import { erpCatalogMcPerUnit, erpEffectiveMcPerUnit } from '@/lib/erp-mc-slab-effective'
 import { cachedGet } from '@/lib/api-get-cache'
+import { useBarcodeWedgeAutoSubmit } from '@/lib/erp-barcode-wedge'
 import {
   applyRatesUnfixed,
   billLinesRatesUnfixed,
@@ -1656,6 +1657,13 @@ export function ErpBillingWorkspace() {
   }
 
   const scan = async () => scanWithCode(scanCode)
+
+  useBarcodeWedgeAutoSubmit(
+    scanCode,
+    (code) => scanWithCode(code),
+    () => setScanCode(''),
+    { disabled: scanBusy },
+  )
 
   const updateLine = (idx: number, patch: Partial<ErpBillLine>) => {
     setLines((prev) =>
