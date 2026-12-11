@@ -12,6 +12,11 @@
 }
 
 :root {
+  /* No build-time Google Fonts — reliable VPS deploys; matches prior Geist sizing. */
+  --font-geist-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
   /* Fixed mobile bottom nav: 4 tabs + home indicator */
   --kc-mobile-nav-stack: calc(4.25rem + env(safe-area-inset-bottom, 0px));
   --kc-safe-top: env(safe-area-inset-top, 0px);

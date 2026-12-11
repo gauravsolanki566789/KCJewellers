@@ -260,11 +260,17 @@ function registerTagOpsRoutes(app, deps) {
             if (splits.length < 1) return res.status(400).json({ error: 'At least one split chunk required' });
 
             await client.query('BEGIN');
+            const queryFn = (sql, params) => client.query(sql, params).then((r) => r.rows);
+            const sourceHit = await findStockPieceRowByScanCode(queryFn, req.user.id, sourceBarcode);
+            if (!sourceHit?.id) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ error: 'Source barcode not found' });
+            }
             const srcRows = await client.query(
                 `SELECT * FROM reseller_erp_stock_pieces
-                 WHERE reseller_user_id = $1 AND lower(trim(barcode)) = lower(trim($2))
+                 WHERE reseller_user_id = $1 AND id = $2
                  FOR UPDATE`,
-                [req.user.id, sourceBarcode],
+                [req.user.id, sourceHit.id],
             );
             if (!srcRows.rows.length) {
                 await client.query('ROLLBACK');
@@ -279,10 +285,10 @@ function registerTagOpsRoutes(app, deps) {
             const sourcePcs = Number(source.pcs) || 1;
             const sourceWt = round3(source.avg_weight || 0);
             const sourceGross = source.gross_weight != null ? round3(source.gross_weight) : null;
-            const queryFn = (sql, params) => client.query(sql, params).then((r) => r.rows);
 
             let totalSplitPcs = 0;
             let totalSplitWt = 0;
+            const normalizedSplits = splits.map((s) => ({
                 pcs: Math.max(1, parseInt(String(s.pcs || 1), 10) || 1),
                 weight: round3(s.weight),
                 bags: s.bags != null ? String(s.bags).trim().slice(0, 200) : null,
@@ -538,10 +544,6 @@ function registerTagOpsRoutes(app, deps) {
             }
 
             await client.query('BEGIN');
-            const srcRows = await client.query(
-                `SELECT * FROM reseller_erp_stock_pieces
-                 WHERE reseller_user_id = $1
-                   AND lower(trim(barcode)) = ANY($2::text[])
             const queryFn = (sql, params) => client.query(sql, params).then((r) => r.rows);
             const pieceIds = [];
             for (const b of sourceBarcodes) {
@@ -564,6 +566,10 @@ function registerTagOpsRoutes(app, deps) {
                 [req.user.id, uniqueIds],
             );
             if (srcRows.rows.length !== uniqueIds.length) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'One or more barcodes could not be locked for merge' });
+            }
+            const sources = srcRows.rows;
             for (const s of sources) {
                 if (s.status !== 'in_stock') {
                     await client.query('ROLLBACK');

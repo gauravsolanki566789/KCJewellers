@@ -29,6 +29,7 @@ has_next_prod_build() {
 
 echo "Starting deployment process…"
 echo "   branch: origin/${DEPLOY_BRANCH}"
+echo "   (fetch + reset --hard — do not git pull manually on the server)"
 
 PREV_REF=""
 if git rev-parse --verify HEAD >/dev/null 2>&1; then
@@ -40,6 +41,11 @@ echo "1/5: Fetching and resetting git…"
 git fetch origin "${DEPLOY_BRANCH}"
 git reset --hard "origin/${DEPLOY_BRANCH}"
 NEW_REF=$(git rev-parse HEAD)
+step_time
+
+echo ""
+echo "1b/5: Backend syntax check (fail fast before build)…"
+node scripts/verify-backend-syntax.js
 step_time
 
 CHANGED=""
@@ -194,6 +200,7 @@ if [ "$CLIENT_BUILD" = "1" ]; then
   fi
   export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
   export KC_NEXT_DIST_DIR=".next-staging"
+  export NEXT_TELEMETRY_DISABLED=1
   mkdir -p .next-staging
   date -Iseconds >.next-staging/BUILD_IN_PROGRESS
   if ! npm run build; then

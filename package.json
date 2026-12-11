@@ -10,6 +10,7 @@
     "production": "NODE_ENV=production node server.js",
     "setup-db": "node scripts/setup-database.js",
     "migrate": "node scripts/run-migration.js",
+    "verify:backend": "node scripts/verify-backend-syntax.js",
     "revert-pending-excel-bulk": "node scripts/revert-pending-excel-bulk-to-draft.js",
     "repair-gifting-images": "node scripts/repair-gifting-product-image-urls.js",
     "test-product-variant-identity": "node scripts/test-product-variant-identity.js",

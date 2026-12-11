@@ -7,6 +7,15 @@ node_modules/
 .env
 .env.*
 !.env.example
+client/.env
+client/.env.local
+client/.env.production.local
+
+# Keys and certs
+*.pem
+*.key
+*.p12
+id_rsa*
 
 # Database
 jewelry.db
