@@ -1,12 +1,12 @@
 ssh root@159.65.145.51
 cd /var/www/kcjewellers
 ./deploy.sh
-# On server use ./deploy.sh only — do not git pull manually.
 
-# 502 / frontend down (build exists):
-# bash scripts/bring-frontend-up-now.sh
-# Full rebuild (~10 min on 2GB VPS):
-# bash scripts/rebuild-frontend.sh
+VPS rules:
+- Use **only** `./deploy.sh` (not `git pull` on the server).
+- Root `.env` **PORT=4000** is for **kc-backend** only. Next.js (kc-frontend) always listens on **3001** — do not add PORT to `client/.env` for the storefront.
+- Site down / `curl` shows `frontend 000`: `bash scripts/bring-frontend-up-now.sh`
+- Full frontend rebuild: `bash scripts/rebuild-frontend.sh`
 
 To add a domain as reseller:
 sudo nano /etc/nginx/sites-available/kcjewellers

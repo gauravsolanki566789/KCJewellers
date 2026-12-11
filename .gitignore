@@ -34,6 +34,9 @@ yarn-error.log*
 dist/
 dist-build/
 client/.next/
+client/.next-prev-deploy/
+client/.next-staging/
+client/.deploy-client-build-in-progress
 .next/
 
 # TypeScript incremental

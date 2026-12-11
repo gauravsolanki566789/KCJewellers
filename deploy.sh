@@ -120,12 +120,19 @@ fi
 
 chmod +x scripts/start-kc-frontend.sh scripts/pm2-apply-kcjewellers.sh scripts/pm2-apply-frontend.sh 2>/dev/null || true
 FRONTEND_UNHEALTHY="client/.deploy-frontend-unhealthy"
-BUILD_IN_PROGRESS="client/.next/BUILD_IN_PROGRESS"
+BUILD_IN_PROGRESS="client/.deploy-client-build-in-progress" # also created inside client/ during npm run build
 
-if [ -f "$FRONTEND_UNHEALTHY" ] || [ -f "$BUILD_IN_PROGRESS" ]; then
+if [ -f "$FRONTEND_UNHEALTHY" ] || [ -f "$BUILD_IN_PROGRESS" ] || [ -f client/.deploy-client-build-in-progress ]; then
   echo "ℹ️  Prior deploy/rebuild did not finish healthy — forcing client rebuild."
   CLIENT_BUILD=1
   CLIENT_INSTALL=1
+fi
+
+# Legacy: old deploys used .next-staging — recover if live build is missing.
+if [ ! -f client/.next/BUILD_ID ] && [ -f client/.next-staging/BUILD_ID ]; then
+  echo "ℹ️  Recovering client/.next from legacy .next-staging…"
+  rm -rf client/.next
+  cp -a client/.next-staging client/.next
 fi
 
 if [ "$CLIENT_BUILD" = "1" ]; then
@@ -170,24 +177,24 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     fi
   fi
   echo ""
-  echo "3/5: Stopping kc-frontend (frees RAM; site down briefly during build on 2GB VPS)…"
+  echo "3/5: Stopping kc-frontend (502 during compile — normal on 2GB VPS)…"
   if command -v pm2 >/dev/null 2>&1; then
     pm2 stop kc-frontend 2>/dev/null || true
   fi
-  for f in client/.env client/.env.production client/.env.local; do
-    if [ -f "$f" ]; then
-      sed -i '/^KC_NEXT_DIST_DIR=/d' "$f" 2>/dev/null || true
-    fi
-  done
   step_time
 
   echo ""
-  echo "4/5: Client dependencies and Next.js build → client/.next …"
+  echo "4/5: Client dependencies and Next.js build → client/.next…"
   cd client
-  if [ "$CLIENT_CLEAN" = "1" ]; then
-    echo "   Clean build — removing client/.next…"
+  HAD_PREV=0
+  if [ -f .next/BUILD_ID ]; then
+    rm -rf .next-prev-deploy
+    mv .next .next-prev-deploy
+    HAD_PREV=1
+  elif [ "$CLIENT_CLEAN" = "1" ]; then
     rm -rf .next
   fi
+
   if [ "$CLIENT_INSTALL" = "1" ]; then
     echo "   npm ci (client package-lock changed or missing node_modules)…"
     npm ci --prefer-offline --no-audit --no-fund
@@ -197,28 +204,35 @@ if [ "$CLIENT_BUILD" = "1" ]; then
   export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
   export NEXT_TELEMETRY_DISABLED=1
   unset KC_NEXT_DIST_DIR KC_NEXT_BUILD_STAGING
-  mkdir -p .next
-  date -Iseconds >.next/BUILD_IN_PROGRESS
+  date -Iseconds >.deploy-client-build-in-progress
   if ! npm run build; then
-    rm -f .next/BUILD_IN_PROGRESS
-    echo "❌ next build failed."
-    cd ..
-    if has_next_prod_build; then
-      echo "   Starting previous production build on kc-frontend…"
-      bash scripts/pm2-apply-frontend.sh || true
+    rm -f .deploy-client-build-in-progress
+    if [ "$HAD_PREV" = "1" ] && [ -f .next-prev-deploy/BUILD_ID ]; then
+      echo "   Restoring previous client/.next after failed build…"
+      rm -rf .next
+      mv .next-prev-deploy .next
     fi
+    cd ..
+    if command -v pm2 >/dev/null 2>&1; then
+      bash scripts/pm2-apply-frontend.sh 2>/dev/null || true
+    fi
+    echo "❌ next build failed."
     exit 1
   fi
-  rm -f .next/BUILD_IN_PROGRESS
+  rm -f .deploy-client-build-in-progress
+  rm -rf .next-prev-deploy
   if [ ! -f .next/BUILD_ID ]; then
     echo "❌ next build did not produce client/.next/BUILD_ID — aborting."
     cd ..
     exit 1
   fi
-  FP=$(node "$REPO_ROOT/scripts/client-deploy-fingerprint.js" print)
-  printf '%s\n' "$FP" > .next/DEPLOY_FINGERPRINT
+  for f in .env .env.production .env.local; do
+    if [ -f "$f" ] && grep -q '^KC_NEXT_DIST_DIR=' "$f" 2>/dev/null; then
+      sed -i '/^KC_NEXT_DIST_DIR=/d' "$f" || true
+    fi
+  done
   cd ..
-  node scripts/client-deploy-fingerprint.js write 2>/dev/null || true
+  node scripts/client-deploy-fingerprint.js write
   step_time
 else
   echo ""
@@ -268,7 +282,7 @@ pm2_restart_update_env() {
 
 if command -v pm2 >/dev/null 2>&1; then
   if [ "$CLIENT_BUILD" = "1" ]; then
-    echo "   Starting kc-frontend on 127.0.0.1:3001…"
+    echo "   Starting kc-frontend after .next swap…"
     bash scripts/pm2-apply-frontend.sh
     if [ "$BACKEND_TOUCHED" = "1" ]; then
       pm2_restart_update_env kc-backend || pm2_restart_if_exists kc-backend || true

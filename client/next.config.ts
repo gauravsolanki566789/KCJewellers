@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import fs from "fs";
 import path from "path";
 
 /** Legacy hostnames still present in some DB rows until migration scripts run. */
