@@ -36,6 +36,13 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         PORT: '3001',
+        // Never inherit KC_NEXT_DIST_DIR from deploy builds — `next start` must use client/.next
+        KC_NEXT_DIST_DIR: '',
+      },
+      env_production: {
+        NODE_ENV: 'production',
+        PORT: '3001',
+        KC_NEXT_DIST_DIR: '',
       },
       autorestart: true,
       max_memory_restart: '650M',

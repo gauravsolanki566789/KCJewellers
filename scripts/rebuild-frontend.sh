@@ -36,6 +36,7 @@ if ! npm run build; then
 fi
 rm -f .next-staging/BUILD_IN_PROGRESS
 cd "$ROOT"
+unset KC_NEXT_DIST_DIR
 
 if [ ! -f client/.next-staging/BUILD_ID ]; then
   echo "❌ Build finished but client/.next-staging/BUILD_ID missing — build failed."

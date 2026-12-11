@@ -8,6 +8,10 @@ echo "=== KC frontend diagnose ==="
 echo "BUILD_ID live:    $(test -f client/.next/BUILD_ID && cat client/.next/BUILD_ID || echo MISSING)"
 echo "BUILD_ID staging: $(test -f client/.next-staging/BUILD_ID && cat client/.next-staging/BUILD_ID || echo none)"
 echo "geist installed:  $(test -d client/node_modules/geist && echo yes || echo NO)"
+if [ -n "${KC_NEXT_DIST_DIR:-}" ]; then
+  echo "⚠️  KC_NEXT_DIST_DIR=$KC_NEXT_DIST_DIR (shell) — unset before next start"
+fi
+echo "PM2 KC_NEXT_DIST_DIR: $(pm2 env kc-frontend 2>/dev/null | grep KC_NEXT_DIST || echo '(not set)')"
 echo ""
 
 echo "Listening ports:"

@@ -209,6 +209,7 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     exit 1
   fi
   cd ..
+  unset KC_NEXT_DIST_DIR
   FP=$(node scripts/client-deploy-fingerprint.js print)
   printf '%s\n' "$FP" > client/.next-staging/DEPLOY_FINGERPRINT
   node scripts/swap-client-next-build.js
