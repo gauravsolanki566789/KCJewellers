@@ -60,19 +60,45 @@ const nextConfig: NextConfig = {
   // Monorepo: root + client each have a lockfile; pin tracing to the repo root.
   outputFileTracingRoot: path.join(__dirname, ".."),
   async rewrites() {
-    const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/, "");
+    /**
+     * Must point at Express (loopback), never at the public site URL.
+     * Using NEXT_PUBLIC_API_URL=https://kcjewellers.co.in here would infinite-loop nginx → Next → itself.
+     */
+    const raw =
+      process.env.API_PROXY_TARGET ||
+      process.env.INTERNAL_API_URL ||
+      "http://127.0.0.1:4000";
+    const apiProxyTarget = raw.replace(/\/$/, "");
+    try {
+      const host = new URL(
+        apiProxyTarget.startsWith("http") ? apiProxyTarget : `http://${apiProxyTarget}`,
+      ).hostname.toLowerCase();
+      if (host === "kcjewellers.co.in" || host === "www.kcjewellers.co.in") {
+        console.warn(
+          "[KC] API_PROXY_TARGET must be Express (e.g. http://127.0.0.1:4000), not the public site. Falling back to 127.0.0.1:4000.",
+        );
+        return [
+          { source: "/api/:path*", destination: "http://127.0.0.1:4000/api/:path*" },
+          { source: "/socket.io/:path*", destination: "http://127.0.0.1:4000/socket.io/:path*" },
+          { source: "/uploads/:path*", destination: "http://127.0.0.1:4000/uploads/:path*" },
+          { source: "/auth/:path*", destination: "http://127.0.0.1:4000/auth/:path*" },
+          {
+            source: "/external/:path*",
+            destination: "http://127.0.0.1:4000/external/:path*",
+          },
+        ];
+      }
+    } catch {
+      /* use apiProxyTarget as-is */
+    }
     return [
-      {
-        source: "/api/external/posh-rfid/:path*",
-        destination: `${apiBase}/api/external/posh-rfid/:path*`,
-      },
-      {
-        source: "/api/external/:path*",
-        destination: `${apiBase}/api/external/:path*`,
-      },
+      { source: "/api/:path*", destination: `${apiProxyTarget}/api/:path*` },
+      { source: "/socket.io/:path*", destination: `${apiProxyTarget}/socket.io/:path*` },
+      { source: "/uploads/:path*", destination: `${apiProxyTarget}/uploads/:path*` },
+      { source: "/auth/:path*", destination: `${apiProxyTarget}/auth/:path*` },
       {
         source: "/external/:path*",
-        destination: `${apiBase}/external/:path*`,
+        destination: `${apiProxyTarget}/external/:path*`,
       },
     ];
   },

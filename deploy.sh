@@ -251,19 +251,32 @@ pm2_start_if_stopped() {
   fi
   return 1
 }
+pm2_restart_update_env() {
+  local name="$1"
+  if pm2 describe "$name" >/dev/null 2>&1; then
+    pm2 restart "$name" --update-env
+    return 0
+  fi
+  return 1
+}
+
 if command -v pm2 >/dev/null 2>&1; then
   if [ "$CLIENT_BUILD" = "1" ]; then
     echo "   Starting kc-frontend after .next swap…"
     bash scripts/pm2-apply-frontend.sh
     if [ "$BACKEND_TOUCHED" = "1" ]; then
-      pm2_restart_if_exists kc-backend || true
+      pm2_restart_update_env kc-backend || pm2_restart_if_exists kc-backend || true
     fi
   elif [ "$BACKEND_TOUCHED" = "1" ]; then
     restarted=0
-    pm2_restart_if_exists kc-backend && restarted=1
-    pm2_restart_if_exists gaurav-app && restarted=1
+    pm2_restart_update_env kc-backend && restarted=1
+    pm2_restart_update_env gaurav-app && restarted=1
     if [ "$restarted" = "0" ]; then
-      pm2 restart all
+      pm2_restart_if_exists kc-backend && restarted=1
+      pm2_restart_if_exists gaurav-app && restarted=1
+    fi
+    if [ "$restarted" = "0" ]; then
+      pm2 restart all --update-env || pm2 restart all
     fi
   elif [ "$CLIENT_BUILD" = "0" ]; then
     echo "   No backend/client code changes — PM2 left running (health check below)."
@@ -274,6 +287,19 @@ if command -v pm2 >/dev/null 2>&1; then
   pm2_start_if_stopped gaurav-app
   if command -v node >/dev/null 2>&1 && [ -f scripts/ensure-frontend-after-deploy.js ]; then
     node scripts/ensure-frontend-after-deploy.js
+  fi
+
+  echo ""
+  echo "   Verifying backend health on :4000…"
+  sleep 2
+  if curl -fsS --max-time 8 http://127.0.0.1:4000/api/health >/dev/null 2>&1; then
+    echo "   ✓ Backend health OK"
+  else
+    echo "   ❌ Backend not responding on http://127.0.0.1:4000/api/health"
+    echo "   Site API/CORS/WebSocket will fail until this is fixed."
+    echo "   Run: bash scripts/vps-recover-backend.sh"
+    echo "   Or: pm2 logs kc-backend --err --lines 80 --nostream"
+    pm2 logs kc-backend --err --lines 40 --nostream || true
   fi
 else
   echo "   pm2 not found — skip restart."
@@ -286,4 +312,10 @@ echo ""
 echo "✅ Deployment completed successfully! (${TOTAL}s total)"
 if [ "$CLIENT_BUILD" = "0" ]; then
   echo "   Tip: backend-only deploy — storefront stayed online during migrate."
+fi
+if [ "$CLIENT_BUILD" = "1" ] && [ -f client/.env ]; then
+  if grep -qE '^NEXT_PUBLIC_API_URL=https://api\.kcjewellers\.co\.in' client/.env 2>/dev/null; then
+    echo "⚠️  client/.env still points NEXT_PUBLIC_API_URL at api.kcjewellers.co.in."
+    echo "   Prefer same-origin: NEXT_PUBLIC_API_URL=https://kcjewellers.co.in (Next rewrites /api → Express)."
+  fi
 fi

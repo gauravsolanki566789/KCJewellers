@@ -14,7 +14,11 @@ function getSocketUrl(): string {
 export function getSocket() {
   if (socket) return socket;
   const url = getSocketUrl();
-  socket = io(url, { transports: ["websocket"] });
+  socket = io(url, {
+    withCredentials: true,
+    transports: ["websocket", "polling"],
+    path: "/socket.io/",
+  });
   return socket;
 }
 

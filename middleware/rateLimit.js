@@ -91,9 +91,10 @@ const publicReadLimiter = createRateLimiter({
   message: 'Rate limit exceeded',
 });
 
+/** Login / OTP / password attempts — tighter than general API traffic. */
 const authLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 8000,
+  max: 120,
   namespace: 'auth',
   message: 'Too many auth attempts',
 });

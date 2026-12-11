@@ -3,6 +3,7 @@
  * routes without changing UI. Legitimate integrations (webhooks, Posh RFID, health) bypass.
  */
 const { getClientIp } = require('./rateLimit');
+const { recordStrike } = require('./ipBan');
 
 const SCRAPER_UA_PATTERNS = [
   /scrapy/i,
@@ -108,6 +109,13 @@ function pruneCatalogBuckets() {
   }
 }
 
+function forbid(req, res, reason) {
+  const ip = getClientIp(req);
+  recordStrike(ip, reason);
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  return res.status(403).json({ error: 'Forbidden' });
+}
+
 function catalogBurstLimiter(req, res, next) {
   const path = requestPath(req);
   if (!isSensitivePublicPath(path)) return next();
@@ -126,6 +134,7 @@ function catalogBurstLimiter(req, res, next) {
   const suspicious = !hasBrowserSignals(req) || looksLikeScraperUa(req.headers['user-agent']);
   const limit = suspicious ? Math.floor(CATALOG_MAX_HITS / 3) : CATALOG_MAX_HITS;
   if (b.n > limit) {
+    recordStrike(getClientIp(req), 'catalog burst');
     res.setHeader('Retry-After', '60');
     return res.status(429).json({ error: 'Too many requests' });
   }
@@ -142,13 +151,13 @@ function antiScrapeMiddleware(req, res, next) {
 
   if (isPublicRead) {
     if (!ua && !hasSessionCookie(req)) {
-      return res.status(403).json({ error: 'Forbidden' });
+      return forbid(req, res, 'empty ua public');
     }
     if (looksLikeScraperUa(ua) && !hasSessionCookie(req)) {
-      return res.status(403).json({ error: 'Forbidden' });
+      return forbid(req, res, 'scraper ua public');
     }
   } else if (looksLikeScraperUa(ua) && !hasSessionCookie(req) && path.startsWith('/api/')) {
-    return res.status(403).json({ error: 'Forbidden' });
+    return forbid(req, res, 'scraper ua api');
   }
 
   return catalogBurstLimiter(req, res, next);

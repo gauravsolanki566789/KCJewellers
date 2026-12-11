@@ -13,19 +13,19 @@ function getPublicApiBaseUrl() {
     return `http://localhost:${port}`;
 }
 
+const {
+    isPlatformStorefrontOrigin,
+    deriveDefaultWebOrigins,
+    normalizeStorefrontHostname: normalizeStorefrontHostForCors,
+} = require('./services/platformOrigins');
+
 /** Origins allowed for CORS and Socket.IO (set CLIENT_URL, optional CORS_ORIGINS comma list). */
 function buildAllowedCorsOrigins() {
     const out = [];
     if (process.env.NODE_ENV !== 'production') {
         out.push('http://localhost:3001', 'http://localhost:3000');
     }
-    const client = (process.env.CLIENT_URL || '').trim();
-    if (client) out.push(client.replace(/\/$/, ''));
-    String(process.env.CORS_ORIGINS || '')
-        .split(',')
-        .map((s) => s.trim().replace(/\/$/, ''))
-        .filter(Boolean)
-        .forEach((o) => out.push(o));
+    deriveDefaultWebOrigins().forEach((o) => out.push(o));
     return [...new Set(out)];
 }
 
@@ -48,6 +48,7 @@ const {
 } = require('./config/database');
 const { checkRole, checkAuth, checkAdmin, noCache, securityHeaders, getUserPermissions, isAdminStrict, requireB2BWholesale, requireSharedCatalogCreator } = require('./middleware/auth');
 const { antiScrapeMiddleware } = require('./middleware/antiScrape');
+const { ipBanMiddleware } = require('./middleware/ipBan');
 const { createStorefrontProtect } = require('./middleware/storefrontProtect');
 const {
     resolveUserRole,
@@ -334,8 +335,12 @@ app.get('/api/health', (_req, res) => {
 });
 const server = http.createServer(app);
 const allowedOrigins = buildAllowedCorsOrigins();
-if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
-    console.error('❌ Production CORS: set CLIENT_URL and/or CORS_ORIGINS (e.g. https://kcjewellers.co.in,https://www.kcjewellers.co.in).');
+if (process.env.NODE_ENV === 'production') {
+    if (allowedOrigins.length === 0) {
+        console.warn('⚠️ CORS: no explicit CLIENT_URL — allowing kcjewellers.co.in via platform defaults + reseller custom domains.');
+    } else {
+        console.log(`✓ CORS origins: ${allowedOrigins.join(', ')}`);
+    }
 }
 const storefrontProtect = createStorefrontProtect({ query, allowedOrigins });
 if (process.env.NODE_ENV === 'production' && !String(process.env.STOREFRONT_SSR_SECRET || '').trim()) {
@@ -344,8 +349,7 @@ if (process.env.NODE_ENV === 'production' && !String(process.env.STOREFRONT_SSR_
 
 /** Apex hostname for matching `users.custom_domain` (RESELLER storefront hosts). */
 function normalizeStorefrontHostname(hostname) {
-    const h = String(hostname || '').split(':')[0].trim().toLowerCase();
-    return h.replace(/^www\./, '');
+    return normalizeStorefrontHostForCors(hostname);
 }
 
 const resellerOriginCache = new Map();
@@ -382,13 +386,15 @@ async function originMatchesResellerCustomDomain(originHeader) {
 
 function corsOriginCallback(origin, callback) {
     if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    originMatchesResellerCustomDomain(origin)
+    const normalized = String(origin).trim().replace(/\/$/, '');
+    if (allowedOrigins.includes(normalized)) return callback(null, true);
+    if (isPlatformStorefrontOrigin(normalized)) return callback(null, true);
+    originMatchesResellerCustomDomain(normalized)
         .then((allow) => {
             if (allow) callback(null, true);
-            else callback(new Error(`CORS: origin ${origin} not allowed`));
+            else callback(null, false);
         })
-        .catch(() => callback(new Error(`CORS: origin ${origin} not allowed`)));
+        .catch(() => callback(null, false));
 }
 
 const io = new Server(server, {
@@ -489,6 +495,9 @@ app.use('/api/admin', adminLimiter, adminRequireJson, strictAdminOrigin, adminAc
 
 // SECURITY: Apply security headers to all requests
 app.use(securityHeaders);
+
+// SECURITY: Temp-ban exploit probes + repeat abusers (before scrape / storefront gates)
+app.use(ipBanMiddleware);
 
 // SECURITY: Block common scrapers on public/catalog routes (before rate limits)
 app.use(antiScrapeMiddleware);
@@ -12219,6 +12228,18 @@ app.get('*', (req, res) => {
 // ==========================================
 
 const BASE_URL = getPublicApiBaseUrl();
+
+process.on('uncaughtException', (err) => {
+    console.error('❌ uncaughtException:', err && err.stack ? err.stack : err);
+});
+process.on('unhandledRejection', (reason) => {
+    console.error('❌ unhandledRejection:', reason);
+});
+
+server.on('error', (err) => {
+    console.error(`❌ HTTP server failed to bind on port ${PORT}:`, err && err.message ? err.message : err);
+    process.exit(1);
+});
 
 server.listen(PORT, '0.0.0.0', async () => {
     try {

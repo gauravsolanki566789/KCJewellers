@@ -2244,21 +2244,6 @@ async function findSoldBarcodeConflicts(query, resellerUserId, barcodes, exclude
 async function findOpenEstimateBarcodeConflicts(query, resellerUserId, barcodes, excludeBillId = null) {
     let normalized = await resolveScanBarcodesForStockLookup(query, resellerUserId, barcodes);
     normalized = [...new Set(normalized)];
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        conflicts.push({
-            barcode: String(row.barcode || key).trim(),
-            source: 'prior_sale',
-            sold_bill: await mapSoldBillRow(row),
-        });
-    }
-
-    return conflicts;
-}
-
-/** Barcodes already on an open estimate or approval (still in_stock until sold). */
-async function findOpenEstimateBarcodeConflicts(query, resellerUserId, barcodes, excludeBillId = null) {
-    let normalized = normalizeBarcodeList(barcodes);
     try {
         const tagSet = await loadRunningTagBarcodeSet(query, resellerUserId);
         if (tagSet && tagSet.size) {
@@ -2824,12 +2809,6 @@ function registerStockPieceRoutes(app, deps) {
                     if (rfidTag) {
                         try {
                             const mapped = mapPiece(
-                    await registerBarcodeAliases(
-                        query,
-                        req.user.id,
-                        existing[0].id,
-                        pendingAliasesFromPiece(p),
-                    );
                                 (
                                     await query(
                                         `SELECT * FROM reseller_erp_stock_pieces WHERE id = $1`,
@@ -2845,6 +2824,12 @@ function registerStockPieceRoutes(app, deps) {
                         await unlinkRfidRows(query, req.user.id, [{ rfid_tag: oldTag, barcode: p.barcode }]);
                     }
                     updated++;
+                    await registerBarcodeAliases(
+                        query,
+                        req.user.id,
+                        existing[0].id,
+                        pendingAliasesFromPiece(p),
+                    );
                     await markUploadedPieceSold(
                         existing[0].id,
                         originalBarcode,
@@ -3729,6 +3714,21 @@ function registerStockPieceRoutes(app, deps) {
 
             let rows = await query(
                 `SELECT * FROM reseller_erp_stock_pieces
+                 WHERE reseller_user_id = $1 AND lower(trim(COALESCE(rfid_tag, ''))) = lower(trim($2))
+                 ORDER BY CASE WHEN status = 'in_stock' THEN 0 ELSE 1 END, updated_at DESC
+                 LIMIT 1`,
+                [req.user.id, q],
+            );
+            if (rows.length) {
+                return res.json({
+                    found: true,
+                    lookup_by: 'rfid',
+                    rfid_tag: rows[0].rfid_tag,
+                    barcode: rows[0].barcode,
+                    piece: mapPiece(rows[0]),
+                });
+            }
+
             const rowByScan = await findStockPieceRowByScanCode(query, req.user.id, q);
             rows = rowByScan ? [rowByScan] : [];
             if (rows.length) {
