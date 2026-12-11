@@ -5,6 +5,7 @@ cd /var/www/kcjewellers
 VPS rules:
 - Use **only** `./deploy.sh` (not `git pull` on the server).
 - Root `.env` **PORT=4000** is for **kc-backend** only. Next.js (kc-frontend) always listens on **3001** — do not add PORT to `client/.env` for the storefront.
+- Deploy said `.next-staging/BUILD_ID` but build finished: `bash scripts/recover-after-failed-deploy.sh` then `./deploy.sh` again
 - Site down / `curl` shows `frontend 000`: `bash scripts/bring-frontend-up-now.sh`
 - Full frontend rebuild: `bash scripts/rebuild-frontend.sh`
 

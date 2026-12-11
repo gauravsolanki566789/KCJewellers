@@ -41,6 +41,13 @@ echo "1/5: Fetching and resetting git…"
 git fetch origin "${DEPLOY_BRANCH}"
 git reset --hard "origin/${DEPLOY_BRANCH}"
 NEW_REF=$(git rev-parse HEAD)
+
+# Bash keeps the old deploy.sh in memory after reset — must re-exec or staging/PORT fixes never run.
+if [ "${KC_DEPLOY_REEXEC:-}" != "1" ] && [ -n "$PREV_REF" ] && [ "$PREV_REF" != "$NEW_REF" ]; then
+  echo "   Git updated — re-running deploy with new deploy.sh from disk…"
+  export KC_DEPLOY_REEXEC=1
+  exec env KC_DEPLOY_REEXEC=1 "$REPO_ROOT/deploy.sh" "$@"
+fi
 step_time
 
 echo ""
@@ -282,7 +289,7 @@ pm2_restart_update_env() {
 
 if command -v pm2 >/dev/null 2>&1; then
   if [ "$CLIENT_BUILD" = "1" ]; then
-    echo "   Starting kc-frontend after .next swap…"
+    echo "   Starting kc-frontend after client build…"
     bash scripts/pm2-apply-frontend.sh
     if [ "$BACKEND_TOUCHED" = "1" ]; then
       pm2_restart_update_env kc-backend || pm2_restart_if_exists kc-backend || true
