@@ -1,46 +1,49 @@
 /**
  * PM2 on VPS: /var/www/kcjewellers
- *   pm2 start ecosystem.kcjewellers.config.cjs
- *   pm2 save
+ *   bash scripts/pm2-apply-kcjewellers.sh
  *
- * Nginx should proxy_to http://127.0.0.1:3001 (Next) and API to backend PORT.
+ * Nginx should proxy to http://127.0.0.1:3001 (Next) and API to PORT 4000.
  */
+const path = require('path');
+
+const ROOT = process.env.KC_REPO_ROOT || '/var/www/kcjewellers';
+
 module.exports = {
   apps: [
     {
       name: 'kc-backend',
       script: 'server.js',
-      cwd: '/var/www/kcjewellers',
+      cwd: ROOT,
       node_args: '--max-old-space-size=768',
       env: {
         NODE_ENV: 'production',
         PORT: 4000,
       },
       autorestart: true,
-      max_memory_restart: '900M',
+      max_memory_restart: '850M',
       restart_delay: 5000,
-      exp_backoff_restart_delay: 100,
-      max_restarts: 15,
-      min_uptime: '15s',
+      exp_backoff_restart_delay: 200,
+      max_restarts: 20,
+      min_uptime: '30s',
       listen_timeout: 30000,
       kill_timeout: 10000,
     },
     {
       name: 'kc-frontend',
-      script: 'npm',
-      args: 'run start',
-      cwd: '/var/www/kcjewellers/client',
+      script: path.join(ROOT, 'scripts/start-kc-frontend.sh'),
+      interpreter: 'bash',
+      cwd: ROOT,
       env: {
         NODE_ENV: 'production',
         PORT: '3001',
       },
       autorestart: true,
-      max_memory_restart: '700M',
-      restart_delay: 5000,
-      exp_backoff_restart_delay: 100,
-      max_restarts: 15,
-      min_uptime: '15s',
-      listen_timeout: 120000,
+      max_memory_restart: '650M',
+      restart_delay: 8000,
+      exp_backoff_restart_delay: 500,
+      max_restarts: 20,
+      min_uptime: '45s',
+      listen_timeout: 180000,
       kill_timeout: 15000,
     },
   ],

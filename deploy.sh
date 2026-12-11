@@ -112,6 +112,26 @@ if [ "${KC_FORCE_CLIENT_CLEAN:-}" = "1" ] || [ "${KC_FORCE_CLIENT_CLEAN:-}" = "t
   CLIENT_CLEAN=1
 fi
 
+chmod +x scripts/start-kc-frontend.sh scripts/pm2-apply-kcjewellers.sh scripts/pm2-apply-frontend.sh 2>/dev/null || true
+FRONTEND_UNHEALTHY="client/.deploy-frontend-unhealthy"
+BUILD_IN_PROGRESS="client/.next-staging/BUILD_IN_PROGRESS"
+
+if [ -f "$FRONTEND_UNHEALTHY" ] || [ -f "$BUILD_IN_PROGRESS" ]; then
+  echo "ℹ️  Prior deploy/rebuild did not finish healthy — forcing client rebuild."
+  CLIENT_BUILD=1
+  CLIENT_INSTALL=1
+fi
+
+if [ -f client/.next-staging/BUILD_ID ] && [ ! -f "$BUILD_IN_PROGRESS" ]; then
+  if [ ! -f client/.next/BUILD_ID ] || [ client/.next-staging/BUILD_ID -nt client/.next/BUILD_ID ]; then
+    echo "ℹ️  Completed staging build found — swapping to client/.next…"
+    if ! node scripts/swap-client-next-build.js; then
+      CLIENT_BUILD=1
+      CLIENT_INSTALL=1
+    fi
+  fi
+fi
+
 if [ "$CLIENT_BUILD" = "1" ]; then
   if [ ! -d client/node_modules ]; then
     CLIENT_INSTALL=1
@@ -174,7 +194,15 @@ if [ "$CLIENT_BUILD" = "1" ]; then
   fi
   export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
   export KC_NEXT_DIST_DIR=".next-staging"
-  npm run build
+  mkdir -p .next-staging
+  date -Iseconds >.next-staging/BUILD_IN_PROGRESS
+  if ! npm run build; then
+    rm -f .next-staging/BUILD_IN_PROGRESS
+    echo "❌ next build failed — left client/.next-staging/BUILD_IN_PROGRESS for retry."
+    cd ..
+    exit 1
+  fi
+  rm -f .next-staging/BUILD_IN_PROGRESS
   if [ ! -f .next-staging/BUILD_ID ]; then
     echo "❌ next build did not produce .next-staging/BUILD_ID — aborting."
     cd ..
@@ -225,7 +253,7 @@ pm2_start_if_stopped() {
 if command -v pm2 >/dev/null 2>&1; then
   if [ "$CLIENT_BUILD" = "1" ]; then
     echo "   Starting kc-frontend after .next swap…"
-    pm2_restart_if_exists kc-frontend || pm2 start kc-frontend || pm2 restart all
+    bash scripts/pm2-apply-frontend.sh
     if [ "$BACKEND_TOUCHED" = "1" ]; then
       pm2_restart_if_exists kc-backend || true
     fi

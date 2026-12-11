@@ -1,8 +1,12 @@
 #!/bin/bash
 # Rebuild Next.js on VPS when pm2 shows "Could not find a production build" or nginx 502.
-set -e
+set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+
+chmod +x scripts/start-kc-frontend.sh scripts/pm2-apply-kcjewellers.sh 2>/dev/null || true
+
+rm -f client/.deploy-frontend-unhealthy 2>/dev/null || true
 
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
 
@@ -24,7 +28,13 @@ elif grep -q '"geist"' package.json 2>/dev/null && [ ! -d node_modules/geist ]; 
 fi
 echo "🔨 npm run build → .next-staging (live site stays up until swap)…"
 export KC_NEXT_DIST_DIR=".next-staging"
-npm run build
+mkdir -p .next-staging
+date -Iseconds >.next-staging/BUILD_IN_PROGRESS
+if ! npm run build; then
+  rm -f .next-staging/BUILD_IN_PROGRESS
+  exit 1
+fi
+rm -f .next-staging/BUILD_IN_PROGRESS
 cd "$ROOT"
 
 if [ ! -f client/.next-staging/BUILD_ID ]; then
@@ -36,8 +46,8 @@ FP=$(node scripts/client-deploy-fingerprint.js print)
 printf '%s\n' "$FP" > client/.next-staging/DEPLOY_FINGERPRINT
 node scripts/swap-client-next-build.js
 
-echo "▶️  Starting kc-frontend…"
-pm2 restart kc-frontend --update-env 2>/dev/null || pm2 start kc-frontend
+echo "▶️  Applying PM2 frontend (direct next start, not npm wrapper)…"
+bash scripts/pm2-apply-frontend.sh
 pm2 save 2>/dev/null || true
 node scripts/ensure-frontend-after-deploy.js
 echo "✅ Frontend rebuild complete."
