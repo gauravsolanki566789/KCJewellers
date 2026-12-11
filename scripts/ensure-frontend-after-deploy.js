@@ -146,8 +146,17 @@ async function main() {
   const proc = frontendProc();
   const status = String(proc?.pm2_env?.status || '');
   const pid = pm2Pid();
+  const restartCount = Number(proc?.pm2_env?.restart_time ?? proc?.pm2_env?.unstable_restarts ?? 0);
   const unstable =
     !pid || status === 'stopped' || status === 'stopping' || status === 'errored';
+
+  if (status === 'online' && !(await httpProbe()) && restartCount > 5) {
+    console.log(
+        `   ${FRONTEND_PM2_NAME} is "online" but not answering (↺ ${restartCount}) — likely crash loop.`,
+    );
+    console.log('   Try: cd /var/www/kcjewellers && KC_FORCE_CLIENT_BUILD=1 ./deploy.sh');
+    console.log('   Logs: pm2 logs kc-frontend --lines 80');
+  }
 
   if (unstable) {
     console.log(`   ${FRONTEND_PM2_NAME} is ${status || 'not running'} — starting…`);
@@ -170,10 +179,27 @@ async function main() {
     return;
   }
 
+  const verifyScript = path.join(REPO_ROOT, 'scripts', 'verify-client-runtime.js');
+  if (fs.existsSync(verifyScript)) {
+    try {
+      execSync('node scripts/verify-client-runtime.js --quick', {
+        cwd: REPO_ROOT,
+        stdio: 'pipe',
+        encoding: 'utf8',
+      });
+    } catch (e) {
+      const out = String(e.stderr || e.stdout || e.message || '');
+      if (out.includes('node_modules')) {
+        console.error('   Hint: run  cd client && npm ci  then  KC_FORCE_CLIENT_BUILD=1 ./deploy.sh');
+      }
+    }
+  }
+
   console.error('');
   console.error(`❌ ${FRONTEND_PM2_NAME} still not serving on port ${PORT} (nginx will show 502).`);
   console.error('   Run: pm2 logs kc-frontend --lines 100');
-  console.error('   Fix:  KC_FORCE_CLIENT_BUILD=1 ./deploy.sh');
+  console.error('   Fix:  bash scripts/rebuild-frontend.sh');
+  console.error('   Or:   KC_FORCE_CLIENT_BUILD=1 ./deploy.sh');
   process.exit(1);
 }
 

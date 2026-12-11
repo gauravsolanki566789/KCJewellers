@@ -2,6 +2,10 @@ ssh root@159.65.145.51
 cd /var/www/kcjewellers
 ./deploy.sh
 
+git fetch --all
+git pull origin master 
+./deploy.sh 
+
 To add a domain as reseller:
 sudo nano /etc/nginx/sites-available/kcjewellers
 

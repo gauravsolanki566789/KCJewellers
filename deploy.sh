@@ -57,9 +57,26 @@ if [ "${KC_FORCE_CLIENT_BUILD:-}" = "1" ] || [ "${KC_FORCE_CLIENT_BUILD:-}" = "t
   CLIENT_INSTALL=1
   CLIENT_CLEAN=1
 elif [ -z "$CHANGED" ]; then
+  BACKEND_TOUCHED=0
   if [ "$PREV_REF" = "$NEW_REF" ] && has_next_prod_build; then
     CLIENT_BUILD=0
-    echo "ℹ️  No new commits and client/.next/BUILD_ID exists — skipping client build (set KC_FORCE_CLIENT_BUILD=1 to rebuild)."
+    if command -v node >/dev/null 2>&1 && [ -f scripts/client-deploy-fingerprint.js ]; then
+      if ! node scripts/client-deploy-fingerprint.js match >/dev/null 2>&1; then
+        echo "ℹ️  client/package-lock or next.config changed since last production build — will rebuild client."
+        CLIENT_BUILD=1
+        CLIENT_INSTALL=1
+      fi
+    fi
+    if [ "$CLIENT_BUILD" = "0" ] && command -v node >/dev/null 2>&1 && [ -f scripts/verify-client-runtime.js ]; then
+      if ! node scripts/verify-client-runtime.js --quick >/dev/null 2>&1; then
+        echo "ℹ️  Client node_modules out of sync with package.json — will reinstall and rebuild."
+        CLIENT_BUILD=1
+        CLIENT_INSTALL=1
+      fi
+    fi
+    if [ "$CLIENT_BUILD" = "0" ]; then
+      echo "ℹ️  No new commits and production build is current — skipping client build (KC_FORCE_CLIENT_BUILD=1 to rebuild)."
+    fi
   else
     CLIENT_BUILD=1
     CLIENT_INSTALL=1
@@ -164,6 +181,8 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     exit 1
   fi
   cd ..
+  FP=$(node scripts/client-deploy-fingerprint.js print)
+  printf '%s\n' "$FP" > client/.next-staging/DEPLOY_FINGERPRINT
   node scripts/swap-client-next-build.js
   step_time
 else
@@ -184,7 +203,7 @@ echo "5/5: Restarting PM2…"
 pm2_restart_if_exists() {
   local name="$1"
   if pm2 describe "$name" >/dev/null 2>&1; then
-    pm2 restart "$name"
+    pm2 restart "$name" --update-env
     return 0
   fi
   return 1
@@ -217,10 +236,8 @@ if command -v pm2 >/dev/null 2>&1; then
     if [ "$restarted" = "0" ]; then
       pm2 restart all
     fi
-    # Backend restart can briefly drop nginx upstream; bounce Next if it is not answering.
-    if ! pm2 pid kc-frontend >/dev/null 2>&1 || [ "$(pm2 pid kc-frontend 2>/dev/null)" = "0" ]; then
-      pm2_start_if_stopped kc-frontend
-    fi
+  elif [ "$CLIENT_BUILD" = "0" ]; then
+    echo "   No backend/client code changes — PM2 left running (health check below)."
   fi
   # Backend-only deploy must not leave Next.js down (502 from nginx).
   pm2_start_if_stopped kc-frontend

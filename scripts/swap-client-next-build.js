@@ -46,6 +46,14 @@ function main() {
     rmrf(PREV);
 
     console.log('   ✓ Swapped .next-staging → .next');
+    try {
+        execSync('node scripts/client-deploy-fingerprint.js write', {
+            cwd: REPO,
+            stdio: 'ignore',
+        });
+    } catch {
+        /* non-fatal */
+    }
 }
 
 if (require.main === module) {
