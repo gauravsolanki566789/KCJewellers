@@ -27,8 +27,10 @@ fi
 
 export NODE_ENV=production
 export PORT="${PORT:-3001}"
-# Build uses KC_NEXT_DIST_DIR=.next-staging — must NOT leak into `next start` (looks for wrong folder → 502).
-unset KC_NEXT_DIST_DIR
+# Build-only vars — client/.env must never point `next start` at .next-staging (nginx 502).
+unset KC_NEXT_DIST_DIR KC_NEXT_BUILD_STAGING
+export KC_NEXT_DIST_DIR=
+export KC_NEXT_BUILD_STAGING=
 # Avoid Next binding to a hostname that is not a listen address on the VPS.
 unset HOSTNAME
 

@@ -12,7 +12,14 @@ fi
 
 echo "Stopping kc-frontend and clearing KC_NEXT_DIST_DIR from PM2 env…"
 pm2 delete kc-frontend 2>/dev/null || true
-unset KC_NEXT_DIST_DIR
+for f in client/.env client/.env.production client/.env.local; do
+  if [ -f "$f" ]; then
+    sed -i '/^KC_NEXT_DIST_DIR=/d' "$f" 2>/dev/null || true
+  fi
+done
+unset KC_NEXT_DIST_DIR KC_NEXT_BUILD_STAGING
+export KC_NEXT_DIST_DIR=
+export KC_NEXT_BUILD_STAGING=
 export KC_REPO_ROOT="$ROOT"
 pm2 start ecosystem.kcjewellers.config.cjs --only kc-frontend --update-env
 pm2 save 2>/dev/null || true

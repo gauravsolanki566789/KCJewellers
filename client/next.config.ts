@@ -47,8 +47,11 @@ function uploadsRemotePatterns(): NonNullable<NextConfig["images"]>["remotePatte
   return out;
 }
 
+/** Only during `deploy.sh` / rebuild (`KC_NEXT_BUILD_STAGING=1`). Never from client/.env at `next start`. */
 const stagingDist =
-  process.env.KC_NEXT_DIST_DIR && process.env.KC_NEXT_DIST_DIR.trim()
+  process.env.KC_NEXT_BUILD_STAGING === "1" &&
+  process.env.KC_NEXT_DIST_DIR &&
+  process.env.KC_NEXT_DIST_DIR.trim()
     ? process.env.KC_NEXT_DIST_DIR.trim()
     : undefined;
 

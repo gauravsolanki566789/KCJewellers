@@ -199,6 +199,7 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     echo "   Skipping npm install (client lockfile unchanged)."
   fi
   export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1536}"
+  export KC_NEXT_BUILD_STAGING=1
   export KC_NEXT_DIST_DIR=".next-staging"
   export NEXT_TELEMETRY_DISABLED=1
   mkdir -p .next-staging
@@ -216,7 +217,13 @@ if [ "$CLIENT_BUILD" = "1" ]; then
     exit 1
   fi
   cd ..
-  unset KC_NEXT_DIST_DIR
+  unset KC_NEXT_BUILD_STAGING KC_NEXT_DIST_DIR
+  for f in client/.env client/.env.production client/.env.local; do
+    if [ -f "$f" ] && grep -q '^KC_NEXT_DIST_DIR=' "$f" 2>/dev/null; then
+      echo "   Removing KC_NEXT_DIST_DIR from $f (must not affect next start)…"
+      sed -i '/^KC_NEXT_DIST_DIR=/d' "$f" || true
+    fi
+  done
   FP=$(node scripts/client-deploy-fingerprint.js print)
   printf '%s\n' "$FP" > client/.next-staging/DEPLOY_FINGERPRINT
   node scripts/swap-client-next-build.js
@@ -294,9 +301,14 @@ if command -v pm2 >/dev/null 2>&1; then
   pm2_start_if_stopped gaurav-app
   if command -v node >/dev/null 2>&1 && [ -f scripts/ensure-frontend-after-deploy.js ]; then
     if ! node scripts/ensure-frontend-after-deploy.js; then
-      if [ -f scripts/vps-fix-frontend-now.sh ]; then
-        echo "   Running vps-fix-frontend-now.sh (KC_NEXT_DIST_DIR / PM2 start script)…"
-        bash scripts/vps-fix-frontend-now.sh || true
+      echo "   Frontend probe failed — re-applying PM2 start script…"
+      bash scripts/pm2-apply-frontend.sh 2>/dev/null || true
+      sleep 12
+      if ! node scripts/ensure-frontend-after-deploy.js; then
+        if [ -f scripts/vps-fix-frontend-now.sh ]; then
+          echo "   Running vps-fix-frontend-now.sh (KC_NEXT_DIST_DIR / PM2 start script)…"
+          bash scripts/vps-fix-frontend-now.sh || true
+        fi
       fi
     fi
   fi

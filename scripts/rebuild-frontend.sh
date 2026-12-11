@@ -27,6 +27,7 @@ elif grep -q '"geist"' package.json 2>/dev/null && [ ! -d node_modules/geist ]; 
   npm ci --prefer-offline --no-audit --no-fund
 fi
 echo "🔨 npm run build → .next-staging (live site stays up until swap)…"
+export KC_NEXT_BUILD_STAGING=1
 export KC_NEXT_DIST_DIR=".next-staging"
 mkdir -p .next-staging
 date -Iseconds >.next-staging/BUILD_IN_PROGRESS
@@ -36,7 +37,12 @@ if ! npm run build; then
 fi
 rm -f .next-staging/BUILD_IN_PROGRESS
 cd "$ROOT"
-unset KC_NEXT_DIST_DIR
+unset KC_NEXT_BUILD_STAGING KC_NEXT_DIST_DIR
+for f in client/.env client/.env.production client/.env.local; do
+  if [ -f "$f" ]; then
+    sed -i '/^KC_NEXT_DIST_DIR=/d' "$f" 2>/dev/null || true
+  fi
+done
 
 if [ ! -f client/.next-staging/BUILD_ID ]; then
   echo "❌ Build finished but client/.next-staging/BUILD_ID missing — build failed."

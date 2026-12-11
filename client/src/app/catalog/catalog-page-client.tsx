@@ -2158,7 +2158,7 @@ export default function CatalogPageClient() {
                           } as Product
                         }
                         rates={rates}
-                        priority={i < 6}
+                        priority={i < 10}
                         imageFetchPriority={i < 8 ? "high" : "low"}
                         subcategorySlug={activeSku?.slug}
                         onBeforeNavigate={(barcode) => saveCatalogState(barcode)}
