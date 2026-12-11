@@ -143,6 +143,8 @@ export type OpenPdfViewerOptions = {
   brandLabel?: string
   /** Marlecha tax invoice: preview copy selector; download/print/share use the active copy only. */
   invoiceCopy?: InvoiceCopyViewerControl
+  /** Route Print to Hardware Epson billing vs sheet (A4/L3250). */
+  printPrinterTarget?: import('@/lib/erp-billing-print').ErpPdfPrintTarget
 }
 
 export type PdfShareSheetPayload = {
@@ -203,6 +205,8 @@ export async function openPdfBlobInViewer(blob: Blob, opts?: OpenPdfViewerOption
     customerMobile: opts?.customerMobile ?? null,
     brandLabel: opts?.brandLabel,
     invoiceCopy: opts?.invoiceCopy,
+    printPrinterTarget:
+      opts?.printPrinterTarget ?? (opts?.invoiceCopy ? 'sheet' : 'billing'),
   })
 }
 

@@ -531,6 +531,8 @@ function trimCatalogKey(v, max = 255) {
 }
 
 const STOCK_BARCODE_PREFIX_SOURCES = new Set(['product_name', 'sku', 'style_code', 'none']);
+/** Long Excel/vendor codes get a short internal barcode; scan either code resolves to the piece. */
+const STOCK_BARCODE_MAX_TAG_LEN = 14;
 
 function normalizeItemCodeBase(itemCode, productName) {
     const raw = String(productName || itemCode || 'ITEM')
@@ -643,6 +645,96 @@ function maxSeqFromBarcodes(barcodes, { prefixSource, base, digitCount }) {
         if (Number.isFinite(n)) max = Math.max(max, n);
     }
     return max;
+}
+
+async function registerBarcodeAliases(query, resellerUserId, pieceId, aliases) {
+    const list = [...new Set((aliases || []).map((a) => String(a || '').trim()).filter(Boolean))];
+    for (const alias of list) {
+        const a = alias.slice(0, 128);
+        await query(
+            `INSERT INTO reseller_erp_stock_barcode_aliases (reseller_user_id, piece_id, alias)
+             SELECT $1, $2, $3
+             WHERE NOT EXISTS (
+               SELECT 1 FROM reseller_erp_stock_barcode_aliases
+               WHERE reseller_user_id = $1 AND lower(trim(alias)) = lower(trim($3))
+             )`,
+            [resellerUserId, pieceId, a],
+        ).catch(() => {});
+    }
+}
+
+async function findPieceIdByBarcodeAlias(query, resellerUserId, scanned) {
+    const code = String(scanned || '').trim();
+    if (!code) return null;
+    const rows = await query(
+        `SELECT piece_id FROM reseller_erp_stock_barcode_aliases
+         WHERE reseller_user_id = $1 AND lower(trim(alias)) = lower(trim($2))
+         LIMIT 1`,
+        [resellerUserId, code],
+    );
+    return rows[0]?.piece_id ?? null;
+}
+
+function pendingAliasesFromPiece(p) {
+    if (Array.isArray(p._pendingBarcodeAliases) && p._pendingBarcodeAliases.length) {
+        return p._pendingBarcodeAliases;
+    }
+    const pj = p.payload_json && typeof p.payload_json === 'object' ? p.payload_json : {};
+    const fromPayload = [];
+    if (pj.excel_barcode) fromPayload.push(String(pj.excel_barcode).trim());
+    if (Array.isArray(pj.barcode_aliases)) {
+        for (const a of pj.barcode_aliases) {
+            const s = String(a || '').trim();
+            if (s) fromPayload.push(s);
+        }
+    }
+    return [...new Set(fromPayload.filter(Boolean))];
+}
+
+/**
+ * Assign in_stock barcode: short codes kept; long Excel codes -> next 00001-style + alias link.
+ */
+async function assignIncomingStockBarcode(p, barcodeSettings, usedInBatch, query, resellerUserId, runningTagSet) {
+    const raw = p.barcode ? String(p.barcode).trim() : '';
+    if (!raw) {
+        p.barcode = await generateUniqueStockBarcode(
+            query,
+            resellerUserId,
+            p,
+            usedInBatch,
+            barcodeSettings,
+        );
+        usedInBatch.add(String(p.barcode).trim());
+        p._pendingBarcodeAliases = [];
+        return;
+    }
+    if (runningTagSet.has(raw.toLowerCase())) {
+        p.payload_json = {
+            ...(p.payload_json && typeof p.payload_json === 'object' ? p.payload_json : {}),
+            running_tag_barcode: raw,
+        };
+        p.barcode = runningTagIntakeBarcode(raw, p.avg_weight);
+        usedInBatch.add(p.barcode);
+        p._pendingBarcodeAliases = [];
+        return;
+    }
+    if (raw.length <= STOCK_BARCODE_MAX_TAG_LEN) {
+        p._pendingBarcodeAliases = [];
+        return;
+    }
+    const external = raw;
+    const existingAlias = await findPieceIdByBarcodeAlias(query, resellerUserId, external);
+    if (existingAlias) {
+        throw new Error(`External barcode already linked: ${external}`);
+    }
+    p.barcode = await generateUniqueStockBarcode(query, resellerUserId, p, usedInBatch, barcodeSettings);
+    usedInBatch.add(String(p.barcode).trim());
+    p.payload_json = {
+        ...(p.payload_json && typeof p.payload_json === 'object' ? p.payload_json : {}),
+        excel_barcode: external,
+        barcode_aliases: [external],
+    };
+    p._pendingBarcodeAliases = [external];
 }
 
 async function generateUniqueStockBarcode(query, resellerUserId, piece, usedInBatch, barcodeSettings) {
@@ -1048,6 +1140,18 @@ async function ensureStockPiecesSchema(pool) {
             ON reseller_erp_stock_import_batches (stock_batch_id, created_at DESC);
         ALTER TABLE reseller_erp_stock_pieces
             ADD COLUMN IF NOT EXISTS import_batch_id UUID REFERENCES reseller_erp_stock_import_batches(id) ON DELETE SET NULL;
+
+        CREATE TABLE IF NOT EXISTS reseller_erp_stock_barcode_aliases (
+            id SERIAL PRIMARY KEY,
+            reseller_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            piece_id INTEGER NOT NULL REFERENCES reseller_erp_stock_pieces(id) ON DELETE CASCADE,
+            alias VARCHAR(128) NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_reseller_erp_stock_barcode_aliases_uq
+            ON reseller_erp_stock_barcode_aliases (reseller_user_id, lower(trim(alias)));
+        CREATE INDEX IF NOT EXISTS idx_reseller_erp_stock_barcode_aliases_piece
+            ON reseller_erp_stock_barcode_aliases (piece_id);
     `);
     await pool.query(`
         UPDATE reseller_erp_stock_pieces
@@ -1875,12 +1979,21 @@ async function lookupStockPiece(query, resellerUserId, code, opts = {}) {
     await healLanePiecesToInStock(query, resellerUserId);
     const trimmed = String(code || '').trim();
     if (!trimmed) return null;
-    const rows = await query(
+    let rows = await query(
         `SELECT * FROM reseller_erp_stock_pieces
          WHERE reseller_user_id = $1 AND lower(trim(barcode)) = lower(trim($2))
          LIMIT 1`,
         [resellerUserId, trimmed],
     );
+    if (!rows.length) {
+        const pieceId = await findPieceIdByBarcodeAlias(query, resellerUserId, trimmed);
+        if (pieceId) {
+            rows = await query(`SELECT * FROM reseller_erp_stock_pieces WHERE id = $1 AND reseller_user_id = $2`, [
+                pieceId,
+                resellerUserId,
+            ]);
+        }
+    }
     if (!rows.length) return null;
     const p = mapPiece(rows[0]);
     if (!opts.includeHiddenSold && (p.status === 'lane' || p.status === 'shadow_sold')) {
@@ -2334,12 +2447,16 @@ function registerStockPieceRoutes(app, deps) {
                     }
                 }
                 await applyDesignMasterToPiece(query, req.user.id, p);
-                if (p.barcode) {
-                    const bc = String(p.barcode).trim();
-                    const isRt = runningTagSet.has(bc.toLowerCase());
-                    const dedupeKey = isRt ? runningTagDedupeKey(bc, p.avg_weight) : bc;
+                const excelBcBefore = p.barcode ? String(p.barcode).trim() : '';
+                if (excelBcBefore) {
+                    const isRt = runningTagSet.has(excelBcBefore.toLowerCase());
+                    const dedupeKey = isRt
+                        ? runningTagDedupeKey(excelBcBefore, p.avg_weight)
+                        : excelBcBefore.length > STOCK_BARCODE_MAX_TAG_LEN
+                          ? excelBcBefore.toLowerCase()
+                          : excelBcBefore;
                     if (usedBarcodes.has(dedupeKey)) {
-                        duplicateInFile.push(isRt ? `${bc} @ ${roundGm(p.avg_weight)}g` : bc);
+                        duplicateInFile.push(isRt ? `${excelBcBefore} @ ${roundGm(p.avg_weight)}g` : excelBcBefore);
                         continue;
                     }
                     usedBarcodes.add(dedupeKey);
@@ -2348,24 +2465,15 @@ function registerStockPieceRoutes(app, deps) {
                 delete p.metal_cost_pct;
                 delete p.mc_cost;
                 delete p.wastage_cost_pct;
-                if (!p.barcode) {
-                    p.barcode = await generateUniqueStockBarcode(
-                        query,
-                        req.user.id,
-                        p,
-                        usedBarcodes,
-                        barcodeSettings,
-                    );
-                    usedBarcodes.add(String(p.barcode).trim());
-                } else if (runningTagSet.has(String(p.barcode).trim().toLowerCase())) {
-                    const rt = String(p.barcode).trim();
-                    p.payload_json = {
-                        ...(p.payload_json && typeof p.payload_json === 'object' ? p.payload_json : {}),
-                        running_tag_barcode: rt,
-                    };
-                    p.barcode = runningTagIntakeBarcode(rt, p.avg_weight);
-                    usedBarcodes.add(p.barcode);
-                }
+                await assignIncomingStockBarcode(
+                    p,
+                    barcodeSettings,
+                    usedBarcodes,
+                    query,
+                    req.user.id,
+                    runningTagSet,
+                );
+                if (p.barcode) usedBarcodes.add(String(p.barcode).trim());
                 pieces.push(p);
             }
             if (!pieces.length) {
@@ -2701,6 +2809,12 @@ function registerStockPieceRoutes(app, deps) {
                     inserted++;
                     addedWeightGm += Number(p.avg_weight) || 0;
                     if (ins[0]) {
+                        await registerBarcodeAliases(
+                            query,
+                            req.user.id,
+                            ins[0].id,
+                            pendingAliasesFromPiece(p),
+                        );
                         insertedPieces.push({
                             id: ins[0].id,
                             barcode: ins[0].barcode,
@@ -3529,6 +3643,15 @@ function registerStockPieceRoutes(app, deps) {
                  LIMIT 1`,
                 [req.user.id, q],
             );
+            if (!rows.length) {
+                const pieceId = await findPieceIdByBarcodeAlias(query, req.user.id, q);
+                if (pieceId) {
+                    rows = await query(
+                        `SELECT * FROM reseller_erp_stock_pieces WHERE id = $1 AND reseller_user_id = $2`,
+                        [pieceId, req.user.id],
+                    );
+                }
+            }
             if (rows.length) {
                 return res.json({
                     found: true,
@@ -3980,4 +4103,7 @@ module.exports = {
     isQtyTrackedFixedPricePiece,
     healRunningTagIntakeShadowSold,
     healOrphanSoldPiecesInBatch,
+    generateUniqueStockBarcode,
+    loadStockBarcodeSettings,
+    registerBarcodeAliases,
 };

@@ -4,6 +4,11 @@
 
 const { randomUUID } = require('crypto');
 const poshRfid = require('./poshRfid');
+const {
+    lookupStockPiece,
+    generateUniqueStockBarcode,
+    loadStockBarcodeSettings,
+} = require('./resellerErpStockPieces');
 
 function round3(n) {
     const x = Number(n);
@@ -188,19 +193,25 @@ function mapPieceRow(row) {
     };
 }
 
+async function allocateSequentialStockBarcodes(queryFn, resellerUserId, count) {
+    const settings = await loadStockBarcodeSettings(queryFn, resellerUserId);
+    const used = new Set();
+    const out = [];
+    for (let i = 0; i < count; i += 1) {
+        const bc = await generateUniqueStockBarcode(queryFn, resellerUserId, {}, used, settings);
+        used.add(bc);
+        out.push(bc);
+    }
+    return out;
+}
+
 async function getActivePiece(query, resellerUserId, barcode) {
-    const code = String(barcode || '').trim();
-    if (!code) return null;
-    const rows = await query(
-        `SELECT * FROM reseller_erp_stock_pieces
-         WHERE reseller_user_id = $1 AND lower(trim(barcode)) = lower(trim($2))
-         LIMIT 1`,
-        [resellerUserId, code],
-    );
-    if (!rows.length) return null;
-    const p = rows[0];
-    if (p.status !== 'in_stock') return { piece: mapPieceRow(p), error: `Tag is ${p.status}, not available for split/merge` };
-    return { piece: mapPieceRow(p) };
+    const hit = await lookupStockPiece(query, resellerUserId, barcode, {});
+    if (!hit?.piece) return null;
+    if (hit.piece.status !== 'in_stock') {
+        return { piece: hit.piece, error: `Tag is ${hit.piece.status}, not available for split/merge` };
+    }
+    return { piece: hit.piece };
 }
 
 function registerTagOpsRoutes(app, deps) {
@@ -243,7 +254,7 @@ function registerTagOpsRoutes(app, deps) {
             const sourceBarcode = String(req.body.source_barcode || '').trim();
             const splits = Array.isArray(req.body.splits) ? req.body.splits : [];
             const notes = String(req.body.notes || '').trim().slice(0, 500);
-            const useSuffix = req.body.use_suffix !== false;
+            const useSuffix = req.body.use_suffix === true;
             if (!sourceBarcode) return res.status(400).json({ error: 'source_barcode required' });
             if (splits.length < 1) return res.status(400).json({ error: 'At least one split chunk required' });
 
@@ -332,7 +343,10 @@ function registerTagOpsRoutes(app, deps) {
                       : null;
             const isPartial = remainPcs > 0;
 
-            if (useSuffix && normalizedSplits.length >= 1) {
+            if (normalizedSplits.length >= 1) {
+                const allocateSplitBarcodes = useSuffix
+                    ? (n) => allocateNumericSuffixBarcodes(queryFn, req.user.id, source.barcode, n)
+                    : (n) => allocateSequentialStockBarcodes(queryFn, req.user.id, n);
                 const insertSplitRow = async (s, newBc, splitIndex) => {
                     const pieceName =
                         s.product_name ||
@@ -400,12 +414,7 @@ function registerTagOpsRoutes(app, deps) {
                 };
 
                 if (isPartial && !isComponentSplit) {
-                    const suffixBarcodes = await allocateNumericSuffixBarcodes(
-                        queryFn,
-                        req.user.id,
-                        source.barcode,
-                        normalizedSplits.length,
-                    );
+                    const suffixBarcodes = await allocateSplitBarcodes(normalizedSplits.length);
                     for (let i = 0; i < normalizedSplits.length; i += 1) {
                         await insertSplitRow(normalizedSplits[i], suffixBarcodes[i], i + 1);
                     }
@@ -469,99 +478,10 @@ function registerTagOpsRoutes(app, deps) {
                         rfid_tag: first.rfid_tag || source.rfid_tag,
                     });
 
-                    const suffixBarcodes = await allocateNumericSuffixBarcodes(
-                        queryFn,
-                        req.user.id,
-                        source.barcode,
-                        rest.length,
-                    );
+                    const suffixBarcodes = await allocateSplitBarcodes(rest.length);
                     for (let i = 0; i < rest.length; i += 1) {
                         await insertSplitRow(rest[i], suffixBarcodes[i], i + 2);
                     }
-                }
-            } else {
-                const newBarcodes = await allocateBarcodes(
-                    queryFn,
-                    req.user.id,
-                    source.item_code,
-                    source.barcode,
-                    normalizedSplits.length,
-                );
-
-                for (let i = 0; i < normalizedSplits.length; i += 1) {
-                    const s = normalizedSplits[i];
-                    const newBc = newBarcodes[i];
-                    const grossShare =
-                        sourceGross != null && sourceWt > 0
-                            ? round3((sourceGross * s.weight) / sourceWt)
-                            : null;
-                    const ins = await client.query(
-                        `INSERT INTO reseller_erp_stock_pieces (
-                            reseller_user_id, batch_id, barcode, sku, style_code, product_name, size,
-                            avg_weight, gross_weight, purity, wastage_pct, mc_rate, mc_type, pcs,
-                            box_charges, stone_charges, metal_type, item_code, image_url,
-                            attr_color, attr_stone, fixed_price, bags, bag_wt, split_from_barcode, status, payload_json
-                         ) VALUES (
-                            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,'in_stock',$26::jsonb
-                         ) RETURNING *`,
-                        [
-                            req.user.id,
-                            source.batch_id,
-                            newBc,
-                            source.sku,
-                            source.style_code,
-                            s.product_name ||
-                                appendPartLabel(source.product_name, s.part_label) ||
-                                source.product_name,
-                            source.size,
-                            s.weight,
-                            grossShare,
-                            source.purity,
-                            source.wastage_pct,
-                            source.mc_rate,
-                            source.mc_type,
-                            s.pcs,
-                            source.box_charges,
-                            source.stone_charges,
-                            source.metal_type,
-                            source.item_code,
-                            source.image_url,
-                            source.attr_color,
-                            source.attr_stone,
-                            source.fixed_price,
-                            s.bags || source.bags,
-                            s.bag_wt != null ? s.bag_wt : source.bag_wt,
-                            source.barcode,
-                            JSON.stringify({ split_from: source.barcode, split_index: i + 1 }),
-                        ],
-                    );
-                    created.push(mapPieceRow(ins.rows[0]));
-                }
-
-                const remainPcs = sourcePcs - totalSplitPcs;
-                const remainWt = round3(Math.max(0, sourceWt - totalSplitWt));
-                const remainGross =
-                    sourceGross != null && sourceWt > 0
-                        ? round3(Math.max(0, sourceGross - (sourceGross * totalSplitWt) / sourceWt))
-                        : sourceGross != null
-                          ? round3(Math.max(0, sourceGross - totalSplitWt))
-                          : null;
-
-                if (remainPcs > 0) {
-                    await client.query(
-                        `UPDATE reseller_erp_stock_pieces SET
-                            pcs = $1, avg_weight = $2, gross_weight = $3, updated_at = NOW(), status = 'in_stock'
-                         WHERE id = $4`,
-                        [remainPcs, remainWt, remainGross, source.id],
-                    );
-                    remainderOnSource = { pcs: remainPcs, weight: remainWt, gross_weight: remainGross };
-                } else {
-                    await client.query(
-                        `UPDATE reseller_erp_stock_pieces SET
-                            status = 'split', merged_into_barcode = NULL, updated_at = NOW()
-                         WHERE id = $1`,
-                        [source.id],
-                    );
                 }
             }
 

@@ -314,7 +314,7 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
       }>('/api/reseller/erp/tags/split', {
         source_barcode: source.barcode,
         splits,
-        use_suffix: true,
+        use_suffix: false,
       })
       const newCodes = (res.data.pieces || []).map((p) => p.barcode)
       const allPieces = [

@@ -163,6 +163,12 @@ function Invoke-PdfPrint([string]$PrinterName, [string]$PdfBase64, [string]$Pape
     if (-not (Test-Path -LiteralPath $PdfPrintPs1)) {
         throw 'windows-pdf-print.ps1 missing. Recopy the full erp-print-service folder and restart START-KC-Label-Print.bat.'
     }
+    $ensureSumatra = Join-Path $ScriptDir 'ensure-sumatra.ps1'
+    if (Test-Path -LiteralPath $ensureSumatra) {
+        try {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ensureSumatra 2>$null
+        } catch { }
+    }
     $resolved = Resolve-EpsonInkjetPrinterName $PrinterName
     $names = Get-InstalledPrinterNames
     $suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
