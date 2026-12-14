@@ -146,6 +146,8 @@ function mapOfficialBillRow(row) {
         item_count: lines.length,
         lines,
         session,
+        staff_name: row.created_by_name || null,
+        created_by_name: row.created_by_name || null,
         created_at: row.created_at,
     };
 }
@@ -164,6 +166,8 @@ function mapShadowBillRow(row) {
         total_inr: Number(row.total_inr) || 0,
         item_count: lines.length,
         lines,
+        staff_name: row.created_by_name || null,
+        created_by_name: row.created_by_name || null,
         created_at: row.created_at,
     };
 }

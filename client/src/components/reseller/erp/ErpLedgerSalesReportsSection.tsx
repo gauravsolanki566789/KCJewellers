@@ -50,17 +50,18 @@ function SalesBillsTable({
   showGstColumns: boolean
   gstTotals?: GstSalesRegisterGstTotals
 }) {
-  const colSpan = showGstColumns ? 10 : 5
+  const colSpan = showGstColumns ? 11 : 6
   return (
     <div className="overflow-x-auto rounded-xl bg-white">
       <table
-        className={`min-w-full border-collapse text-left text-xs ${tableBorder} ${showGstColumns ? 'min-w-[920px]' : ''}`}
+        className={`min-w-full border-collapse text-left text-xs ${tableBorder} ${showGstColumns ? 'min-w-[1000px]' : 'min-w-[640px]'}`}
       >
         <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase text-[var(--color-jewelry-black,#1a1814)]/55">
           <tr>
             <th className={cellBorder}>Bill no</th>
             <th className={cellBorder}>Date</th>
             <th className={cellBorder}>Customer</th>
+            <th className={cellBorder}>Staff</th>
             <th className={`${cellBorder} text-right`}>Items</th>
             {showGstColumns ? (
               <>
@@ -90,6 +91,11 @@ function SalesBillsTable({
                 <td className={`${cellBorder} font-semibold text-emerald-800`}>{b.bill_number}</td>
                 <td className={cellBorder}>{formatErpDateDdMmYyyy(b.bill_date)}</td>
                 <td className={`${cellBorder} break-words`}>{b.customer_name || '—'}</td>
+                <td className={`${cellBorder} break-words`}>
+                  {(b as { staff_name?: string | null }).staff_name ||
+                    (b as { created_by_name?: string | null }).created_by_name ||
+                    '—'}
+                </td>
                 <td className={`${cellBorder} text-right tabular-nums`}>{b.item_count}</td>
                 {showGstColumns ? (
                   <>
@@ -110,7 +116,7 @@ function SalesBillsTable({
           )}
           {showGstColumns && bills.length > 0 && gstTotals ? (
             <tr className="bg-[var(--color-slate-900,#f7f4ef)] font-bold text-[var(--color-jewelry-black,#1a1814)]">
-              <td className={cellBorder} colSpan={4}>
+              <td className={cellBorder} colSpan={5}>
                 Totals
               </td>
               <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.taxable_inr)}</td>

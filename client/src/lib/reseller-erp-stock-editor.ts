@@ -288,13 +288,37 @@ export function shouldRecalcBagWt(field: StockEditableField): boolean {
   return BAG_WT_TRIGGER_FIELDS.includes(field)
 }
 
+function excelRowHasStockData(row: Record<string, unknown>): boolean {
+  const val = (...keys: string[]) => {
+    for (const k of keys) {
+      const v = row[k]
+      if (v == null) continue
+      const s = String(v).trim()
+      if (s && s.toLowerCase() !== 'null' && s.toLowerCase() !== 'undefined') return s
+    }
+    return ''
+  }
+  const sku = val('SKU', 'sku', 'Sku')
+  const barcode = val('Barcode', 'barcode', 'BARCODE')
+  const name = val('ProductName', 'product_name', 'ItemName', 'item_name', 'Name')
+  const itemCode = val('ItemCode', 'item_code')
+  const wtRaw = val('AvgWeight', 'avg_weight', 'Gross', 'gross_weight', 'Weight', 'NetWt', 'net_wt')
+  const wt = Number(String(wtRaw).replace(/,/g, ''))
+  if (sku || barcode || name || itemCode) return true
+  return Number.isFinite(wt) && wt > 0
+}
+
 /** Parse uploaded workbook first sheet to row objects keyed by header. */
 export function parseStockExcelRows(buffer: ArrayBuffer): Record<string, unknown>[] {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const XLSX = require('xlsx') as typeof import('xlsx')
   const wb = XLSX.read(buffer, { type: 'array' })
   const sheet = wb.Sheets[wb.SheetNames[0]]
-  return XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: null })
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+    defval: null,
+    blankrows: false,
+  })
+  return rows.filter(excelRowHasStockData)
 }
 
 /** Download current batch pieces as Excel (same column layout as upload). */

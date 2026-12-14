@@ -8,7 +8,7 @@ import type { WholesaleUserFields } from '@/lib/customer-tier'
 import { ErpDateInput } from '@/components/reseller/erp/ErpDateInput'
 import { erpBtnPrimary, erpCardCls, erpErr, erpInputCls, type ErpCustomer } from '@/components/reseller/erp/erp-ui'
 import { formatErpInr } from '@/lib/reseller-erp-modules'
-import { formatErpDateDdMmYyyy } from '@/lib/erp-date-format'
+import { formatErpDateDdMmYyyy, formatErpDateTime } from '@/lib/erp-date-format'
 import { appAlert, appConfirm, appPrompt } from '@/lib/app-notice'
 import { downloadCustomerAccountPdf } from '@/lib/erp-ledger-statement-pdf'
 import { formatLedgerTransactionKind } from '@/lib/erp-ledger-labels'
@@ -44,6 +44,8 @@ export type CustomerAccountTx = {
   metal_ledger_mode?: boolean
   virtual_metal_inr?: boolean
   virtual_metal_show_inr_credit?: boolean
+  staff_name?: string | null
+  created_at?: string | null
 }
 
 export type CustomerAccountData = {
@@ -595,6 +597,7 @@ export function ErpCustomerAccountPanel({
                   {metalView ? <th className="px-2.5 py-2.5 sm:px-3">Metal type</th> : null}
                   <th className="px-2.5 py-2.5 sm:px-3">Bill / ref</th>
                   <th className="px-2.5 py-2.5 sm:px-3">Description</th>
+                  <th className="px-2.5 py-2.5 sm:px-3">Staff</th>
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Weight</th>
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Debit</th>
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Credit</th>
@@ -622,6 +625,16 @@ export function ErpCustomerAccountPanel({
                     <td className="px-2.5 py-2.5 font-mono sm:px-3">{t.ref || '—'}</td>
                     <td className="max-w-[10rem] truncate px-2.5 py-2.5 sm:px-3" title={t.description}>
                       {t.description}
+                    </td>
+                    <td
+                      className="max-w-[7rem] truncate px-2.5 py-2.5 sm:px-3"
+                      title={
+                        [t.staff_name, t.created_at ? formatErpDateTime(t.created_at) : '']
+                          .filter(Boolean)
+                          .join(' · ') || undefined
+                      }
+                    >
+                      {t.staff_name || '—'}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                       {t.weight_gm && t.weight_gm > 0 ? `${t.weight_gm.toFixed(3)} g` : '—'}

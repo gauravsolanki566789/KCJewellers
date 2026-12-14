@@ -352,6 +352,12 @@ function registerTagOpsRoutes(app, deps) {
                     : sourceGross != null
                       ? round3(Math.max(0, sourceGross - totalSplitWt))
                       : null;
+            // Leftover grams with no leftover pcs must land on a chunk (not silently dropped).
+            if (!isComponentSplit && remainPcs <= 0 && remainWt > 0.05) {
+                const last = normalizedSplits[normalizedSplits.length - 1];
+                last.weight = round3(last.weight + remainWt);
+                totalSplitWt = round3(totalSplitWt + remainWt);
+            }
             const isPartial = remainPcs > 0;
 
             if (normalizedSplits.length >= 1) {
@@ -361,6 +367,14 @@ function registerTagOpsRoutes(app, deps) {
                 const linkVendorAlias = async (pieceId, alias) => {
                     if (!alias || systemBarcode) return;
                     await registerBarcodeAliases(queryFn, req.user.id, pieceId, [alias]).catch(() => {});
+                };
+                const markSystemBarcode = async (pieceId) => {
+                    await client.query(
+                        `UPDATE reseller_erp_stock_pieces SET
+                            payload_json = COALESCE(payload_json, '{}'::jsonb) || '{"kc_system_barcode":true}'::jsonb
+                         WHERE id = $1`,
+                        [pieceId],
+                    );
                 };
                 const insertSplitRow = async (s, newBc, splitIndex) => {
                     const pieceName =
@@ -408,9 +422,9 @@ function registerTagOpsRoutes(app, deps) {
                             s.bags || source.bags,
                             s.bag_wt != null ? s.bag_wt : source.bag_wt,
                             s.rfid_tag,
-                            source.barcode,
+                            vendorPrimaryBarcode,
                             JSON.stringify({
-                                split_from: source.barcode,
+                                split_from: vendorPrimaryBarcode,
                                 split_index: splitIndex,
                                 part_label: s.part_label,
                                 kc_system_barcode: true,
@@ -429,93 +443,135 @@ function registerTagOpsRoutes(app, deps) {
                     return mapped;
                 };
 
-                if (isPartial && !isComponentSplit) {
+                /**
+                 * Vendor / non-system barcodes (CCP26-…): never leave the "kept" remainder on the
+                 * vendor code. Move remainder onto the first new shop barcode (00001), put split
+                 * chunks on 00002…, and keep the vendor code as an alias for scan lookup.
+                 * System barcodes (00001 style): keep the original on remainder / first piece.
+                 */
+                if (!systemBarcode && !isComponentSplit) {
+                    if (isPartial) {
+                        const allBarcodes = await allocateSequentialStockBarcodes(
+                            queryFn,
+                            req.user.id,
+                            normalizedSplits.length + 1,
+                        );
+                        const keepBc = allBarcodes[0];
+                        const upd = await client.query(
+                            `UPDATE reseller_erp_stock_pieces SET
+                                barcode = $1,
+                                pcs = $2, avg_weight = $3, gross_weight = $4,
+                                split_from_barcode = COALESCE(split_from_barcode, $5),
+                                chain_wt_only = NULL, pendant_wt_only = NULL, earring_wt_only = NULL,
+                                updated_at = NOW(), status = 'in_stock'
+                             WHERE id = $6 AND reseller_user_id = $7
+                             RETURNING *`,
+                            [
+                                keepBc,
+                                remainPcs,
+                                remainWt,
+                                remainGross,
+                                vendorPrimaryBarcode,
+                                source.id,
+                                req.user.id,
+                            ],
+                        );
+                        if (!upd.rows.length) {
+                            await client.query('ROLLBACK');
+                            return res.status(409).json({ error: 'Failed to update source tag after split' });
+                        }
+                        await linkVendorAlias(source.id, vendorPrimaryBarcode);
+                        await markSystemBarcode(source.id);
+                        updatedSource = mapPieceRow(upd.rows[0]);
+                        remainderOnSource = {
+                            pcs: remainPcs,
+                            weight: remainWt,
+                            gross_weight: remainGross,
+                            barcode: keepBc,
+                            vendor_barcode: vendorPrimaryBarcode,
+                        };
+                        for (let i = 0; i < normalizedSplits.length; i += 1) {
+                            await insertSplitRow(normalizedSplits[i], allBarcodes[i + 1], i + 1);
+                        }
+                    } else {
+                        const allBarcodes = await allocateSequentialStockBarcodes(
+                            queryFn,
+                            req.user.id,
+                            normalizedSplits.length,
+                        );
+                        const first = normalizedSplits[0];
+                        const firstName =
+                            first.product_name ||
+                            appendPartLabel(source.product_name, first.part_label) ||
+                            source.product_name;
+                        const firstGross =
+                            sourceGross != null && sourceWt > 0
+                                ? round3((sourceGross * first.weight) / sourceWt)
+                                : first.weight;
+                        const firstBc = allBarcodes[0];
+
+                        const upd = await client.query(
+                            `UPDATE reseller_erp_stock_pieces SET
+                                barcode = $1,
+                                pcs = $2, avg_weight = $3, gross_weight = $4, product_name = $5,
+                                bags = COALESCE($6, bags), bag_wt = COALESCE($7, bag_wt),
+                                rfid_tag = COALESCE($8, rfid_tag),
+                                split_from_barcode = COALESCE(split_from_barcode, $9),
+                                chain_wt_only = NULL, pendant_wt_only = NULL, earring_wt_only = NULL,
+                                updated_at = NOW(), status = 'in_stock'
+                             WHERE id = $10 AND reseller_user_id = $11
+                             RETURNING *`,
+                            [
+                                firstBc,
+                                first.pcs,
+                                first.weight,
+                                firstGross,
+                                firstName,
+                                first.bags,
+                                first.bag_wt,
+                                first.rfid_tag,
+                                vendorPrimaryBarcode,
+                                source.id,
+                                req.user.id,
+                            ],
+                        );
+                        if (!upd.rows.length) {
+                            await client.query('ROLLBACK');
+                            return res.status(409).json({ error: 'Failed to update source tag after split' });
+                        }
+                        await linkVendorAlias(source.id, vendorPrimaryBarcode);
+                        await markSystemBarcode(source.id);
+                        updatedSource = mapPieceRow(upd.rows[0]);
+
+                        for (let i = 1; i < normalizedSplits.length; i += 1) {
+                            await insertSplitRow(normalizedSplits[i], allBarcodes[i], i + 1);
+                        }
+                    }
+                } else if (isPartial && !isComponentSplit) {
                     const suffixBarcodes = await allocateSplitBarcodes(normalizedSplits.length);
                     for (let i = 0; i < normalizedSplits.length; i += 1) {
                         await insertSplitRow(normalizedSplits[i], suffixBarcodes[i], i + 1);
                     }
-                    await client.query(
+                    const upd = await client.query(
                         `UPDATE reseller_erp_stock_pieces SET
                             pcs = $1, avg_weight = $2, gross_weight = $3,
                             chain_wt_only = NULL, pendant_wt_only = NULL, earring_wt_only = NULL,
                             updated_at = NOW(), status = 'in_stock'
-                         WHERE id = $4`,
-                        [remainPcs, remainWt, remainGross, source.id],
+                         WHERE id = $4 AND reseller_user_id = $5
+                         RETURNING *`,
+                        [remainPcs, remainWt, remainGross, source.id, req.user.id],
                     );
-                    updatedSource = mapPieceRow({
-                        ...source,
-                        pcs: remainPcs,
-                        avg_weight: remainWt,
-                        gross_weight: remainGross,
-                        chain_wt_only: null,
-                        pendant_wt_only: null,
-                        earring_wt_only: null,
-                    });
-                    remainderOnSource = { pcs: remainPcs, weight: remainWt, gross_weight: remainGross };
-                } else if (!systemBarcode && !isComponentSplit) {
-                    const allBarcodes = await allocateSequentialStockBarcodes(
-                        queryFn,
-                        req.user.id,
-                        normalizedSplits.length,
-                    );
-                    const first = normalizedSplits[0];
-                    const firstName =
-                        first.product_name ||
-                        appendPartLabel(source.product_name, first.part_label) ||
-                        source.product_name;
-                    const firstGross =
-                        sourceGross != null && sourceWt > 0
-                            ? round3((sourceGross * first.weight) / sourceWt)
-                            : first.weight;
-                    const firstBc = allBarcodes[0];
-
-                    await client.query(
-                        `UPDATE reseller_erp_stock_pieces SET
-                            barcode = $1,
-                            pcs = $2, avg_weight = $3, gross_weight = $4, product_name = $5,
-                            bags = COALESCE($6, bags), bag_wt = COALESCE($7, bag_wt),
-                            rfid_tag = COALESCE($8, rfid_tag),
-                            split_from_barcode = COALESCE(split_from_barcode, $9),
-                            chain_wt_only = NULL, pendant_wt_only = NULL, earring_wt_only = NULL,
-                            updated_at = NOW(), status = 'in_stock'
-                         WHERE id = $10`,
-                        [
-                            firstBc,
-                            first.pcs,
-                            first.weight,
-                            firstGross,
-                            firstName,
-                            first.bags,
-                            first.bag_wt,
-                            first.rfid_tag,
-                            vendorPrimaryBarcode,
-                            source.id,
-                        ],
-                    );
-                    await linkVendorAlias(source.id, vendorPrimaryBarcode);
-                    await client.query(
-                        `UPDATE reseller_erp_stock_pieces SET
-                            payload_json = COALESCE(payload_json, '{}'::jsonb) || '{"kc_system_barcode":true}'::jsonb
-                         WHERE id = $1`,
-                        [source.id],
-                    );
-
-                    updatedSource = mapPieceRow({
-                        ...source,
-                        barcode: firstBc,
-                        pcs: first.pcs,
-                        avg_weight: first.weight,
-                        gross_weight: firstGross,
-                        product_name: firstName,
-                        bags: first.bags || source.bags,
-                        bag_wt: first.bag_wt != null ? first.bag_wt : source.bag_wt,
-                        rfid_tag: first.rfid_tag || source.rfid_tag,
-                        split_from_barcode: source.split_from_barcode || vendorPrimaryBarcode,
-                    });
-
-                    for (let i = 1; i < normalizedSplits.length; i += 1) {
-                        await insertSplitRow(normalizedSplits[i], allBarcodes[i], i + 1);
+                    if (!upd.rows.length) {
+                        await client.query('ROLLBACK');
+                        return res.status(409).json({ error: 'Failed to update source tag after split' });
                     }
+                    updatedSource = mapPieceRow(upd.rows[0]);
+                    remainderOnSource = {
+                        pcs: remainPcs,
+                        weight: remainWt,
+                        gross_weight: remainGross,
+                        barcode: updatedSource.barcode,
+                    };
                 } else {
                     const first = normalizedSplits[0];
                     const rest = normalizedSplits.slice(1);
@@ -528,14 +584,15 @@ function registerTagOpsRoutes(app, deps) {
                             ? round3((sourceGross * first.weight) / sourceWt)
                             : first.weight;
 
-                    await client.query(
+                    const upd = await client.query(
                         `UPDATE reseller_erp_stock_pieces SET
                             pcs = $1, avg_weight = $2, gross_weight = $3, product_name = $4,
                             bags = COALESCE($5, bags), bag_wt = COALESCE($6, bag_wt),
                             rfid_tag = COALESCE($7, rfid_tag),
                             chain_wt_only = NULL, pendant_wt_only = NULL, earring_wt_only = NULL,
                             updated_at = NOW(), status = 'in_stock'
-                         WHERE id = $8`,
+                         WHERE id = $8 AND reseller_user_id = $9
+                         RETURNING *`,
                         [
                             first.pcs,
                             first.weight,
@@ -545,18 +602,14 @@ function registerTagOpsRoutes(app, deps) {
                             first.bag_wt,
                             first.rfid_tag,
                             source.id,
+                            req.user.id,
                         ],
                     );
-                    updatedSource = mapPieceRow({
-                        ...source,
-                        pcs: first.pcs,
-                        avg_weight: first.weight,
-                        gross_weight: firstGross,
-                        product_name: firstName,
-                        bags: first.bags || source.bags,
-                        bag_wt: first.bag_wt != null ? first.bag_wt : source.bag_wt,
-                        rfid_tag: first.rfid_tag || source.rfid_tag,
-                    });
+                    if (!upd.rows.length) {
+                        await client.query('ROLLBACK');
+                        return res.status(409).json({ error: 'Failed to update source tag after split' });
+                    }
+                    updatedSource = mapPieceRow(upd.rows[0]);
 
                     const suffixBarcodes = await allocateSplitBarcodes(rest.length);
                     for (let i = 0; i < rest.length; i += 1) {
@@ -565,8 +618,9 @@ function registerTagOpsRoutes(app, deps) {
                 }
             }
 
+            const keptBarcode = updatedSource?.barcode || source.barcode;
             const resultBarcodes = [
-                updatedSource?.barcode || source.barcode,
+                keptBarcode,
                 ...created.map((p) => p.barcode),
             ].filter(Boolean);
 
@@ -578,12 +632,12 @@ function registerTagOpsRoutes(app, deps) {
                  ) VALUES ($1,'SPLIT',$2,$3,$4,$5,$6,$7,$8,$9)`,
                 [
                     req.user.id,
-                    [source.barcode],
+                    [vendorPrimaryBarcode],
                     resultBarcodes,
                     sourcePcs,
                     sourceWt,
-                    totalSplitPcs,
-                    totalSplitWt,
+                    totalSplitPcs + (remainderOnSource ? remainderOnSource.pcs : 0),
+                    round3(totalSplitWt + (remainderOnSource ? remainderOnSource.weight : 0)),
                     notes || null,
                     req.user.id,
                 ],
@@ -592,10 +646,11 @@ function registerTagOpsRoutes(app, deps) {
             await client.query('COMMIT');
             res.json({
                 success: true,
-                source_barcode: source.barcode,
+                source_barcode: keptBarcode,
+                vendor_barcode: systemBarcode ? null : vendorPrimaryBarcode,
                 updated_source: updatedSource,
                 remainder_on_source: remainderOnSource,
-                removed_from_stock: !remainderOnSource && !useSuffix,
+                removed_from_stock: false,
                 pieces: created,
                 result_barcodes: resultBarcodes,
             });

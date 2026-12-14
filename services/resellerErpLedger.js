@@ -38,7 +38,11 @@ const {
 } = require('./resellerErpLedgerSalesReports');
 const { normDateIso, istTodayIso } = require('./erpDateNormalize');
 const { deletePurchaseVoucherById, syncPurchaseVoucherWeightFromLedger } = require('./resellerErpPurchaseVouchers');
-const { requireJainavUnlockedAdmin, isErpShopAdmin } = require('./resellerErpOperators');
+const {
+    requireJainavUnlockedAdmin,
+    isErpShopAdmin,
+    getSessionOperator,
+} = require('./resellerErpOperators');
 const {
     parseMetalGm,
     metalGmFromLedgerRow,
@@ -224,6 +228,10 @@ function mapLedgerEntry(row, extras = {}) {
         metal_pct: row.metal_pct != null ? Number(row.metal_pct) : null,
         source_ledger_entry_id:
             row.source_ledger_entry_id != null ? Number(row.source_ledger_entry_id) : null,
+        created_by_user_id: row.created_by_user_id != null ? Number(row.created_by_user_id) : null,
+        created_by_operator_id:
+            row.created_by_operator_id != null ? Number(row.created_by_operator_id) : null,
+        created_by_name: row.created_by_name || null,
         created_at: row.created_at,
         updated_at: row.updated_at,
     };
@@ -430,6 +438,12 @@ async function ensureLedgerSchema(pool) {
         ALTER TABLE reseller_erp_ledger_entries
             ADD COLUMN IF NOT EXISTS source_ledger_entry_id INTEGER
             REFERENCES reseller_erp_ledger_entries(id) ON DELETE SET NULL;
+        ALTER TABLE reseller_erp_ledger_entries
+            ADD COLUMN IF NOT EXISTS created_by_user_id INTEGER;
+        ALTER TABLE reseller_erp_ledger_entries
+            ADD COLUMN IF NOT EXISTS created_by_operator_id INTEGER;
+        ALTER TABLE reseller_erp_ledger_entries
+            ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
         CREATE INDEX IF NOT EXISTS idx_reseller_erp_ledger_source_receipt
             ON reseller_erp_ledger_entries (reseller_user_id, source_ledger_entry_id)
             WHERE source_ledger_entry_id IS NOT NULL;
@@ -709,8 +723,9 @@ async function createCollectedCashLedgerEntry(query, resellerUserId, bill) {
     const rows = await query(
         `INSERT INTO reseller_erp_ledger_entries (
             reseller_user_id, entry_date, entry_type, amount_inr, customer_id, bill_id,
-            payment_mode, reference_no, narration, is_suspense, ledger_scope
-         ) VALUES ($1, $2, 'payment_in', $3, $4, $5, 'cash', $6, $7, false, 'official')
+            payment_mode, reference_no, narration, is_suspense, ledger_scope,
+            created_by_user_id, created_by_operator_id, created_by_name
+         ) VALUES ($1, $2, 'payment_in', $3, $4, $5, 'cash', $6, $7, false, 'official', $8, $9, $10)
          RETURNING *`,
         [
             resellerUserId,
@@ -720,6 +735,9 @@ async function createCollectedCashLedgerEntry(query, resellerUserId, bill) {
             bill.id,
             recNumber,
             narration,
+            bill.created_by_user_id != null ? Number(bill.created_by_user_id) : null,
+            bill.created_by_operator_id != null ? Number(bill.created_by_operator_id) : null,
+            bill.created_by_name || null,
         ],
     );
     return rows[0] || null;
@@ -850,8 +868,9 @@ async function createBillAdvanceLedgerEntry(query, resellerUserId, bill) {
     const rows = await query(
         `INSERT INTO reseller_erp_ledger_entries (
             reseller_user_id, entry_date, entry_type, amount_inr, customer_id, bill_id,
-            payment_mode, narration, is_suspense
-         ) VALUES ($1, $2, 'bill_advance', $3, $4, $5, 'cash', $6, false)
+            payment_mode, narration, is_suspense,
+            created_by_user_id, created_by_operator_id, created_by_name
+         ) VALUES ($1, $2, 'bill_advance', $3, $4, $5, 'cash', $6, false, $7, $8, $9)
          RETURNING *`,
         [
             resellerUserId,
@@ -860,6 +879,9 @@ async function createBillAdvanceLedgerEntry(query, resellerUserId, bill) {
             bill.customer_id || null,
             bill.id,
             `Advance on bill ${bill.bill_number}`,
+            bill.created_by_user_id != null ? Number(bill.created_by_user_id) : null,
+            bill.created_by_operator_id != null ? Number(bill.created_by_operator_id) : null,
+            bill.created_by_name || null,
         ],
     );
     return rows[0] || null;
@@ -1451,14 +1473,21 @@ function registerResellerErpLedgerRoutes(app, deps) {
             )
                 .toLowerCase()
                 .replace(/[\s-]+/g, '_') || null;
+            const sessionOp = getSessionOperator(req);
+            const createdByName = String(
+                sessionOp?.displayName || sessionOp?.username || req.user?.name || req.user?.email || '',
+            )
+                .trim()
+                .slice(0, 255) || null;
             const rows = await query(
                 `INSERT INTO reseller_erp_ledger_entries (
                     reseller_user_id, entry_date, entry_type, amount_inr, customer_id, bill_id,
                     payment_mode, reference_no, bank_name, counterparty_name, narration, is_suspense,
                     ledger_scope, employee_id, pv_id, weight_kg, metal_gm, metal_cleared_gm, virtual_metal_inr,
                     fixed_asset_metal, jewellery_metal, ledger_category,
-                    gross_wt_gm, metal_pct, source_ledger_entry_id
-                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                    gross_wt_gm, metal_pct, source_ledger_entry_id,
+                    created_by_user_id, created_by_operator_id, created_by_name
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
                  RETURNING *`,
                 [
                     req.user.id,
@@ -1486,6 +1515,9 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     grossWtGm,
                     metalPct,
                     sourceLedgerEntryId,
+                    req.user.id,
+                    sessionOp?.id != null ? Number(sessionOp.id) || null : null,
+                    createdByName,
                 ],
             );
             let metalIssue = null;

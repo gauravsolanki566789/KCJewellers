@@ -17,6 +17,8 @@ export type GstSalesRegisterBillRow = {
   sgst_inr?: number
   igst_inr?: number
   gst_total_inr?: number
+  staff_name?: string | null
+  created_by_name?: string | null
 }
 
 export type GstSalesRegisterGstTotals = {

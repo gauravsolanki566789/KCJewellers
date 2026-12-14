@@ -55,6 +55,25 @@ function customerWastageForSlab(
   return null
 }
 
+/** Manual S / GJ / A / B lines lock metal + invoice item — Design Master must not flip them. */
+export function isManualMetalLockedLine(line: Pick<ErpBillLine, 'manualEntry' | 'manualCategory'>): boolean {
+  if (!line.manualEntry) return false
+  const cat = String(line.manualCategory || '')
+  return cat === 'jewellery' || cat === 'gold_jewellery' || cat === 'articles' || cat === 'bullion'
+}
+
+export function lockedManualMetalType(
+  line: Pick<ErpBillLine, 'manualCategory' | 'metal_type'>,
+): string | null {
+  const cat = String(line.manualCategory || '')
+  if (cat === 'gold_jewellery') return 'gold'
+  if (cat === 'jewellery' || cat === 'articles' || cat === 'bullion') return 'silver'
+  const m = String(line.metal_type || '').toLowerCase()
+  if (m.includes('gold')) return 'gold'
+  if (m.includes('silver')) return 'silver'
+  return null
+}
+
 export function mergeDesignMasterIntoBillLine(
   line: ErpBillLine,
   defaults: DesignMasterDefaults | null,
@@ -65,6 +84,8 @@ export function mergeDesignMasterIntoBillLine(
   if (!defaults) {
     return applyCustomerSlabToLine(line, customerRow, rateSlab)
   }
+  const metalLocked = isManualMetalLockedLine(line)
+  const lockedMetal = metalLocked ? lockedManualMetalType(line) : null
   const catalogMc = numFrom(defaults, 'mc_rate') ?? line.mc_rate_catalog ?? line.mc_rate
   const productName =
     String(defaults.product_name || '').trim() ||
@@ -89,7 +110,9 @@ export function mergeDesignMasterIntoBillLine(
       }
       return (numFrom(defaults, 'purity') ?? line.purity) as number | null | undefined
     })(),
-    metal_type: String(defaults.metal_type || line.metal_type || 'silver'),
+    metal_type: lockedMetal
+      ? lockedMetal
+      : String(defaults.metal_type || line.metal_type || 'silver'),
     wastage_pct: (customerWast != null
       ? customerWast
       : pickField(null, 'wastage_pct', defaults, 'wastage_pct', line, 'wastage_pct')) as
@@ -158,8 +181,12 @@ export function mergeDesignMasterIntoBillLine(
           | number
           | null,
       ) ?? line.metal_slab_f_pct,
-    invoice_item_name: (defaults.invoice_item_name as string) || line.invoice_item_name,
-    hsn_code: (defaults.hsn_code as string) || line.hsn_code,
+    invoice_item_name: metalLocked
+      ? line.invoice_item_name
+      : (defaults.invoice_item_name as string) || line.invoice_item_name,
+    hsn_code: metalLocked
+      ? line.hsn_code
+      : (defaults.hsn_code as string) || line.hsn_code,
     displayMcRatePerUnit: null,
     displayMcInr: null,
     displayMcBeforeDiscount: null,

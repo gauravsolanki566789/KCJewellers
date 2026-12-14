@@ -30,11 +30,25 @@ function storedFingerprint() {
     return fs.readFileSync(p, 'utf8').trim();
 }
 
+function gitHead() {
+    try {
+        return require('child_process')
+            .execSync('git rev-parse HEAD', { cwd: REPO, encoding: 'utf8' })
+            .trim();
+    } catch {
+        return '';
+    }
+}
+
 function writeFingerprint() {
     const dir = path.join(REPO, 'client', '.next');
     if (!fs.existsSync(dir)) return;
     const fp = fingerprint();
     fs.writeFileSync(path.join(dir, 'DEPLOY_FINGERPRINT'), `${fp}\n`, 'utf8');
+    const head = gitHead();
+    if (head) {
+        fs.writeFileSync(path.join(dir, 'DEPLOY_GIT_REF'), `${head}\n`, 'utf8');
+    }
 }
 
 const cmd = process.argv[2];

@@ -309,8 +309,15 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
         success: boolean
         pieces: ErpStockPiece[]
         updated_source?: ErpStockPiece | null
-        remainder_on_source?: { pcs: number; weight: number; gross_weight?: number | null } | null
+        remainder_on_source?: {
+          pcs: number
+          weight: number
+          gross_weight?: number | null
+          barcode?: string
+          vendor_barcode?: string
+        } | null
         source_barcode: string
+        vendor_barcode?: string | null
         result_barcodes?: string[]
       }>('/api/reseller/erp/tags/split', {
         source_barcode: source.barcode,
@@ -323,9 +330,18 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
         ...res.data.pieces,
       ]
       const remain = res.data.remainder_on_source
+      const keptBc =
+        remain?.barcode ||
+        res.data.updated_source?.barcode ||
+        res.data.source_barcode ||
+        source.barcode
+      const vendorNote =
+        res.data.vendor_barcode && res.data.vendor_barcode !== keptBc
+          ? ` (was ${res.data.vendor_barcode})`
+          : ''
       const msg = remain
-        ? `Split complete. ${res.data.source_barcode} kept ${remain.pcs} pcs · ${remain.weight}g. New tags: ${newCodes.join(', ') || '—'}.`
-        : `Split complete — ${[res.data.source_barcode, ...newCodes].filter(Boolean).join(', ')}`
+        ? `Split complete. ${keptBc}${vendorNote} kept ${remain.pcs} pcs · ${remain.weight}g. New tags: ${newCodes.join(', ') || '—'}.`
+        : `Split complete — ${[keptBc, ...newCodes].filter(Boolean).join(', ')}${vendorNote}`
       await printPiecesNow(
         allPieces,
         msg,
@@ -483,8 +499,9 @@ export function ErpTagSplitWorkspace({ rfidEnabled = false }: { rfidEnabled?: bo
         <div>
           <h2 className="text-lg font-bold text-[var(--color-jewelry-black,#1a1814)]">Tag Split &amp; Merge</h2>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/75">
-            Vendor tags (e.g. CCP24-…) get new shop barcodes for every split piece. Numeric shop tags
-            (00121) keep the original on the first piece; extra pieces use the next free shop numbers.
+            Vendor tags (e.g. CCP26-…) move onto new shop barcodes (00001, 00002…). Remaining pcs stay
+            on 00001; split pieces get the next numbers. Numeric shop tags keep the original on the
+            first / remainder piece.
           </p>
         </div>
         <button type="button" className={erpBtnGhost} onClick={() => void loadHistory()} disabled={busy}>

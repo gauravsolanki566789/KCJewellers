@@ -473,16 +473,8 @@ export function ErpProductsWorkspace() {
 
   const confirmExcelPreview = async () => {
     if (!excelPreview || previewBusy) return
-    const rejected = excelPreview.rows.filter((r) => !r.accepted)
-    if (rejected.length) {
-      const sample = rejected[0]?.reason || 'PV SKU / purity / weight mismatch'
-      appAlert(
-        `${rejected.length} row(s) rejected — fix Excel before upload. ${sample}`,
-        'error',
-      )
-      return
-    }
     const accepted = excelPreview.rows.filter((r) => r.accepted)
+    const rejected = excelPreview.rows.filter((r) => !r.accepted)
     if (!accepted.length) {
       appAlert('No accepted rows — fix SKU and weight to match this PV before uploading.', 'error')
       return
@@ -519,7 +511,10 @@ export function ErpProductsWorkspace() {
         notify: false,
       })
       setExcelPreview(null)
-      appAlert('Stock uploaded for this PV.', 'success')
+      const skipNote = rejected.length
+        ? ` Uploaded ${accepted.length} accepted row(s); skipped ${rejected.length} rejected.`
+        : ''
+      appAlert(`Stock uploaded for this PV.${skipNote}`, 'success')
     } catch (e) {
       setMsgTone('err')
       setMsg(erpErr(e))

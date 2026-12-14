@@ -10,6 +10,8 @@ import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
 import { billingSlabOptions, isSlabRelatedFieldKey, slabLabel, slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
 import { matchCustomerSlab, type CustomerSlabRow } from '@/lib/erp-customer-slab'
 import {
+  isManualMetalLockedLine,
+  lockedManualMetalType,
   mergeDesignMasterIntoBillLine,
   type DesignMasterDefaults,
 } from '@/lib/erp-design-master-line'
@@ -637,13 +639,21 @@ export function ErpBillingWorkspace() {
     return () => window.clearTimeout(t)
   }, [manualFocus])
 
-  const loadBillingCatalog = useCallback(async (invoiceItemName: string) => {
-    const res = await axios.get<{ styles: DesignBillingStyle[] }>(
-      '/api/reseller/erp/design-master/billing-catalog',
-      { params: { invoice_item: invoiceItemName } },
-    )
-    return res.data.styles || []
-  }, [])
+  const loadBillingCatalog = useCallback(
+    async (invoiceItemName: string, metalHint?: string | null) => {
+      const res = await axios.get<{ styles: DesignBillingStyle[] }>(
+        '/api/reseller/erp/design-master/billing-catalog',
+        {
+          params: {
+            invoice_item: invoiceItemName,
+            ...(metalHint ? { jewellery_metal: metalHint } : {}),
+          },
+        },
+      )
+      return res.data.styles || []
+    },
+    [],
+  )
 
   const focusManualCell = useCallback((lineKey: string, field: ManualBillGridField) => {
     setManualFocus({ lineKey, field })
@@ -1532,9 +1542,22 @@ export function ErpBillingWorkspace() {
       setScanBusy(true)
       setScanErrorMsg(null)
       try {
-        if (shortcut !== 'old' && shortcut !== 'shipping' && !billingCatalogs[invoiceItem.name]) {
-          const catalog = await loadBillingCatalog(invoiceItem.name)
-          setBillingCatalogs((prev) => ({ ...prev, [invoiceItem.name]: catalog }))
+        if (shortcut !== 'old' && shortcut !== 'shipping') {
+          const metalHint =
+            shortcut === 'gold_jewellery'
+              ? 'gold'
+              : shortcut === 'jewellery' || shortcut === 'articles' || shortcut === 'bullion'
+                ? 'silver'
+                : null
+          const catalogKey = metalHint ? `${invoiceItem.name}::${metalHint}` : invoiceItem.name
+          if (!billingCatalogs[catalogKey] && !billingCatalogs[invoiceItem.name]) {
+            const catalog = await loadBillingCatalog(invoiceItem.name, metalHint)
+            setBillingCatalogs((prev) => ({
+              ...prev,
+              [catalogKey]: catalog,
+              [invoiceItem.name]: catalog,
+            }))
+          }
         }
         const rates =
           Array.isArray(displayRates) && displayRates.length
@@ -1777,9 +1800,24 @@ export function ErpBillingWorkspace() {
   const applyDesignDefaults = useCallback(
     async (lineIdx: number, styleCode: string, sku: string, afterApply?: () => void) => {
       try {
+        const current = lines[lineIdx]
+        const metalHint =
+          (current && isManualMetalLockedLine(current)
+            ? lockedManualMetalType(current)
+            : String(current?.metal_type || '').toLowerCase().includes('gold')
+              ? 'gold'
+              : String(current?.metal_type || '').toLowerCase().includes('silver')
+                ? 'silver'
+                : null) || null
         const res = await axios.get<{ defaults: Record<string, unknown> | null }>(
           '/api/reseller/erp/design-master/lookup',
-          { params: { style_code: styleCode, sku } },
+          {
+            params: {
+              style_code: styleCode,
+              sku,
+              ...(metalHint ? { jewellery_metal: metalHint } : {}),
+            },
+          },
         )
         const d = res.data.defaults
         let catalogProducts: DesignCatalogProduct[] = []
@@ -1796,7 +1834,7 @@ export function ErpBillingWorkspace() {
           setLines((prev) =>
             prev.map((l, i) => {
               if (i !== lineIdx) return l
-              return recalcLine({
+              let next: ErpBillLine = {
                 ...l,
                 style_code: styleCode,
                 sku,
@@ -1814,7 +1852,15 @@ export function ErpBillingWorkspace() {
                   image_url: p.image_url ?? null,
                 })),
                 designProductCatalog: catalogProducts,
-              })
+              }
+              next = mergeDesignMasterIntoBillLine(
+                next,
+                null,
+                matchCustomerSlab(next, customerSlabs),
+                rateSlab,
+              )
+              next = applyBillingSlabToLine(next, rateSlab)
+              return recalcLine(next)
             }),
           )
           afterApply?.()
@@ -1839,42 +1885,14 @@ export function ErpBillingWorkspace() {
         setLines((prev) =>
           prev.map((l, i) => {
             if (i !== lineIdx) return l
-            const num = (k: string) => {
-              const v = d[k]
-              if (v == null || v === '') return null
-              const n = Number(v)
-              return Number.isFinite(n) ? n : null
-            }
-            const catalogMc = num('mc_rate') ?? l.mc_rate_catalog ?? l.mc_rate
             const giftManual = l.manualCategory === 'gift'
-            return recalcLine({
+            const locked = isManualMetalLockedLine(l)
+            const lockedMetal = locked ? lockedManualMetalType(l) : null
+            let next: ErpBillLine = {
               ...l,
               style_code: styleCode,
               sku,
               name: '',
-              purity: giftManual ? null : (num('purity') ?? l.purity),
-              metal_type:
-                giftManual
-                  ? null
-                  : String(d.metal_type || l.metal_type || 'silver'),
-              wastage_pct: giftManual ? null : (num('wastage_pct') ?? l.wastage_pct),
-              mc_rate: giftManual ? null : catalogMc,
-              mc_rate_catalog: giftManual ? null : catalogMc,
-              mc_type: giftManual ? null : (normalizeMcTypeInput(d.mc_type) ?? l.mc_type),
-              mc_rate_slab_r: num('mc_rate_slab_r') ?? l.mc_rate_slab_r,
-              mc_rate_slab_r1: num('mc_rate_slab_r1') ?? l.mc_rate_slab_r1,
-              mc_rate_slab_w: num('mc_rate_slab_w') ?? l.mc_rate_slab_w,
-              mc_rate_slab_f: num('mc_rate_slab_f') ?? l.mc_rate_slab_f,
-              metal_slab_r_pct:
-                normalizeMetalSlabPctForUiStorage(num('metal_slab_r_pct')) ?? l.metal_slab_r_pct,
-              metal_slab_r1_pct:
-                normalizeMetalSlabPctForUiStorage(num('metal_slab_r1_pct')) ?? l.metal_slab_r1_pct,
-              metal_slab_w_pct:
-                normalizeMetalSlabPctForUiStorage(num('metal_slab_w_pct')) ?? l.metal_slab_w_pct,
-              metal_slab_f_pct:
-                normalizeMetalSlabPctForUiStorage(num('metal_slab_f_pct')) ?? l.metal_slab_f_pct,
-              invoice_item_name: (d.invoice_item_name as string) || l.invoice_item_name,
-              hsn_code: (d.hsn_code as string) || l.hsn_code,
               designSizeOptions: undefined,
               designProductOptions: mergedProducts,
               designProductCatalog: mergedCatalog,
@@ -1889,7 +1907,42 @@ export function ErpBillingWorkspace() {
               size: null,
               box_charges: 0,
               stone_charges: 0,
-            })
+            }
+            if (giftManual) {
+              next = {
+                ...next,
+                purity: null,
+                metal_type: null,
+                wastage_pct: null,
+                mc_rate: null,
+                mc_rate_catalog: null,
+                mc_type: null,
+              }
+            } else {
+              next = mergeDesignMasterIntoBillLine(
+                next,
+                d as DesignMasterDefaults,
+                matchCustomerSlab(
+                  {
+                    ...next,
+                    metal_type: lockedMetal || next.metal_type,
+                  },
+                  customerSlabs,
+                ),
+                rateSlab,
+              )
+              if (locked) {
+                next = {
+                  ...next,
+                  metal_type: lockedMetal || next.metal_type,
+                  invoice_item_name: l.invoice_item_name,
+                  hsn_code: l.hsn_code,
+                  manualCategory: l.manualCategory,
+                }
+              }
+              next = applyBillingSlabToLine(next, rateSlab)
+            }
+            return recalcLine(next)
           }),
         )
         afterApply?.()
@@ -1908,7 +1961,7 @@ export function ErpBillingWorkspace() {
         afterApply?.()
       }
     },
-    [recalcLine, rateSlab],
+    [recalcLine, rateSlab, lines, customerSlabs],
   )
 
   const unlockLineRates = (list: ErpBillLine[]) =>

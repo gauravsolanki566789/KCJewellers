@@ -606,7 +606,8 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
     const nameCompact = compactCustomerName(customer.name);
 
     const saleParams = [resellerUserId, customerId, nameCompact];
-    let saleSql = `SELECT id, bill_number, bill_date, bill_type, total_inr, status, created_at, lines_json, session_json
+    let saleSql = `SELECT id, bill_number, bill_date, bill_type, total_inr, status, created_at, lines_json, session_json,
+                          created_by_name, created_by_operator_id
                    FROM reseller_erp_bills
                    WHERE reseller_user_id = $1
                      AND (
@@ -653,7 +654,8 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
     const entryParams = book ? [resellerUserId] : [resellerUserId, customerId, nameCompact];
     let entrySql = `SELECT id, entry_date, entry_type, amount_inr, payment_mode, reference_no,
                            narration, bill_id, shadow_bill_id, is_suspense, ledger_scope, weight_kg, metal_gm,
-                           metal_cleared_gm, virtual_metal_inr, jewellery_metal, created_at
+                           metal_cleared_gm, virtual_metal_inr, jewellery_metal, created_at,
+                           created_by_name, created_by_operator_id
                     FROM reseller_erp_ledger_entries
                     WHERE reseller_user_id = $1 AND is_suspense = false`;
     if (book === 'cash') {
@@ -755,6 +757,7 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
             kind,
             ref: s.bill_number,
             description,
+            staff_name: s.created_by_name || null,
             debit: isCredit
                 ? 0
                 : metalBillLedger
@@ -855,6 +858,7 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
                 ? formatLedgerPaymentDescription(p, customer.name, shadowBillById)
                 : p.narration || p.entry_type.replace(/_/g, ' '),
             narration: p.narration || '',
+            staff_name: p.created_by_name || null,
             debit,
             credit,
             payment_mode: p.payment_mode,

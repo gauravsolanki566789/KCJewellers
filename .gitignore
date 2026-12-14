@@ -37,6 +37,9 @@ client/.next/
 client/.next-prev-deploy/
 client/.next-staging/
 client/.deploy-client-build-in-progress
+client/.deploy-frontend-unhealthy
+client/.deploy-last-build.log
+.deploy/
 .next/
 
 # TypeScript incremental

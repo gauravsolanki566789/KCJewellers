@@ -1352,7 +1352,16 @@ function registerDesignMasterRoutes(app, deps) {
         try {
             const style = req.query.style_code || req.query.style;
             const sku = req.query.sku;
-            const defaults = await lookupDesignDefaults(query, req.user.id, style, sku);
+            const metalHint = String(
+                req.query.jewellery_metal || req.query.metal || req.query.metal_type || '',
+            ).trim();
+            const defaults = await lookupDesignDefaults(
+                query,
+                req.user.id,
+                style,
+                sku,
+                metalHint || undefined,
+            );
             res.json({ defaults });
         } catch (e) {
             res.status(500).json({ error: e.message || 'Lookup failed' });
@@ -1366,10 +1375,34 @@ function registerDesignMasterRoutes(app, deps) {
             if (!invoiceItem) return res.status(400).json({ error: 'invoice_item required' });
             const norm = invoiceItem.toUpperCase();
             const isGiftInvoice = /^GIFT\s*ITEMS?$/.test(invoiceItem.trim());
+            const metalHint = String(
+                req.query.jewellery_metal || req.query.metal || req.query.metal_type || '',
+            )
+                .trim()
+                .toLowerCase();
+            const metalFilterSql =
+                metalHint.includes('gold')
+                    ? ` AND (
+                         lower(coalesce(sk.metal_type, ds.metal_type, '')) LIKE '%gold%'
+                         OR (
+                           coalesce(nullif(trim(sk.metal_type), ''), nullif(trim(ds.metal_type), '')) IS NULL
+                           AND upper(trim(coalesce(sk.invoice_item_name, ''))) LIKE '%GOLD%'
+                         )
+                       )`
+                    : metalHint.includes('silver')
+                      ? ` AND (
+                           lower(coalesce(sk.metal_type, ds.metal_type, '')) LIKE '%silver%'
+                           OR (
+                             coalesce(nullif(trim(sk.metal_type), ''), nullif(trim(ds.metal_type), '')) IS NULL
+                             AND upper(trim(coalesce(sk.invoice_item_name, ''))) NOT LIKE '%GOLD%'
+                           )
+                         )`
+                      : '';
             let rows;
             if (isGiftInvoice) {
                 rows = await query(
-                    `SELECT ds.style_code, sk.sku, sk.product_name, sk.product_names, sk.invoice_item_name
+                    `SELECT ds.style_code, sk.sku, sk.product_name, sk.product_names, sk.invoice_item_name,
+                            coalesce(sk.metal_type, ds.metal_type) AS metal_type
                      FROM reseller_erp_design_styles ds
                      JOIN reseller_erp_design_skus sk
                        ON sk.style_id = ds.id AND sk.reseller_user_id = ds.reseller_user_id
@@ -1381,17 +1414,20 @@ function registerDesignMasterRoutes(app, deps) {
                            AND upper(trim(sk.sku)) LIKE '%GIFT%'
                          )
                        )
+                       ${metalFilterSql}
                      ORDER BY ds.style_code, sk.sku`,
                     [req.user.id, norm],
                 );
             } else {
                 rows = await query(
-                    `SELECT ds.style_code, sk.sku, sk.product_name, sk.product_names, sk.invoice_item_name
+                    `SELECT ds.style_code, sk.sku, sk.product_name, sk.product_names, sk.invoice_item_name,
+                            coalesce(sk.metal_type, ds.metal_type) AS metal_type
                      FROM reseller_erp_design_styles ds
                      JOIN reseller_erp_design_skus sk
                        ON sk.style_id = ds.id AND sk.reseller_user_id = ds.reseller_user_id
                      WHERE ds.reseller_user_id = $1
                        AND upper(trim(coalesce(sk.invoice_item_name, ''))) = $2
+                       ${metalFilterSql}
                      ORDER BY ds.style_code, sk.sku`,
                     [req.user.id, norm],
                 );
@@ -1406,6 +1442,7 @@ function registerDesignMasterRoutes(app, deps) {
                     sku: r.sku,
                     product_name: r.product_name,
                     product_names: parseProductNames(r.product_names),
+                    metal_type: r.metal_type || null,
                 });
             }
             res.json({ styles: Object.values(byStyle) });

@@ -216,6 +216,13 @@ async function ensureResellerErpSchema(pool) {
 
         ALTER TABLE reseller_erp_bills
             ADD COLUMN IF NOT EXISTS gst_enabled BOOLEAN NOT NULL DEFAULT true;
+
+        ALTER TABLE reseller_erp_bills
+            ADD COLUMN IF NOT EXISTS created_by_user_id INTEGER;
+        ALTER TABLE reseller_erp_bills
+            ADD COLUMN IF NOT EXISTS created_by_operator_id INTEGER;
+        ALTER TABLE reseller_erp_bills
+            ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     `);
     await ensureStockPiecesSchema(pool);
     await ensureRolSchema(pool);
@@ -961,6 +968,10 @@ function mapBill(row, options = {}) {
         bill_date: normDateIso(row.bill_date) || row.bill_date,
         session: session && typeof session === 'object' ? session : null,
         compliance: compliance && typeof compliance === 'object' ? compliance : null,
+        created_by_user_id: row.created_by_user_id != null ? Number(row.created_by_user_id) : null,
+        created_by_operator_id:
+            row.created_by_operator_id != null ? Number(row.created_by_operator_id) : null,
+        created_by_name: row.created_by_name || null,
         created_at: row.created_at,
         updated_at: row.updated_at,
     };
@@ -1967,6 +1978,12 @@ function registerResellerErpRoutes(app, deps) {
                     ? JSON.stringify(req.body.session)
                     : null;
 
+            const sessionOp = getSessionOperator(req);
+            const createdByName = String(
+                sessionOp?.displayName || sessionOp?.username || req.user?.name || req.user?.email || '',
+            )
+                .trim()
+                .slice(0, 255) || null;
             const insertBillArgs = () => [
                 req.user.id,
                 billNumber,
@@ -1980,11 +1997,15 @@ function registerResellerErpRoutes(app, deps) {
                 parseDateOrNull(req.body.bill_date) || new Date().toISOString().slice(0, 10),
                 sessionJson,
                 gstEnabled,
+                req.user.id,
+                sessionOp?.id != null ? Number(sessionOp.id) || null : null,
+                createdByName,
             ];
             const insertSql = `INSERT INTO reseller_erp_bills (
                     reseller_user_id, bill_number, bill_type, customer_id, customer_name,
-                    total_inr, status, lines_json, notes, bill_date, session_json, gst_enabled
-                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11::jsonb,$12)
+                    total_inr, status, lines_json, notes, bill_date, session_json, gst_enabled,
+                    created_by_user_id, created_by_operator_id, created_by_name
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11::jsonb,$12,$13,$14,$15)
                  RETURNING *`;
             let rows;
             try {
