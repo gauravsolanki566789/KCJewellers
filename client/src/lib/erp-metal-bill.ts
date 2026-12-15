@@ -1,8 +1,9 @@
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
-import { erpGoldBillableWeightGm, isMcPerPiece } from '@/lib/pricing'
+import { isMcPerPiece } from '@/lib/pricing'
 import { pieceSlabMcRate } from '@/lib/erp-piece-slab-pricing'
 import { erpMcBillingWeightGm } from '@/lib/erp-manual-as-line-pricing'
 import { erpLineNetWeightGm } from '@/lib/erp-metal-slab-field'
+import { erpLineFooterWeightGm } from '@/lib/erp-quote-pdf-weight'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 import { isInterstateSupply } from '@/lib/erp-invoice-template'
 
@@ -82,13 +83,7 @@ export function exactLineMcInr(line: ErpBillLine, slab: ErpRateSlab): number {
 }
 
 export function exactLineWeightGm(line: ErpBillLine, slab: ErpRateSlab): number {
-  const net = erpLineNetWeightGm(line, slab) || Number(line.originalWeightGm ?? line.weightGm) || 0
-  const metal = String(line.metal_type || '').toLowerCase()
-  if (!metal.startsWith('gold') || net <= 0) return net
-  const purity = Number(line.purity) || 0
-  const wast = Number(line.wastage_pct) || 0
-  if (purity <= 0 && wast <= 0) return net
-  return erpGoldBillableWeightGm(net, purity, wast)
+  return erpLineFooterWeightGm(line, true, slab)
 }
 
 /** Job-work metal bill — physical net × pcs (invoice / completed-sales list). */
@@ -118,10 +113,10 @@ export function computeMetalBillSummary(opts: {
   let weightGm = 0
   let mcInr = 0
   for (const line of opts.lines) {
-    weightGm += metalBillPhysicalWeightGm(line, opts.slab)
+    weightGm += exactLineWeightGm(line, opts.slab)
     mcInr += exactLineMcInr(line, opts.slab)
   }
-  weightGm = Math.round(weightGm * 1000) / 1000
+  weightGm = Math.round(weightGm * 10000) / 10000
   mcInr = Math.round(mcInr * 100) / 100
   const gstPct = !opts.gstOn ? 0 : JOB_WORK_GST_PCT
   const gstInr = Math.round(mcInr * (gstPct / 100) * 100) / 100

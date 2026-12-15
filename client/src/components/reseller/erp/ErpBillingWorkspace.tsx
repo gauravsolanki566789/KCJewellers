@@ -57,7 +57,7 @@ import {
   buildErpBillSession,
   type ErpBillSession,
 } from '@/lib/erp-bill-session'
-import { pdfFooterTotalWeightGm } from '@/lib/erp-quote-pdf-weight'
+import { formatPdfFooterWeightGm, pdfFooterTotalWeightGm } from '@/lib/erp-quote-pdf-weight'
 import {
   combinedEstimateLabel,
   mergeEstimateLines,
@@ -4597,11 +4597,11 @@ export function ErpBillingWorkspace() {
               <div>
                 <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Total weight</p>
                 <p className="font-semibold tabular-nums text-blue-700">
-                  {(metalLedgerLiteFooter && metalLedgerLiteTotals
-                    ? metalLedgerLiteTotals.weightGm
-                    : totals.weight
-                  ).toFixed(3)}
-                  g
+                  {formatPdfFooterWeightGm(
+                    metalLedgerLiteFooter && metalLedgerLiteTotals
+                      ? metalLedgerLiteTotals.weightGm
+                      : totals.weight,
+                  )}
                 </p>
               </div>
               {metalLedgerLiteFooter && metalLedgerLiteTotals ? (
