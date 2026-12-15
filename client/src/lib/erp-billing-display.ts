@@ -85,14 +85,21 @@ export function applyErpLineMcDisplayFromBreakdown(
   }
 }
 
-/** Grid / PDF display for MC — Slab R gold shows computed ₹ MC when MC mode is on. */
+/** Grid / PDF display for MC — per-unit rate only (never line MC ₹ total in the MC column). */
 export function billingMcDisplay(
   line: ErpBillLine,
   slab: ErpRateSlab,
   goldSlabRShowMc = true,
 ): string | number {
-  if (isGoldSlabRMcPricing(line, slab, goldSlabRShowMc) && line.displayMcInr != null && line.displayMcInr > 0) {
-    return Math.round(line.displayMcInr)
+  if (line.mcUserLocked && line.mc_rate != null && Number.isFinite(Number(line.mc_rate))) {
+    return exactMcRateDisplay(Number(line.mc_rate))
+  }
+  if (
+    line.displayMcRatePerUnit != null &&
+    Number(line.displayMcRatePerUnit) > 0 &&
+    !isGoldSlabRMcPricing(line, slab, goldSlabRShowMc)
+  ) {
+    return exactMcRateDisplay(Number(line.displayMcRatePerUnit))
   }
   if (slab !== 'R' && slab !== 'Q' && lineHasPieceSlabFields(line) && !line.manualEntry) {
     const slabMc = pieceSlabMcRate(line, slab)

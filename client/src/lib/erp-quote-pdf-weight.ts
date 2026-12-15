@@ -53,6 +53,26 @@ export function erpLineFooterWeightGm(
   return net * qty
 }
 
+export function pdfFooterWeightByMetal(
+  lines: ErpBillLine[],
+  ratesUnfixed: boolean,
+  rateSlab: ErpRateSlab,
+): { goldGm: number; silverGm: number } {
+  let goldGm = 0
+  let silverGm = 0
+  for (const line of lines) {
+    const w = erpLineFooterWeightGm(line, ratesUnfixed, rateSlab)
+    if (w <= 0) continue
+    const metal = String(line.metal_type || '').toLowerCase()
+    if (metal.startsWith('gold')) goldGm += w
+    else silverGm += w
+  }
+  return {
+    goldGm: Math.round(goldGm * 10000) / 10000,
+    silverGm: Math.round(silverGm * 10000) / 10000,
+  }
+}
+
 /** Footer TOTAL WEIGHT — net×pcs (fixed rate) or (net+wastage%)×pcs (rate unfix). */
 export function pdfFooterTotalWeightGm(
   lines: ErpBillLine[],

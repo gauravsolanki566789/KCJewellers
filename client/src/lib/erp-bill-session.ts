@@ -72,6 +72,8 @@ export type ErpBillSession = {
   metal_bill?: boolean
   metal_ledger_mode?: 'amount' | 'metal'
   metalLedgerWeightGm?: number
+  metalLedgerGoldWeightGm?: number
+  metalLedgerSilverWeightGm?: number
   metalLedgerMcInr?: number
   metalLedgerGstInr?: number
   metalBillMcInr?: number

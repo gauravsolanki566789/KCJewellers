@@ -1,6 +1,7 @@
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import { shouldUseWeightSilverNotMrp } from '@/lib/erp-billing-pricing'
 import { erpSlabUsesWholesaleMetal, isRetailQuoteSlab, type ErpRateSlab } from '@/lib/erp-billing-pricing'
+import { type ErpSlabSettings, shopShowsMcSlabFieldKey } from '@/lib/erp-slab-settings'
 
 export function billingShowsMcSlabRColumn(slab: ErpRateSlab): boolean {
   return slab === 'R' || isRetailQuoteSlab(slab)
@@ -106,6 +107,7 @@ export function isManualGridFieldVisible(
   field: ManualBillGridField,
   line: ErpBillLine,
   rateSlab: ErpRateSlab = 'R',
+  shopSlabs?: ErpSlabSettings | null,
 ): boolean {
   if (line.manualCategory === 'shipping') {
     return field === 'fixed_price' || field === 'qty' || field === 'name'
@@ -122,7 +124,19 @@ export function isManualGridFieldVisible(
     ])
     return allowed.has(field)
   }
-  if (field === 'mc_rate_slab_r' && !billingShowsMcSlabRColumn(rateSlab)) return false
+  if (
+    field === 'mc_rate_slab_r' ||
+    field === 'mc_rate_slab_r1' ||
+    field === 'mc_rate_slab_w' ||
+    field === 'mc_rate_slab_f'
+  ) {
+    if (line.manualEntry) return false
+    if (shopSlabs && !shopShowsMcSlabFieldKey(field, shopSlabs)) return false
+    if (field === 'mc_rate_slab_r' && !billingShowsMcSlabRColumn(rateSlab)) return false
+    if (field === 'mc_rate_slab_r1' && rateSlab !== 'R1' && rateSlab !== 'W' && rateSlab !== 'F') return false
+    if (field === 'mc_rate_slab_w' && rateSlab !== 'W') return false
+    if (field === 'mc_rate_slab_f' && rateSlab !== 'F') return false
+  }
   if (field === 'ratePerGram' || field === 'metal_type') {
     if (shouldUseWeightSilverNotMrp(line)) return true
     if (line.manualCategory === 'gift' || line.mrpMode) return false

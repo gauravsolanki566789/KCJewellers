@@ -57,7 +57,11 @@ import {
   buildErpBillSession,
   type ErpBillSession,
 } from '@/lib/erp-bill-session'
-import { formatPdfFooterWeightGm, pdfFooterTotalWeightGm } from '@/lib/erp-quote-pdf-weight'
+import {
+  formatPdfFooterWeightGm,
+  pdfFooterTotalWeightGm,
+  pdfFooterWeightByMetal,
+} from '@/lib/erp-quote-pdf-weight'
 import {
   combinedEstimateLabel,
   mergeEstimateLines,
@@ -619,6 +623,15 @@ export function ErpBillingWorkspace() {
     void fetchGstInvoiceItems().then(setGstInvoiceItems)
   }, [])
 
+  const defaultBillingSlab = slabSelectOptions[0]?.value ?? 'R1'
+
+  useEffect(() => {
+    const allowed = new Set(slabSelectOptions.map((o) => o.value))
+    if (allowed.size && !allowed.has(rateSlab)) {
+      setRateSlab(defaultBillingSlab)
+    }
+  }, [slabSelectOptions, rateSlab, defaultBillingSlab])
+
   useEffect(() => {
     void axios
       .get<{ tags?: RunningTagsByKind }>('/api/reseller/erp/running-tags')
@@ -777,6 +790,7 @@ export function ErpBillingWorkspace() {
       if (isGoldSlabR) {
         next.displayWastagePct = line.wastage_pct ?? bd.wastage_pct ?? null
         if (mcMode !== false && bd.mc > 0) {
+          Object.assign(next, applyErpLineMcDisplayFromBreakdown(line, bd, slab))
           next.displayMcInr = bd.mc
           next.displayMcBeforeDiscount =
             bd.mc_before_discount != null && bd.mc_before_discount > bd.mc
@@ -2275,7 +2289,17 @@ export function ErpBillingWorkspace() {
       mcSum += Math.round(bd.mc || 0)
     }
     const weight = pdfFooterTotalWeightGm(lines, ratesUnfixed, rateSlab)
-    return { subtotal: taxable, gst, net, weight, count, mcSum }
+    const metalWt = pdfFooterWeightByMetal(lines, ratesUnfixed, rateSlab)
+    return {
+      subtotal: taxable,
+      gst,
+      net,
+      weight,
+      goldWeightGm: metalWt.goldGm,
+      silverWeightGm: metalWt.silverGm,
+      count,
+      mcSum,
+    }
   }, [
     lines,
     displayRates,
@@ -2307,7 +2331,7 @@ export function ErpBillingWorkspace() {
     setCustomerGst('')
     setPlaceOfSupply(defaultPlaceOfSupply)
     setSelectedCustomer(null)
-    setRateSlab('R')
+    setRateSlab(defaultBillingSlab)
     setWholesaleGold(null)
     setWholesaleSilver(null)
     setEditingBillId(null)
@@ -2519,6 +2543,13 @@ export function ErpBillingWorkspace() {
       ...((metalBill && metalSummary) || unfixedMetalSummary
         ? {
             metalLedgerWeightGm: (metalSummary || unfixedMetalSummary)!.weightGm,
+            ...(() => {
+              const split = pdfFooterWeightByMetal(lines, ratesUnfixed, rateSlab)
+              return {
+                metalLedgerGoldWeightGm: split.goldGm > 0 ? split.goldGm : undefined,
+                metalLedgerSilverWeightGm: split.silverGm > 0 ? split.silverGm : undefined,
+              }
+            })(),
             ...(unfixedMetalSummary && !metalBill
               ? {
                   metalLedgerMcInr: unfixedMetalSummary.mcInr,
@@ -2832,6 +2863,9 @@ export function ErpBillingWorkspace() {
         if (line.manualCategory === 'gift' || line.mrpMode) return ''
         return line.ratePerGram ?? ''
       case 'mc_rate':
+        if (line.mcUserLocked && line.mc_rate != null && Number.isFinite(Number(line.mc_rate))) {
+          return line.mc_rate
+        }
         return billingMcDisplay(line, rateSlab, goldSlabRShowMc)
       case 'mc_rate_slab_r': {
         const k = mcSlabFieldForBillingSlab(rateSlab)
@@ -2905,18 +2939,17 @@ export function ErpBillingWorkspace() {
       else updateLine(idx, patch)
       return
     }
+    if (k === 'mc_rate') {
+      const patch: Partial<ErpBillLine> = { mc_rate: parsed, mcUserLocked: true }
+      if (line.manualEntry) updateManualLine(idx, patch)
+      else updateLine(idx, patch)
+      return
+    }
     let storageKey: keyof ErpBillLine | 'metal_slab_pct' =
       k === 'mc_rate_slab_r' ? mcSlabFieldForBillingSlab(rateSlab) : k
-    if (k === 'mc_rate' && erpSlabUsesWholesaleMetal(rateSlab) && !line.mcUserLocked) {
-      storageKey = mcSlabFieldForBillingSlab(rateSlab)
-    }
     const patch: Partial<ErpBillLine> = {
       [storageKey]: parsed,
     } as Partial<ErpBillLine>
-    if (k === 'mc_rate') {
-      patch.mc_rate = parsed
-      patch.mcUserLocked = true
-    }
     if (k === 'weightGm') {
       patch.originalWeightGm = parsed
       patch.weightGm = parsed
@@ -4594,16 +4627,47 @@ export function ErpBillingWorkspace() {
                 <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Items</p>
                 <p className="font-semibold">{totals.count}</p>
               </div>
-              <div>
-                <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Total weight</p>
-                <p className="font-semibold tabular-nums text-blue-700">
-                  {formatPdfFooterWeightGm(
-                    metalLedgerLiteFooter && metalLedgerLiteTotals
-                      ? metalLedgerLiteTotals.weightGm
-                      : totals.weight,
-                  )}
-                </p>
-              </div>
+              {totals.goldWeightGm > 0 && totals.silverWeightGm > 0 ? (
+                <>
+                  <div>
+                    <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Gold weight</p>
+                    <p className="font-semibold tabular-nums text-amber-800">
+                      {formatPdfFooterWeightGm(
+                        metalLedgerLiteFooter && metalLedgerLiteTotals
+                          ? pdfFooterWeightByMetal(lines, ratesUnfixed, rateSlab).goldGm
+                          : totals.goldWeightGm,
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Silver weight</p>
+                    <p className="font-semibold tabular-nums text-slate-700">
+                      {formatPdfFooterWeightGm(
+                        metalLedgerLiteFooter && metalLedgerLiteTotals
+                          ? pdfFooterWeightByMetal(lines, ratesUnfixed, rateSlab).silverGm
+                          : totals.silverWeightGm,
+                      )}
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">
+                    {totals.goldWeightGm > 0 ? 'Gold weight' : totals.silverWeightGm > 0 ? 'Silver weight' : 'Total weight'}
+                  </p>
+                  <p className="font-semibold tabular-nums text-blue-700">
+                    {formatPdfFooterWeightGm(
+                      metalLedgerLiteFooter && metalLedgerLiteTotals
+                        ? metalLedgerLiteTotals.weightGm
+                        : totals.goldWeightGm > 0
+                          ? totals.goldWeightGm
+                          : totals.silverWeightGm > 0
+                            ? totals.silverWeightGm
+                            : totals.weight,
+                    )}
+                  </p>
+                </div>
+              )}
               {metalLedgerLiteFooter && metalLedgerLiteTotals ? (
                 <>
                   <div className="col-span-2 sm:col-span-1">

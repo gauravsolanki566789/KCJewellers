@@ -777,6 +777,29 @@ var KcExhibitionBillingModule = (() => {
     });
   }
 
+  // src/lib/erp-slab-settings.ts
+  var ERP_SLAB_KEYS = ["R", "R1", "W", "F", "Q"];
+  var MC_FIELD_TO_SLAB = {
+    mc_rate_slab_r: "R",
+    mc_rate_slab_r1: "R1",
+    mc_rate_slab_w: "W",
+    mc_rate_slab_f: "F",
+    metal_slab_r_pct: "R",
+    metal_slab_r1_pct: "R1",
+    metal_slab_w_pct: "W",
+    metal_slab_f_pct: "F",
+    wastage_pct_slab_r: "R",
+    wastage_pct_slab_r1: "R1",
+    wastage_pct_slab_w: "W",
+    wastage_pct_slab_f: "F"
+  };
+  function shopShowsMcSlabFieldKey(fieldKey, settings) {
+    const slab = MC_FIELD_TO_SLAB[fieldKey];
+    if (!slab) return true;
+    const enabled = settings?.enabled_keys?.length ? settings.enabled_keys : [...ERP_SLAB_KEYS];
+    return enabled.includes(slab);
+  }
+
   // src/lib/erp-mc-type-field.ts
   function normalizeMcTypeInput(raw) {
     const t = String(raw ?? "").trim().toLowerCase().replace(/\s+/g, "");
@@ -1072,7 +1095,7 @@ var KcExhibitionBillingModule = (() => {
   function lineHasMetalSlabPctInput(line, slab) {
     return formatMetalSlabPctForDisplay(line, slab) !== "";
   }
-  function isManualGridFieldVisible(field, line, rateSlab = "R") {
+  function isManualGridFieldVisible(field, line, rateSlab = "R", shopSlabs) {
     if (line.manualCategory === "shipping") {
       return field === "fixed_price" || field === "qty" || field === "name";
     }
@@ -1088,7 +1111,14 @@ var KcExhibitionBillingModule = (() => {
       ]);
       return allowed.has(field);
     }
-    if (field === "mc_rate_slab_r" && !billingShowsMcSlabRColumn(rateSlab)) return false;
+    if (field === "mc_rate_slab_r" || field === "mc_rate_slab_r1" || field === "mc_rate_slab_w" || field === "mc_rate_slab_f") {
+      if (line.manualEntry) return false;
+      if (shopSlabs && !shopShowsMcSlabFieldKey(field, shopSlabs)) return false;
+      if (field === "mc_rate_slab_r" && !billingShowsMcSlabRColumn(rateSlab)) return false;
+      if (field === "mc_rate_slab_r1" && rateSlab !== "R1" && rateSlab !== "W" && rateSlab !== "F") return false;
+      if (field === "mc_rate_slab_w" && rateSlab !== "W") return false;
+      if (field === "mc_rate_slab_f" && rateSlab !== "F") return false;
+    }
     if (field === "ratePerGram" || field === "metal_type") {
       if (shouldUseWeightSilverNotMrp(line)) return true;
       if (line.manualCategory === "gift" || line.mrpMode) return false;

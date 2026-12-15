@@ -761,7 +761,16 @@ export function ErpQuotePdfDocument({
         <View style={styles.summaryWrap}>
           {[
             { label: 'Items', value: String(totals.count) },
-            { label: 'Total weight', value: formatPdfFooterWeightGm(totals.weight) },
+            ...(totals.goldWeightGm && totals.silverWeightGm
+              ? [
+                  { label: 'Gold weight', value: formatPdfFooterWeightGm(totals.goldWeightGm) },
+                  { label: 'Silver weight', value: formatPdfFooterWeightGm(totals.silverWeightGm) },
+                ]
+              : totals.goldWeightGm
+                ? [{ label: 'Gold weight', value: formatPdfFooterWeightGm(totals.goldWeightGm) }]
+                : totals.silverWeightGm
+                  ? [{ label: 'Silver weight', value: formatPdfFooterWeightGm(totals.silverWeightGm) }]
+                  : [{ label: 'Total weight', value: formatPdfFooterWeightGm(totals.weight) }]),
             ...(ratesUnfixed
               ? totals.mcTotal != null && totals.mcTotal > 0
                 ? [

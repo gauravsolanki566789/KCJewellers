@@ -10,7 +10,7 @@ import {
   type ErpBillSession,
 } from '@/lib/erp-bill-session'
 import { erpLineBillPieceCount } from '@/lib/erp-billing-pricing'
-import { pdfFooterTotalWeightGm } from '@/lib/erp-quote-pdf-weight'
+import { pdfFooterTotalWeightGm, pdfFooterWeightByMetal } from '@/lib/erp-quote-pdf-weight'
 import { computeMetalBillSummary } from '@/lib/erp-metal-bill'
 import {
   computeLineBreakdown,
@@ -36,6 +36,8 @@ export function shouldShowPaymentModeOnEstimatePdf(method?: string | null): bool
 export type ErpQuoteTotals = {
   count: number
   weight: number
+  goldWeightGm?: number
+  silverWeightGm?: number
   subtotal: number
   gst: number
   net: number
@@ -266,9 +268,13 @@ export function computeErpQuoteTotals(bill: ErpBill, slabSettingsRaw?: unknown):
     displayRates: baseRates,
   })
 
+  const metalWt = pdfFooterWeightByMetal(lines, ratesUnfixed, slab)
+
   return {
     count,
     weight,
+    goldWeightGm: metalWt.goldGm > 0 ? metalWt.goldGm : undefined,
+    silverWeightGm: metalWt.silverGm > 0 ? metalWt.silverGm : undefined,
     subtotal,
     gst,
     net,

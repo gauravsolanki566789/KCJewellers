@@ -108,3 +108,11 @@ export function formatSlabRateValue(v: unknown): string {
   if (Number.isInteger(n)) return String(n)
   return String(parseFloat(n.toFixed(4)))
 }
+
+/** Hide MC R / MC SPOT / etc. when that slab is not enabled for the shop. */
+export function shopShowsMcSlabFieldKey(fieldKey: string, settings?: ErpSlabSettings | null): boolean {
+  const slab = MC_FIELD_TO_SLAB[fieldKey]
+  if (!slab) return true
+  const enabled = settings?.enabled_keys?.length ? settings.enabled_keys : [...ERP_SLAB_KEYS]
+  return enabled.includes(slab)
+}

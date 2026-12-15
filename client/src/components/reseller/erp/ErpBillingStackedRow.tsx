@@ -21,7 +21,7 @@ import { formatErpInr } from '@/lib/reseller-erp-modules'
 import type { GstInvoiceItem } from '@/components/reseller/erp/ErpGstInvoiceItemsPanel'
 import { X } from 'lucide-react'
 import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
-import { isSlabRelatedFieldKey, slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
+import { isSlabRelatedFieldKey, shopShowsMcSlabFieldKey, slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
 
 const WEIGHT_BAND: { key: keyof ErpBillLine | 'metal_slab_pct'; label: string }[] = [
   { key: 'weightGm', label: 'NETWT' },
@@ -386,7 +386,7 @@ export function ErpBillingStackedRow({
           <>
             <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
                 {WEIGHT_BAND.filter((f) =>
-                  isManualGridFieldVisible(f.key, line, rateSlab),
+                  isManualGridFieldVisible(f.key, line, rateSlab, shopSlabSettings),
                 ).map((f) => (
                   <label
                     key={f.key}
@@ -399,14 +399,26 @@ export function ErpBillingStackedRow({
               </div>
               <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
                 {CHARGE_BAND.filter((f) => {
-                  if (!isManualGridFieldVisible(f.key, line, rateSlab)) return false
+                  if (!isManualGridFieldVisible(f.key, line, rateSlab, shopSlabSettings)) return false
                   if (f.key === 'stone_charges') return lineHasFinishPicker(line)
                   if (f.key === 'box_charges') return (line.designBoxOptions?.length ?? 0) >= 2
                   if (f.key === 'fixed_price_r') {
                     if (rateSlab === 'W' || rateSlab === 'F') return false
                     return gift || !!line.mrpMode
                   }
-                  if (f.key === 'mc_rate_slab_r') return billingShowsMcSlabRColumn(rateSlab)
+                  if (
+                    f.key === 'mc_rate_slab_r' ||
+                    f.key === 'mc_rate_slab_r1' ||
+                    f.key === 'mc_rate_slab_w' ||
+                    f.key === 'mc_rate_slab_f'
+                  ) {
+                    if (!shopShowsMcSlabFieldKey(f.key, shopSlabSettings)) return false
+                    if (f.key === 'mc_rate_slab_r') return billingShowsMcSlabRColumn(rateSlab)
+                    if (f.key === 'mc_rate_slab_r1') return rateSlab === 'R1' || rateSlab === 'W' || rateSlab === 'F'
+                    if (f.key === 'mc_rate_slab_w') return rateSlab === 'W'
+                    if (f.key === 'mc_rate_slab_f') return rateSlab === 'F'
+                    return false
+                  }
                   if (
                     giftManual &&
                     !shouldUseWeightSilverNotMrp(line) &&
