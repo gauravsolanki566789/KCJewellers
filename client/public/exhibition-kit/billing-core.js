@@ -2073,6 +2073,7 @@ var KcExhibitionBillingModule = (() => {
     articles: ["SILVER ARTICLES", "SILVER ARTICLE"],
     jewellery: ["SILVER JEWELLERY", "SILVER JEWELRY"],
     gold_jewellery: ["GOLD JEWELLERY", "GOLD JEWELRY"],
+    gold_articles: ["GOLD ARTICLES", "GOLD ARTICLE"],
     bullion: ["SILVER BAR", "GRAINS", "SILVER BULLION"],
     gift: ["GIFT ITEMS", "GIFT ITEM"],
     old: ["SILVER JEWELLERY", "SILVER JEWELRY"]
@@ -2088,6 +2089,7 @@ var KcExhibitionBillingModule = (() => {
     const key = code.trim().toUpperCase();
     if (key === "SH") return "shipping";
     if (key === "GJ") return "gold_jewellery";
+    if (key === "GA") return "gold_articles";
     if (key.length !== 1) return null;
     return BILLING_SCAN_SHORTCUTS[key] ?? null;
   }
@@ -2127,7 +2129,7 @@ var KcExhibitionBillingModule = (() => {
       mc_type: null,
       box_charges: 0,
       stone_charges: 0,
-      metal_type: category === "gift" ? null : category === "gold_jewellery" ? "gold" : "silver",
+      metal_type: category === "gift" ? null : category === "gold_jewellery" || category === "gold_articles" ? "gold" : "silver",
       fixed_price: null,
       unitInr: null,
       stock_piece_id: null,

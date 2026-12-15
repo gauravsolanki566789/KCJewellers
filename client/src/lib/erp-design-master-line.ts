@@ -75,14 +75,20 @@ export function isStockMetalLockedLine(
 export function isManualMetalLockedLine(line: Pick<ErpBillLine, 'manualEntry' | 'manualCategory'>): boolean {
   if (!line.manualEntry) return false
   const cat = String(line.manualCategory || '')
-  return cat === 'jewellery' || cat === 'gold_jewellery' || cat === 'articles' || cat === 'bullion'
+  return (
+    cat === 'jewellery' ||
+    cat === 'gold_jewellery' ||
+    cat === 'gold_articles' ||
+    cat === 'articles' ||
+    cat === 'bullion'
+  )
 }
 
 export function lockedManualMetalType(
   line: Pick<ErpBillLine, 'manualCategory' | 'metal_type'>,
 ): string | null {
   const cat = String(line.manualCategory || '')
-  if (cat === 'gold_jewellery') return 'gold'
+  if (cat === 'gold_jewellery' || cat === 'gold_articles') return 'gold'
   if (cat === 'jewellery' || cat === 'articles' || cat === 'bullion') return 'silver'
   const m = String(line.metal_type || '').toLowerCase()
   if (m.includes('gold')) return 'gold'
@@ -146,7 +152,12 @@ export function mergeDesignMasterIntoBillLine(
       | number
       | null
       | undefined,
-    mc_rate: pickField(customerRow, 'mc_rate', defaults, 'mc_rate', line, 'mc_rate') as number | null | undefined,
+    mc_rate: line.mcUserLocked
+      ? line.mc_rate
+      : (pickField(customerRow, 'mc_rate', defaults, 'mc_rate', line, 'mc_rate') as
+          | number
+          | null
+          | undefined),
     mc_rate_catalog: catalogMc ?? line.mc_rate_catalog,
     mc_type:
       normalizeMcTypeInput(customerRow?.mc_type) ??

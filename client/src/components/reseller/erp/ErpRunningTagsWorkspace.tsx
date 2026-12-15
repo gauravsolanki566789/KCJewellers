@@ -6,15 +6,24 @@ import { Check, Copy, Loader2, RefreshCw, Sparkles } from 'lucide-react'
 import { erpBtnGhost, erpBtnPrimary, erpCardCls, erpErr, useErpFlash } from '@/components/reseller/erp/erp-ui'
 import { formatPvGrams } from '@/lib/erp-pv-weight'
 
+type RunningTagKind = 'jewellery' | 'articles' | 'gold_jewellery' | 'gold_articles'
+
 type RunningTag = {
-  kind: 'jewellery' | 'articles'
+  kind: RunningTagKind
   label: string
   barcode: string
   balance_gm: number
   generated_at?: string
 }
 
-const KIND_META: { kind: 'jewellery' | 'articles'; title: string; hint: string; shortcut: string }[] = [
+type TagsState = Record<RunningTagKind, RunningTag | null>
+
+const KIND_META: {
+  kind: RunningTagKind
+  title: string
+  hint: string
+  shortcut: string
+}[] = [
   {
     kind: 'jewellery',
     title: 'Silver jewellery',
@@ -27,7 +36,26 @@ const KIND_META: { kind: 'jewellery' | 'articles'; title: string; hint: string; 
     hint: 'Used when you type A + Enter on Scan & bill',
     shortcut: 'A',
   },
+  {
+    kind: 'gold_jewellery',
+    title: 'Gold jewellery',
+    hint: 'Used when you type GJ + Enter on Scan & bill',
+    shortcut: 'GJ',
+  },
+  {
+    kind: 'gold_articles',
+    title: 'Gold articles',
+    hint: 'Used when you type GA + Enter on Scan & bill',
+    shortcut: 'GA',
+  },
 ]
+
+const EMPTY_TAGS: TagsState = {
+  jewellery: null,
+  articles: null,
+  gold_jewellery: null,
+  gold_articles: null,
+}
 
 function balanceClass(gm: number): string {
   if (gm < 0) return 'text-rose-800'
@@ -36,10 +64,7 @@ function balanceClass(gm: number): string {
 }
 
 export function ErpRunningTagsWorkspace() {
-  const [tags, setTags] = useState<{ jewellery: RunningTag | null; articles: RunningTag | null }>({
-    jewellery: null,
-    articles: null,
-  })
+  const [tags, setTags] = useState<TagsState>(EMPTY_TAGS)
   const [busy, setBusy] = useState(false)
   const [generating, setGenerating] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
@@ -49,13 +74,15 @@ export function ErpRunningTagsWorkspace() {
   const load = useCallback(async () => {
     setBusy(true)
     try {
-      const res = await axios.get<{ tags: { jewellery: RunningTag | null; articles: RunningTag | null } }>(
-        '/api/reseller/erp/running-tags',
-        { params: { refresh: 1 } },
-      )
+      const res = await axios.get<{ tags: Partial<TagsState> }>('/api/reseller/erp/running-tags', {
+        params: { refresh: 1 },
+      })
+      const t = res.data.tags || {}
       setTags({
-        jewellery: res.data.tags?.jewellery || null,
-        articles: res.data.tags?.articles || null,
+        jewellery: (t.jewellery as RunningTag | null) || null,
+        articles: (t.articles as RunningTag | null) || null,
+        gold_jewellery: (t.gold_jewellery as RunningTag | null) || null,
+        gold_articles: (t.gold_articles as RunningTag | null) || null,
       })
     } catch (e) {
       setMsgTone('err')
@@ -63,13 +90,13 @@ export function ErpRunningTagsWorkspace() {
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [setMsg])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  const generate = async (kind: 'jewellery' | 'articles') => {
+  const generate = async (kind: RunningTagKind) => {
     if (generating) return
     setGenerating(kind)
     setMsg(null)

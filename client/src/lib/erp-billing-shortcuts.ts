@@ -19,6 +19,7 @@ export type BillingManualCategory =
   | 'articles'
   | 'jewellery'
   | 'gold_jewellery'
+  | 'gold_articles'
   | 'bullion'
   | 'gift'
   | 'old'
@@ -27,6 +28,7 @@ const CATEGORY_LABELS: Record<BillingManualCategory, string[]> = {
   articles: ['SILVER ARTICLES', 'SILVER ARTICLE'],
   jewellery: ['SILVER JEWELLERY', 'SILVER JEWELRY'],
   gold_jewellery: ['GOLD JEWELLERY', 'GOLD JEWELRY'],
+  gold_articles: ['GOLD ARTICLES', 'GOLD ARTICLE'],
   bullion: ['SILVER BAR', 'GRAINS', 'SILVER BULLION'],
   gift: ['GIFT ITEMS', 'GIFT ITEM'],
   old: ['SILVER JEWELLERY', 'SILVER JEWELRY'],
@@ -46,6 +48,7 @@ export function resolveBillingScanShortcut(code: string): BillingScanToken | nul
   const key = code.trim().toUpperCase()
   if (key === 'SH') return 'shipping'
   if (key === 'GJ') return 'gold_jewellery'
+  if (key === 'GA') return 'gold_articles'
   if (key.length !== 1) return null
   return BILLING_SCAN_SHORTCUTS[key] ?? null
 }
@@ -194,7 +197,7 @@ export function createManualBillLine(
     metal_type:
       category === 'gift'
         ? null
-        : category === 'gold_jewellery'
+        : category === 'gold_jewellery' || category === 'gold_articles'
           ? 'gold'
           : 'silver',
     fixed_price: null,

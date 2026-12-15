@@ -63,7 +63,11 @@ import {
   mergeEstimateLines,
   validateEstimatesForCombinedBilling,
 } from '@/lib/erp-combine-estimates'
-import { collectRunningTagBarcodeKeys, isRunningTagLineBarcode } from '@/lib/erp-running-tag-barcode'
+import {
+  collectRunningTagBarcodeKeys,
+  isRunningTagLineBarcode,
+  type RunningTagsByKind,
+} from '@/lib/erp-running-tag-barcode'
 import {
   hasValidGstin,
   previewLedgerLane,
@@ -458,10 +462,13 @@ export function ErpBillingWorkspace() {
   const [defaultPlaceOfSupply, setDefaultPlaceOfSupply] = useState('')
   const [rateSlab, setRateSlab] = useState<ErpRateSlab>('R')
   const [lines, setLines] = useState<ErpBillLine[]>([])
-  const [runningTags, setRunningTags] = useState<{
-    jewellery: { barcode: string } | null
-    articles: { barcode: string } | null
-  }>({ jewellery: null, articles: null })
+  const [runningTags, setRunningTags] = useState<RunningTagsByKind>({
+    jewellery: null,
+    articles: null,
+    gold_jewellery: null,
+    gold_articles: null,
+  })
+  const slabREnabled = shopSlabSettings.enabled_keys.includes('R')
   const runningTagBarcodeKeys = useMemo(
     () => collectRunningTagBarcodeKeys(runningTags),
     [runningTags],
@@ -559,16 +566,21 @@ export function ErpBillingWorkspace() {
   cellDraftsRef.current = cellDrafts
   const manualCellRefs = useRef<Record<string, HTMLInputElement | HTMLSelectElement | null>>({})
 
-  const quoteOutputMode = useMemo(
-    () =>
-      resolveQuoteOutputModeForSlab(
-        rateSlab,
-        workstation.quoteOutputMode,
-        shopQuoteOutputMode,
-        quoteOutputOverride,
-      ),
-    [rateSlab, workstation.quoteOutputMode, shopQuoteOutputMode, quoteOutputOverride],
-  )
+  const quoteOutputMode = useMemo(() => {
+    let mode = resolveQuoteOutputModeForSlab(
+      rateSlab,
+      workstation.quoteOutputMode,
+      shopQuoteOutputMode,
+      quoteOutputOverride,
+    )
+    if (
+      !slabREnabled &&
+      (mode === 'epson' || mode === 'bills_banao' || mode === 'both')
+    ) {
+      mode = 'pdf'
+    }
+    return mode
+  }, [rateSlab, workstation.quoteOutputMode, shopQuoteOutputMode, quoteOutputOverride, slabREnabled])
 
   const generateQuoteButtonLabel = useMemo(() => {
     const prefix = editingBillId ? 'Update & ' : 'Generate '
@@ -589,13 +601,18 @@ export function ErpBillingWorkspace() {
   const tableCols = useMemo(
     () =>
       TABLE_COLS.filter(
-        (c) => c.key !== 'mc_rate_slab_r' || billingShowsMcSlabRColumn(rateSlab),
+        (c) =>
+          (c.key !== 'mc_rate_slab_r' || (slabREnabled && billingShowsMcSlabRColumn(rateSlab))) &&
+          (c.key !== 'mc_rate_slab_r1' || shopSlabSettings.enabled_keys.includes('R1')) &&
+          (c.key !== 'mc_rate_slab_w' || shopSlabSettings.enabled_keys.includes('W')) &&
+          (c.key !== 'mc_rate_slab_f' || shopSlabSettings.enabled_keys.includes('F')) &&
+          (c.key !== 'fixed_price_r' || slabREnabled),
       ).map((c) =>
         isSlabRelatedFieldKey(c.key)
           ? { ...c, label: slabRelatedFieldLabel(c.key, shopSlabSettings.labels) }
           : c,
       ),
-    [rateSlab, shopSlabSettings.labels],
+    [rateSlab, shopSlabSettings.labels, slabREnabled, shopSlabSettings.enabled_keys],
   )
 
   useEffect(() => {
@@ -604,18 +621,20 @@ export function ErpBillingWorkspace() {
 
   useEffect(() => {
     void axios
-      .get<{ tags?: { jewellery?: { barcode?: string } | null; articles?: { barcode?: string } | null } }>(
-        '/api/reseller/erp/running-tags',
-      )
+      .get<{ tags?: RunningTagsByKind }>('/api/reseller/erp/running-tags')
       .then((res) => {
         const t = res.data.tags || {}
+        const pick = (row?: { barcode?: string | null } | null) =>
+          row?.barcode ? { barcode: String(row.barcode) } : null
         setRunningTags({
-          jewellery: t.jewellery?.barcode ? { barcode: String(t.jewellery.barcode) } : null,
-          articles: t.articles?.barcode ? { barcode: String(t.articles.barcode) } : null,
+          jewellery: pick(t.jewellery),
+          articles: pick(t.articles),
+          gold_jewellery: pick(t.gold_jewellery),
+          gold_articles: pick(t.gold_articles),
         })
       })
       .catch(() => {
-        setRunningTags({ jewellery: null, articles: null })
+        setRunningTags({ jewellery: null, articles: null, gold_jewellery: null, gold_articles: null })
       })
   }, [])
 
@@ -837,9 +856,9 @@ export function ErpBillingWorkspace() {
         !(metalLedgerOn && isLineRateUnfixed(line))
       ) {
         next.ratePerGram = resolveErpSilverMetalRatePerG(slab, s, wholesaleSilver, silverOffset)
-      } else if (!line.rateLocked) {
+      } else if (!line.rateLocked && !(metalLedgerOn && isLineRateUnfixed(line))) {
         const pinned = Number(line.ratePerGram)
-        const lineFixed = pinned > 0 && !(metalLedgerOn && isLineRateUnfixed(line))
+        const lineFixed = pinned > 0
         if (lineFixed) {
           next.ratePerGram = Math.round(pinned * 100) / 100
         } else {
@@ -1552,7 +1571,7 @@ export function ErpBillingWorkspace() {
       try {
         if (shortcut !== 'old' && shortcut !== 'shipping') {
           const metalHint =
-            shortcut === 'gold_jewellery'
+            shortcut === 'gold_jewellery' || shortcut === 'gold_articles'
               ? 'gold'
               : shortcut === 'jewellery' || shortcut === 'articles' || shortcut === 'bullion'
                 ? 'silver'
@@ -1578,16 +1597,23 @@ export function ErpBillingWorkspace() {
             ? runningTags.jewellery?.barcode
             : shortcut === 'articles'
               ? runningTags.articles?.barcode
-              : undefined
+              : shortcut === 'gold_jewellery'
+                ? runningTags.gold_jewellery?.barcode
+                : shortcut === 'gold_articles'
+                  ? runningTags.gold_articles?.barcode
+                  : undefined
         const baseLine =
           shortcut === 'shipping'
             ? createShippingBillLine(invoiceItem, usedCodes)
             : createManualBillLine(shortcut, invoiceItem, rateSlab, usedCodes, runningTagBc)
-        const line = recalcLine(baseLine, {
-          rates,
-          goldPerG: pg.gold,
-          silverPerG: pg.silver,
-        })
+        const line = recalcLine(
+          metalLedgerOn ? { ...baseLine, rateLocked: true, ratePerGram: null } : baseLine,
+          {
+            rates,
+            goldPerG: pg.gold,
+            silverPerG: pg.silver,
+          },
+        )
         setLines((prev) => [...prev, line])
         setScanCode('')
         const lineKey = line.code || `manual-${Date.now()}`
@@ -2881,14 +2907,15 @@ export function ErpBillingWorkspace() {
     }
     let storageKey: keyof ErpBillLine | 'metal_slab_pct' =
       k === 'mc_rate_slab_r' ? mcSlabFieldForBillingSlab(rateSlab) : k
-    if (k === 'mc_rate' && erpSlabUsesWholesaleMetal(rateSlab)) {
+    if (k === 'mc_rate' && erpSlabUsesWholesaleMetal(rateSlab) && !line.mcUserLocked) {
       storageKey = mcSlabFieldForBillingSlab(rateSlab)
     }
     const patch: Partial<ErpBillLine> = {
       [storageKey]: parsed,
     } as Partial<ErpBillLine>
-    if (k === 'mc_rate' && erpSlabUsesWholesaleMetal(rateSlab)) {
+    if (k === 'mc_rate') {
       patch.mc_rate = parsed
+      patch.mcUserLocked = true
     }
     if (k === 'weightGm') {
       patch.originalWeightGm = parsed
@@ -3583,7 +3610,7 @@ export function ErpBillingWorkspace() {
             </div>
             {quoteMenuOpen ? (
               <ul className="absolute right-0 z-30 mt-1 min-w-[14rem] overflow-hidden rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white shadow-lg">
-                {rateSlab === 'R' ? (
+                {slabREnabled && rateSlab === 'R' ? (
                   <>
                     <li>
                       <button
@@ -3625,7 +3652,7 @@ export function ErpBillingWorkspace() {
                     PDF estimate
                   </button>
                 </li>
-                {rateSlab === 'R' ? (
+                {slabREnabled && rateSlab === 'R' ? (
                   <li>
                     <button
                       type="button"

@@ -123,11 +123,7 @@ export function ErpNonMetalPanel() {
                 Save non-metal
               </button>
             </div>
-          ) : (
-            <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
-              Open Jainav mode to add, edit, or delete non-metals.
-            </p>
-          )}
+          ) : null}
           {err ? <p className="text-[11px] text-rose-700">{err}</p> : null}
         </div>
       ) : null}

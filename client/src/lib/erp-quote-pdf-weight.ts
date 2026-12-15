@@ -40,6 +40,14 @@ export function pdfFooterTotalWeightGm(
       }
       sum += perPc * qty
     } else {
+      const metal = String(line.metal_type || '').toLowerCase()
+      if (metal.startsWith('gold')) {
+        const purity = Number(line.purity) || 0
+        if (purity > 0) {
+          sum += (net * purity) / 100 * qty
+          continue
+        }
+      }
       sum += net * qty
     }
   }

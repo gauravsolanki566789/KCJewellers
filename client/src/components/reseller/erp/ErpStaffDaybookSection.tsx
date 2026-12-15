@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import axios from '@/lib/axios'
 import { erpBtnGhost, erpBtnPrimary, erpCardCls, erpInputCls } from '@/components/reseller/erp/erp-ui'
+import { useAuth } from '@/hooks/useAuth'
+import { previewStaffDaybookPdf } from '@/lib/erp-ledger-staff-daybook-pdf'
+import { formatErpDateDdMmYyyy } from '@/lib/erp-date-format'
 
 type DaybookRow = {
   source: string
@@ -48,6 +51,7 @@ export function ErpStaffDaybookSection({
   const [report, setReport] = useState<Report | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const auth = useAuth()
 
   const load = useCallback(async () => {
     setBusy(true)
@@ -149,7 +153,39 @@ export function ErpStaffDaybookSection({
         <button type="button" className={erpBtnGhost} disabled={!report} onClick={downloadCsv}>
           Download Excel
         </button>
-        <button type="button" className={erpBtnGhost} disabled={!report} onClick={() => window.print()}>
+        <button
+          type="button"
+          className={erpBtnGhost}
+          disabled={!report}
+          onClick={() => {
+            if (!report) return
+            const u = auth.user as Record<string, unknown> | null | undefined
+            const shopName =
+              String(u?.shop_name || u?.business_name || u?.name || '').trim() || undefined
+            const periodLabel = `${formatErpDateDdMmYyyy(from)} to ${formatErpDateDdMmYyyy(to)}`
+            void previewStaffDaybookPdf({
+              shopName,
+              staff: staff || 'All staff',
+              periodLabel,
+              opening: report.opening,
+              closing: report.closing,
+              rows: report.rows.map((r) => ({
+                date: r.date,
+                staff: r.staff,
+                source: r.source,
+                entry_type: r.entry_type,
+                ref: r.ref,
+                metal: r.metal,
+                amount_inr: r.amount_inr,
+                metal_gm: r.metal_gm,
+                cash_balance_inr: r.cash_balance_inr,
+                gold_balance_gm: r.gold_balance_gm,
+                silver_balance_gm: r.silver_balance_gm,
+                narration: r.narration,
+              })),
+            })
+          }}
+        >
           Preview PDF
         </button>
       </div>

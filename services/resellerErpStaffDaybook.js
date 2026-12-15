@@ -1,6 +1,6 @@
 /**
- * Staff daybook — every ledger entry and bill saved by one operator,
- * with running cash and metal (gold / silver) balances for the period.
+ * Staff daybook — ledger entries (cash + metal) and bills as activity rows.
+ * Cash balance counts only ledger money (payment in/out, etc.), not unpaid sale totals.
  */
 
 function round2(n) {
@@ -10,22 +10,35 @@ function round3(n) {
     return Math.round(Number(n || 0) * 1000) / 1000;
 }
 
-function cashSign(entryType) {
+function ledgerCashDelta(entryType, amountInr) {
     const t = String(entryType || '').toLowerCase();
-    if (/out|expense|salary|debit|purchase|issue/.test(t) && !/payment_in|received/.test(t)) return -1;
-    if (t === 'payment_out' || t === 'expense' || t === 'salary') return -1;
-    return 1;
+    const amt = Number(amountInr) || 0;
+    if (amt <= 0) return 0;
+    if (t === 'payment_in' || t === 'bill_advance' || t === 'suspense_in') return amt;
+    if (t === 'payment_out' || t === 'expense' || t === 'salary') return -amt;
+    if (t === 'purchase' || t === 'metal_issue') return -amt;
+    if (t === 'adjustment') return amt;
+    return 0;
 }
 
-function metalSign(entryType) {
+function ledgerMetalDelta(entryType, metalGm, jewelleryMetal) {
     const t = String(entryType || '').toLowerCase();
-    if (/issue|out|sale/.test(t)) return -1;
-    return 1;
+    const g = Number(metalGm) || 0;
+    if (Math.abs(g) < 0.0005) return { gold: 0, silver: 0 };
+    const metal = String(jewelleryMetal || '').toLowerCase();
+    let sign = 1;
+    if (t === 'metal_issue' || t === 'metal_apply') sign = -1;
+    const delta = sign * g;
+    if (metal.startsWith('gold')) return { gold: delta, silver: 0 };
+    if (metal.startsWith('silver')) return { gold: 0, silver: delta };
+    return { gold: 0, silver: delta };
 }
+
+const BILL_VOID = new Set(['cancelled', 'canceled', 'void', 'draft']);
 
 async function buildStaffDaybook(query, resellerUserId, opts) {
     const from = opts.from || '2000-01-01';
-    const to = opts.to || '2100-01-01';
+    const to = opts.to || '2100-12-31';
     const staff = String(opts.staff || '').trim();
     const staffSql = staff ? `AND lower(trim(COALESCE(created_by_name, ''))) = lower(trim($4))` : '';
     const params = staff ? [resellerUserId, from, to, staff] : [resellerUserId, from, to];
@@ -47,6 +60,7 @@ async function buildStaffDaybook(query, resellerUserId, opts) {
          WHERE reseller_user_id = $1
            AND COALESCE(bill_date, created_at::date) >= $2::date
            AND COALESCE(bill_date, created_at::date) <= $3::date
+           AND lower(COALESCE(status, '')) NOT IN ('cancelled', 'canceled', 'void')
            ${staffSql}
          ORDER BY COALESCE(bill_date, created_at::date), created_at, id`,
         params,
@@ -60,25 +74,15 @@ async function buildStaffDaybook(query, resellerUserId, opts) {
          WHERE reseller_user_id = $1 AND entry_date < $2::date ${beforeStaff}`,
         beforeParams,
     );
-    const priorBills = await query(
-        `SELECT bill_type AS entry_type, total_inr AS amount_inr
-         FROM reseller_erp_bills
-         WHERE reseller_user_id = $1 AND COALESCE(bill_date, created_at::date) < $2::date ${beforeStaff}`,
-        beforeParams,
-    );
 
     let openCash = 0;
     let openGold = 0;
     let openSilver = 0;
     for (const r of priorLedger) {
-        openCash += cashSign(r.entry_type) * Number(r.amount_inr || 0);
-        const g = metalSign(r.entry_type) * Number(r.metal_gm || 0);
-        const metal = String(r.jewellery_metal || '').toLowerCase();
-        if (metal.startsWith('gold')) openGold += g;
-        else if (metal.startsWith('silver')) openSilver += g;
-    }
-    for (const r of priorBills) {
-        openCash += cashSign(r.entry_type) * Number(r.amount_inr || 0);
+        openCash += ledgerCashDelta(r.entry_type, r.amount_inr);
+        const md = ledgerMetalDelta(r.entry_type, r.metal_gm, r.jewellery_metal);
+        openGold += md.gold;
+        openSilver += md.silver;
     }
 
     const rows = [
@@ -96,31 +100,34 @@ async function buildStaffDaybook(query, resellerUserId, opts) {
             amount_inr: round2(r.amount_inr),
             metal_gm: round3(r.metal_gm),
         })),
-        ...bills.map((r) => ({
-            source: 'bill',
-            id: r.id,
-            at: r.created_at,
-            date: r.entry_date,
-            entry_type: r.entry_type,
-            staff: r.created_by_name || '',
-            ref: r.reference_no || '',
-            narration: r.narration || r.status || '',
-            category: 'bill',
-            metal: '',
-            amount_inr: round2(r.amount_inr),
-            metal_gm: 0,
-        })),
+        ...bills
+            .filter((r) => !BILL_VOID.has(String(r.status || '').toLowerCase()))
+            .map((r) => ({
+                source: 'bill',
+                id: r.id,
+                at: r.created_at,
+                date: r.entry_date,
+                entry_type: r.entry_type,
+                staff: r.created_by_name || '',
+                ref: r.reference_no || '',
+                narration: r.narration || r.status || '',
+                category: 'bill',
+                metal: '',
+                amount_inr: round2(r.amount_inr),
+                metal_gm: 0,
+            })),
     ].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.at).localeCompare(String(b.at)));
 
     let cash = openCash;
     let gold = openGold;
     let silver = openSilver;
     const lined = rows.map((r) => {
-        cash += cashSign(r.entry_type) * Number(r.amount_inr || 0);
-        const g = metalSign(r.entry_type) * Number(r.metal_gm || 0);
-        const metal = String(r.metal || '').toLowerCase();
-        if (metal.startsWith('gold')) gold += g;
-        else if (metal.startsWith('silver')) silver += g;
+        if (r.source === 'ledger') {
+            cash += ledgerCashDelta(r.entry_type, r.amount_inr);
+            const md = ledgerMetalDelta(r.entry_type, r.metal_gm, r.metal);
+            gold += md.gold;
+            silver += md.silver;
+        }
         return {
             ...r,
             cash_balance_inr: round2(cash),

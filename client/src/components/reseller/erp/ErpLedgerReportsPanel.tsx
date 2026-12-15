@@ -26,6 +26,10 @@ import {
   customerBalancesReportToPdfPayload,
   previewCustomerBalancesPdf,
 } from '@/lib/erp-ledger-customer-balances-pdf'
+import {
+  buildMetalBalancesPeriodLabel,
+  previewMetalBalancesByTypePdf,
+} from '@/lib/erp-ledger-metal-balances-pdf'
 import { ErpLedgerSalesReportsSection } from '@/components/reseller/erp/ErpLedgerSalesReportsSection'
 import { ErpStaffDaybookSection } from '@/components/reseller/erp/ErpStaffDaybookSection'
 import { ErpLedgerGstFilingSummarySection } from '@/components/reseller/erp/ErpLedgerGstFilingSummarySection'
@@ -292,13 +296,29 @@ export function ErpLedgerReportsPanel({
   }
 
   const previewPdf = async () => {
-    if (!data?.rows?.length) return
     setBusy(true)
     setErr(null)
     try {
       const u = auth.user as Record<string, unknown> | null | undefined
       const shopName =
         String(u?.shop_name || u?.business_name || u?.name || '').trim() || undefined
+      if (activeReport === 'metal_balances_by_type') {
+        if (!metalByType?.rows?.length) return
+        await previewMetalBalancesByTypePdf({
+          shopName,
+          periodLabel: buildMetalBalancesPeriodLabel(onDate ? '' : from, onDate ? '' : to, onDate),
+          summary: metalByType.summary,
+          rows: metalByType.rows.map((r) => ({
+            name: r.name,
+            mobile: r.mobile,
+            gold_balance_gm: r.gold_balance_gm,
+            silver_balance_gm: r.silver_balance_gm,
+            total_metal_balance_gm: r.total_metal_balance_gm,
+          })),
+        })
+        return
+      }
+      if (!data?.rows?.length) return
       await previewCustomerBalancesPdf(
         customerBalancesReportToPdfPayload(data, {
           from: onDate ? '' : from,
@@ -533,7 +553,12 @@ export function ErpLedgerReportsPanel({
           <button
             type="button"
             className={erpBtnGhost}
-            disabled={busy || !data?.rows?.length}
+            disabled={
+              busy ||
+              (activeReport === 'metal_balances_by_type'
+                ? !metalByType?.rows?.length
+                : !data?.rows?.length)
+            }
             onClick={() => void previewPdf()}
           >
             <FileText className="size-4" />

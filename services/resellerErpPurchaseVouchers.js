@@ -3,7 +3,7 @@
  */
 
 const { randomUUID } = require('crypto');
-const { requireJainavUnlockedAdmin, isErpShopAdmin } = require('./resellerErpOperators');
+const { requireJainavUnlockedAdmin, isErpShopAdmin, getSessionOperator } = require('./resellerErpOperators');
 const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSettings');
 const { roundMetalGm, normalizeJewelleryMetal } = require('./erpLedgerMetal');
 const { istTodayIso } = require('./erpDateNormalize');
@@ -870,13 +870,19 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
             const ledgerNarration =
                 narration ||
                 `${catBit}${jewelleryMetal === 'gold' ? 'Gold ' : ''}Stock purchase ${pvNumber} · ${weightGm.toFixed(3)} g`;
+            const op = getSessionOperator(req);
+            const staffName =
+                String(op?.displayName || op?.username || req.user?.name || req.user?.email || '')
+                    .trim()
+                    .slice(0, 255) || null;
             const ledgerRows = await query(
                 `INSERT INTO reseller_erp_ledger_entries (
                     reseller_user_id, entry_date, entry_type, amount_inr, payment_mode,
                     reference_no, counterparty_name, narration, is_suspense, ledger_scope,
                     pv_id, weight_kg, metal_gm, customer_id, jewellery_metal, ledger_category,
-                    purchased_as_job_work
-                 ) VALUES ($1,$2,'purchase',$3,$4,$5,$6,$7,false,'official',$8,$9,$10,$11,$12,$13,$14)
+                    purchased_as_job_work,
+                    created_by_user_id, created_by_operator_id, created_by_name
+                 ) VALUES ($1,$2,'purchase',$3,$4,$5,$6,$7,false,'official',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
                  RETURNING id`,
                 [
                     req.user.id,
@@ -893,6 +899,9 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                     jewelleryMetal,
                     pvCategory,
                     purchasedAsJobWork,
+                    req.user.id,
+                    op?.id || null,
+                    staffName,
                 ],
             );
 

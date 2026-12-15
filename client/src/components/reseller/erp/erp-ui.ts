@@ -142,6 +142,8 @@ export type ErpBillLine = {
   /** When true, Rate column stays empty (rate unfix). */
   rateLocked?: boolean
   mc_rate?: number | null
+  /** Cashier typed MC — do not overwrite from customer slab / design master. */
+  mcUserLocked?: boolean
   /** List/catalog MC rate before slab overlay (stock mc_rate); used for print/display. */
   mc_rate_catalog?: number | null
   mc_type?: string | null
@@ -189,7 +191,15 @@ export type ErpBillLine = {
   manualEntry?: boolean
   /** True while A/S/B/G stacked editor is open; collapses to the normal table row when done */
   manualEntryOpen?: boolean
-  manualCategory?: 'articles' | 'jewellery' | 'gold_jewellery' | 'bullion' | 'gift' | 'old' | 'shipping'
+  manualCategory?:
+    | 'articles'
+    | 'jewellery'
+    | 'gold_jewellery'
+    | 'gold_articles'
+    | 'bullion'
+    | 'gift'
+    | 'old'
+    | 'shipping'
   /** Old silver exchange — dust/stone deduction (g). */
   oldDustStoneGm?: number | null
   /** Old silver exchange — payout % of gross weight (e.g. 92). */

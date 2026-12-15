@@ -4,10 +4,12 @@
 
 const { requireErpModule } = require('./resellerErpOperators');
 
-const KINDS = ['jewellery', 'articles'];
+const KINDS = ['jewellery', 'articles', 'gold_jewellery', 'gold_articles'];
 const KIND_LABELS = {
     jewellery: 'Silver jewellery',
     articles: 'Silver articles',
+    gold_jewellery: 'Gold jewellery',
+    gold_articles: 'Gold articles',
 };
 
 function roundGm(n) {
@@ -26,6 +28,8 @@ function normalizeKind(raw) {
         .toLowerCase();
     if (k === 'jewelry' || k === 'silver_jewellery' || k === 'silver-jewellery') return 'jewellery';
     if (k === 'article' || k === 'silver_articles' || k === 'silver-articles') return 'articles';
+    if (k === 'gj' || k === 'gold-jewellery') return 'gold_jewellery';
+    if (k === 'ga' || k === 'gold-articles') return 'gold_articles';
     return KINDS.includes(k) ? k : null;
 }
 
@@ -46,13 +50,20 @@ async function ensureRunningTagsSchema(pool) {
             generated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
             CONSTRAINT reseller_erp_running_tags_kind_chk
-                CHECK (kind IN ('jewellery', 'articles')),
+                CHECK (kind IN ('jewellery', 'articles', 'gold_jewellery', 'gold_articles')),
             UNIQUE (reseller_user_id, kind),
             UNIQUE (reseller_user_id, barcode)
         );
         CREATE INDEX IF NOT EXISTS idx_reseller_erp_running_tags_reseller
             ON reseller_erp_running_tags (reseller_user_id);
     `);
+    await pool.query(`
+        ALTER TABLE reseller_erp_running_tags
+            DROP CONSTRAINT IF EXISTS reseller_erp_running_tags_kind_chk;
+        ALTER TABLE reseller_erp_running_tags
+            ADD CONSTRAINT reseller_erp_running_tags_kind_chk
+                CHECK (kind IN ('jewellery', 'articles', 'gold_jewellery', 'gold_articles'));
+    `).catch(() => {});
 }
 
 function mapTag(row) {
@@ -340,7 +351,11 @@ async function generateUniqueNineDigit(query, resellerUserId) {
 
 async function generateRunningTag(query, resellerUserId, kindRaw) {
     const kind = normalizeKind(kindRaw);
-    if (!kind) throw Object.assign(new Error('kind must be jewellery or articles'), { status: 400 });
+    if (!kind) {
+        throw Object.assign(new Error('kind must be jewellery, articles, gold_jewellery, or gold_articles'), {
+            status: 400,
+        });
+    }
     const existing = await query(
         `SELECT * FROM reseller_erp_running_tags
          WHERE reseller_user_id = $1 AND kind = $2 LIMIT 1`,
@@ -507,7 +522,12 @@ function registerResellerErpRunningTagRoutes(app, deps) {
         try {
             const includeAllSales = req.session?.shadowUnlocked === true;
             const tags = await recomputeRunningTagBalances(query, req.user.id, { includeAllSales });
-            const byKind = { jewellery: null, articles: null };
+            const byKind = {
+                jewellery: null,
+                articles: null,
+                gold_jewellery: null,
+                gold_articles: null,
+            };
             for (const t of tags) {
                 if (t && KINDS.includes(t.kind)) byKind[t.kind] = t;
             }

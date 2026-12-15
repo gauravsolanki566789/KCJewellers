@@ -101,7 +101,7 @@ export function applyCustomerSlabToLine(
   return {
     ...line,
     wastage_pct: pickNum(wastageBySlab ?? row.wastage_pct, line.wastage_pct),
-    mc_rate: pickNum(row.mc_rate, line.mc_rate),
+    mc_rate: line.mcUserLocked ? line.mc_rate : pickNum(row.mc_rate, line.mc_rate),
     mc_rate_catalog: pickNum(row.mc_rate, line.mc_rate_catalog ?? line.mc_rate),
     mc_type: normalizeMcTypeInput(row.mc_type) ?? line.mc_type,
     mc_rate_slab_r: pickNum(row.mc_rate_slab_r, line.mc_rate_slab_r),
