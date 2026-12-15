@@ -27,6 +27,7 @@ import {
   previewCustomerBalancesPdf,
 } from '@/lib/erp-ledger-customer-balances-pdf'
 import { ErpLedgerSalesReportsSection } from '@/components/reseller/erp/ErpLedgerSalesReportsSection'
+import { ErpStaffDaybookSection } from '@/components/reseller/erp/ErpStaffDaybookSection'
 import { ErpLedgerGstFilingSummarySection } from '@/components/reseller/erp/ErpLedgerGstFilingSummarySection'
 import { ErpCounterWiseReport } from '@/components/reseller/erp/ErpCounterWiseReport'
 import { ErpCounterWiseDaybookReport } from '@/components/reseller/erp/ErpCounterWiseDaybookReport'
@@ -43,6 +44,7 @@ type ReportId =
   | 'counter_wise'
   | 'counter_wise_daybook'
   | 'metal_purity_stock'
+  | 'staff_daybook'
 
 type ReportMeta = {
   id: ReportId
@@ -328,6 +330,12 @@ export function ErpLedgerReportsPanel({
         }
     const allReports = [
       ...REPORTS,
+      {
+        id: 'staff_daybook' as const,
+        title: 'Staff daybook',
+        description: 'Every entry by staff — cash, gold, silver, opening and closing',
+        icon: FileText,
+      },
       salesReport,
       ...(!laneMode
         ? [
@@ -425,6 +433,16 @@ export function ErpLedgerReportsPanel({
   if (activeReport === 'counter_wise_daybook') {
     return (
       <ErpCounterWiseDaybookReport
+        defaultFrom={defaultFrom}
+        defaultTo={defaultTo}
+        onBack={() => setActiveReport(null)}
+      />
+    )
+  }
+
+  if (activeReport === 'staff_daybook') {
+    return (
+      <ErpStaffDaybookSection
         defaultFrom={defaultFrom}
         defaultTo={defaultTo}
         onBack={() => setActiveReport(null)}

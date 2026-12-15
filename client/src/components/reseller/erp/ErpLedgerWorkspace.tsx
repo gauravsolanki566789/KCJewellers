@@ -460,6 +460,8 @@ function emptyPaymentForm(metalLedger = false) {
     ledger_category: '',
     source_metal_entry_id: '',
     issue_pool_pct: '',
+    style_code: '',
+    sku: '',
   }
 }
 
@@ -527,6 +529,7 @@ type PaymentMetalExtraLine = {
   gross_wt_gm: string
   metal_pct: string
   metal_gm: string
+  sku: string
 }
 
 function newPaymentMetalExtraLine(): PaymentMetalExtraLine {
@@ -538,6 +541,7 @@ function newPaymentMetalExtraLine(): PaymentMetalExtraLine {
     gross_wt_gm: '',
     metal_pct: '',
     metal_gm: '',
+    sku: '',
   }
 }
 
@@ -685,6 +689,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
   const [pvForm, setPvForm] = useState(() => emptyPvForm(false))
   const [pvExtraLines, setPvExtraLines] = useState<PvExtraLine[]>([])
   const [payExtraLines, setPayExtraLines] = useState<PaymentMetalExtraLine[]>([])
+  const [payNonMetalLines, setPayNonMetalLines] = useState<
+    { id: string; name: string; grams: string }[]
+  >([])
+  const [nonMetalNames, setNonMetalNames] = useState<string[]>([])
   const [expenseForm, setExpenseForm] = useState(emptyExpenseForm)
   const [shopOpeningInr, setShopOpeningInr] = useState('')
   const [shopOpeningGm, setShopOpeningGm] = useState('')
@@ -725,6 +733,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     const out: string[] = []
     for (const style of styles) {
       for (const sk of style.skus || []) {
+        const metalRaw = sk.metal_type || style.metal_type
+        if (!metalRaw || !metalMatchesPv(metalRaw, pvForm.metal_type)) continue
         if (sk.sku) out.push(sk.sku)
       }
     }
@@ -734,6 +744,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     const out: string[] = []
     for (const s of pvStylesForMetal) {
       for (const sk of s.skus || []) {
+        const metalRaw = sk.metal_type || s.metal_type
+        if (!metalRaw || !metalMatchesPv(metalRaw, pvForm.metal_type)) continue
         if (sk.sku) out.push(sk.sku)
       }
     }
@@ -759,6 +771,36 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     () => pvPurityOptionsForSku(pvForm.sku),
     [pvPurityOptionsForSku, pvForm.sku],
   )
+  const payItemCategory =
+    metalLedgerShop && String(form.ledger_category || '').toLowerCase() === 'item'
+  const payStylesForMetal = useMemo(
+    () => stylesForPvMetal(designTree, form.jewellery_metal),
+    [designTree, form.jewellery_metal],
+  )
+  const paySkuOptions = useMemo(() => {
+    const out: string[] = []
+    for (const s of payStylesForMetal) {
+      for (const sk of s.skus || []) {
+        const metalRaw = sk.metal_type || s.metal_type
+        if (!metalRaw || !metalMatchesPv(metalRaw, form.jewellery_metal)) continue
+        if (sk.sku) out.push(sk.sku)
+      }
+    }
+    return [...new Set(out)]
+  }, [payStylesForMetal, form.jewellery_metal])
+  const payPurityOptions = useMemo(() => {
+    if (form.jewellery_metal !== 'gold') return [] as string[]
+    const sku = normDesignKey(form.sku)
+    if (!sku) return []
+    const set = new Set<string>()
+    for (const s of payStylesForMetal) {
+      for (const sk of s.skus || []) {
+        if (normDesignKey(sk.sku) !== sku) continue
+        if (sk.purity != null && Number.isFinite(Number(sk.purity))) set.add(String(sk.purity))
+      }
+    }
+    return [...set].sort((a, b) => Number(b) - Number(a))
+  }, [payStylesForMetal, form.jewellery_metal, form.sku])
   const pvDraftTotals = useMemo(() => {
     const generalPurchase =
       pvForm.metal_type === 'GENERAL' || pvForm.metal_type === 'OTHER'
@@ -1109,6 +1151,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       .get<{ tree: DesignMasterStyle[] }>('/api/reseller/erp/design-master/tree')
       .then((r) => setDesignTree(r.data.tree || []))
       .catch(() => setDesignTree([]))
+    axios
+      .get<{ kinds: { name: string }[] }>('/api/reseller/erp/non-metal')
+      .then((r) => setNonMetalNames((r.data.kinds || []).map((k) => k.name)))
+      .catch(() => setNonMetalNames([]))
     void axios
       .get<{ categories: LedgerCategoryRow[] }>('/api/reseller/erp/ledger/categories')
       .then((r) => setLedgerCategories(r.data.categories || []))
@@ -1202,7 +1248,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       const bit = `Converted ₹${amount.toFixed(2)} @ ₹${rate}/g → ${metalGm.toFixed(3)} g`
       saveNarration = saveNarration.trim() ? `${saveNarration.trim()} · ${bit}` : bit
     }
-    type MetalLineSave = { gross_wt_gm: string; metal_pct: string; metal_gm: number }
+    type MetalLineSave = { gross_wt_gm: string; metal_pct: string; metal_gm: number; sku: string }
     let metalLines: MetalLineSave[] | null = null
     if (canMultiMetal) {
       const rawLines = [
@@ -1210,6 +1256,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           gross_wt_gm: form.gross_wt_gm,
           metal_pct: form.metal_pct,
           metal_gm: form.metal_gm,
+          sku: form.sku,
         },
         ...payExtraLines,
       ]
@@ -1218,6 +1265,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           gross_wt_gm: String(l.gross_wt_gm || '').trim(),
           metal_pct: String(l.metal_pct || '').trim(),
           metal_gm: paymentLineFineGm(l.gross_wt_gm, l.metal_pct, l.metal_gm),
+          sku: String(l.sku || '').trim(),
         }))
         .filter((l) => Number.isFinite(l.metal_gm) && Math.abs(l.metal_gm) >= 0.0005)
       if (!metalLines.length) {
@@ -1369,17 +1417,23 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                 gross_wt_gm: form.gross_wt_gm,
                 metal_pct: form.metal_pct,
                 metal_gm: metalGm,
+                sku: form.sku,
               },
             ]
       let lastSivNo: string | undefined
       for (let i = 0; i < linesToSave.length; i++) {
         const line = linesToSave[i]
-        const lineNarration =
+        const skuNote =
+          String(form.ledger_category || '').toLowerCase() === 'item' && line.sku
+            ? `SKU ${line.sku}${line.metal_pct ? ` · purity ${line.metal_pct}%` : ''}`
+            : ''
+        const baseNote =
           i === 0
             ? saveNarration
             : saveNarration.trim()
               ? `${saveNarration.trim()} · line ${i + 1}`
               : `Line ${i + 1}`
+        const lineNarration = [baseNote, skuNote].filter(Boolean).join(' · ')
         const saveRes = await axios.post<{
           success?: boolean
           metal_issue?: { bill_number?: string } | null
@@ -1397,8 +1451,19 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           lastSivNo = saveRes.data.metal_issue.bill_number
         }
       }
+      if (payNonMetalLines.some((l) => l.name && Number(l.grams) > 0)) {
+        const direction = form.metal_kind === 'issued' || form.metal_kind === 'fixed_asset_issue' ? 'issued' : 'received'
+        await axios.post('/api/reseller/erp/non-metal/move', {
+          entry_date: form.entry_date,
+          narration: form.narration,
+          lines: payNonMetalLines
+            .filter((l) => l.name && Number(l.grams) > 0)
+            .map((l) => ({ name: l.name, grams: Number(l.grams), direction })),
+        })
+      }
       setForm(emptyPaymentForm(metalLedgerShop))
       setPayExtraLines([])
+      setPayNonMetalLines([])
       setMetalPools([])
       setIssueMaxGrossG(0)
       setPayCustomerQ('')
@@ -2887,6 +2952,53 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     </select>
                   </label>
                 ) : null}
+                {payItemCategory ? (
+                  <>
+                    <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
+                      SKU
+                      <div className="mt-1">
+                        <ErpBillingSuggestField
+                          value={form.sku}
+                          placeholder="Type or pick SKU…"
+                          options={paySkuOptions}
+                          emptyText="No SKUs in design master for this metal"
+                          inputClassName={erpInputCls}
+                          onChange={(v) => setForm({ ...form, sku: v, style_code: '' })}
+                          onCommit={(v) => {
+                            const code = normDesignKey(v)
+                            const match =
+                              paySkuOptions.find((s) => normDesignKey(s) === code) || v.trim()
+                            const hitStyle = payStylesForMetal.find((s) =>
+                              (s.skus || []).some((sk) => normDesignKey(sk.sku) === normDesignKey(match)),
+                            )
+                            setForm({
+                              ...form,
+                              sku: match,
+                              style_code: hitStyle?.style_code || '',
+                              metal_pct: form.jewellery_metal === 'gold' ? '' : form.metal_pct,
+                            })
+                          }}
+                        />
+                      </div>
+                    </label>
+                    {form.jewellery_metal === 'gold' ? (
+                      <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                        Purity %
+                        <div className="mt-1">
+                          <ErpBillingSuggestField
+                            value={form.metal_pct}
+                            placeholder="91.7 / 75 / 37.5…"
+                            options={payPurityOptions.length ? payPurityOptions : ['91.7', '75', '37.5']}
+                            emptyText="Type or pick purity"
+                            inputClassName={erpInputCls}
+                            onChange={(v) => setForm({ ...form, metal_pct: v.replace(/[^\d.]/g, '') })}
+                            onCommit={(v) => setForm({ ...form, metal_pct: v.replace(/[^\d.]/g, '') })}
+                          />
+                        </div>
+                      </label>
+                    ) : null}
+                  </>
+                ) : null}
                 {form.metal_kind === 'issued' ? (
                   <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
                     Shop stock purity (gross g)
@@ -3143,7 +3255,66 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       }
                     >
                       <Plus className="size-4" />
-                      Add another {form.jewellery_metal === 'gold' ? 'gold' : 'silver'} line
+                      Add another {payItemCategory ? 'item' : form.jewellery_metal === 'gold' ? 'gold' : 'silver'} line
+                    </button>
+                    {payNonMetalLines.map((line) => (
+                      <div
+                        key={line.id}
+                        className="grid gap-2 rounded-xl border border-dashed border-[var(--color-slate-700,#e8e4df)] p-3 sm:grid-cols-2"
+                      >
+                        <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                          Non-metal
+                          <select
+                            className={`${erpInputCls} mt-1`}
+                            value={line.name}
+                            onChange={(e) =>
+                              setPayNonMetalLines((rows) =>
+                                rows.map((r) => (r.id === line.id ? { ...r, name: e.target.value } : r)),
+                              )
+                            }
+                          >
+                            <option value="">Select…</option>
+                            {nonMetalNames.map((n) => (
+                              <option key={n} value={n}>
+                                {n}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                          Grams
+                          <input
+                            className={`${erpInputCls} mt-1`}
+                            inputMode="decimal"
+                            value={line.grams}
+                            placeholder="Grams"
+                            onChange={(e) =>
+                              setPayNonMetalLines((rows) =>
+                                rows.map((r) =>
+                                  r.id === line.id ? { ...r, grams: e.target.value.replace(/[^\d.]/g, '') } : r,
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className={`${erpBtnGhost} min-h-[40px] w-full sm:w-auto`}
+                      onClick={() =>
+                        setPayNonMetalLines((rows) => [
+                          ...rows,
+                          {
+                            id: `nm-${Date.now()}`,
+                            name: nonMetalNames[0] || '',
+                            grams: '',
+                          },
+                        ])
+                      }
+                    >
+                      <Plus className="size-4" />
+                      Add non-metal line
                     </button>
                     {payMetalDraftTotals.show ? (
                       <div

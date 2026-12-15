@@ -55,6 +55,22 @@ function customerWastageForSlab(
   return null
 }
 
+function metalBucket(raw: unknown): 'gold' | 'silver' | '' {
+  const s = String(raw || '').toLowerCase()
+  if (s.includes('gold')) return 'gold'
+  if (s.includes('silver')) return 'silver'
+  return ''
+}
+
+/** Scanned stock keeps its own metal. Design master must not turn a silver tag into gold. */
+export function isStockMetalLockedLine(
+  line: Pick<ErpBillLine, 'manualEntry' | 'stock_piece_id' | 'barcode' | 'metal_type'>,
+): boolean {
+  if (line.manualEntry) return false
+  if (line.stock_piece_id != null) return true
+  return Boolean(String(line.barcode || '').trim()) && Boolean(metalBucket(line.metal_type))
+}
+
 /** Manual S / GJ / A / B lines lock metal + invoice item — Design Master must not flip them. */
 export function isManualMetalLockedLine(line: Pick<ErpBillLine, 'manualEntry' | 'manualCategory'>): boolean {
   if (!line.manualEntry) return false
@@ -81,11 +97,22 @@ export function mergeDesignMasterIntoBillLine(
   rateSlab?: string | null,
 ): ErpBillLine {
   if (!defaults && !customerRow) return line
-  if (!defaults) {
+  const stockLocked = isStockMetalLockedLine(line)
+  const stockMetal = stockLocked ? metalBucket(line.metal_type) : ''
+  const defaultsMetal = defaults ? metalBucket(defaults.metal_type) : ''
+  const defaultsOk = !stockLocked || !defaultsMetal || defaultsMetal === stockMetal
+  const safeDefaults = defaultsOk ? defaults : null
+  if (!safeDefaults && !customerRow) return line
+  if (!safeDefaults) {
     return applyCustomerSlabToLine(line, customerRow, rateSlab)
   }
-  const metalLocked = isManualMetalLockedLine(line)
-  const lockedMetal = metalLocked ? lockedManualMetalType(line) : null
+  defaults = safeDefaults
+  const metalLocked = isManualMetalLockedLine(line) || stockLocked
+  const lockedMetal = isManualMetalLockedLine(line)
+    ? lockedManualMetalType(line)
+    : stockLocked
+      ? stockMetal || String(line.metal_type || '')
+      : null
   const catalogMc = numFrom(defaults, 'mc_rate') ?? line.mc_rate_catalog ?? line.mc_rate
   const productName =
     String(defaults.product_name || '').trim() ||

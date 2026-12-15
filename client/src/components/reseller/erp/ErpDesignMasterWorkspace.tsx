@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useErpModuleSession } from '@/hooks/useErpModuleSession'
 import axios from '@/lib/axios'
 import { useErpOperator } from '@/context/ErpOperatorContext'
+import { ErpNonMetalPanel } from '@/components/reseller/erp/ErpNonMetalPanel'
 import {
   DESIGN_METAL_TYPE_OPTIONS,
   groupDesignStylesByMetalType,
@@ -703,6 +704,7 @@ export function ErpDesignMasterWorkspace() {
               stylesScrollTopRef.current = e.currentTarget.scrollTop
             }}
           >
+            <ErpNonMetalPanel />
             {tree.length === 0 ? (
               <li className="text-xs text-[var(--color-jewelry-black,#1a1814)]/45">Add a style to begin.</li>
             ) : (

@@ -778,6 +778,12 @@ async function deleteShadowBillCascade(query, resellerUserId, existingBill) {
          RETURNING id`,
         [resellerUserId, existingBill.id],
     );
+    try {
+        const { recomputeRunningTagBalances } = require('./resellerErpRunningTags');
+        await recomputeRunningTagBalances(query, resellerUserId, { includeAllSales: true });
+    } catch (rt) {
+        console.warn('erp running tags after shadow bill delete:', rt.message);
+    }
     return rows.length;
 }
 

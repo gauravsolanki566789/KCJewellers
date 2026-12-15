@@ -27,12 +27,28 @@ export function useBarcodeWedgeAutoSubmit(
   onSubmitRef.current = onSubmit
   clearRef.current = clear
 
+  const burstStartedAt = useRef(0)
+  const burstLen = useRef(0)
+
   useEffect(() => {
     if (disabled) return
     const trimmed = value.trim()
+    if (!trimmed) {
+      burstStartedAt.current = 0
+      burstLen.current = 0
+      return
+    }
+    if (!burstStartedAt.current || trimmed.length < burstLen.current) {
+      burstStartedAt.current = Date.now()
+    }
+    burstLen.current = trimmed.length
     if (trimmed.length < minLength) return
 
     const timer = window.setTimeout(() => {
+      const elapsed = Date.now() - burstStartedAt.current
+      const perChar = elapsed / Math.max(trimmed.length, 1)
+      // Scanners dump the whole code in one burst. Typed digits wait for Enter.
+      if (perChar > 70) return
       if (busyRef.current) return
       busyRef.current = true
       void Promise.resolve(onSubmitRef.current(trimmed))

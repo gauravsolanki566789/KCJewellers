@@ -1111,6 +1111,11 @@ async function deleteErpBillCascade(query, userId, existingBill) {
          RETURNING id`,
         [userId, ids],
     );
+    try {
+        await recomputeRunningTagBalances(query, userId);
+    } catch (rt) {
+        console.warn('erp running tags after bill delete:', rt.message);
+    }
     return rows.length;
 }
 

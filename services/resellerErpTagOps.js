@@ -366,7 +366,24 @@ function registerTagOpsRoutes(app, deps) {
                     : (n) => allocateSequentialStockBarcodes(queryFn, req.user.id, n);
                 const linkVendorAlias = async (pieceId, alias) => {
                     if (!alias || systemBarcode) return;
-                    await registerBarcodeAliases(queryFn, req.user.id, pieceId, [alias]).catch(() => {});
+                    const sp = `sp_alias_${Number(pieceId) || 0}`;
+                    await client.query(`SAVEPOINT ${sp}`);
+                    try {
+                        await client.query(
+                            `INSERT INTO reseller_erp_stock_barcode_aliases (reseller_user_id, piece_id, alias)
+                             SELECT $1, $2, $3
+                             WHERE NOT EXISTS (
+                               SELECT 1 FROM reseller_erp_stock_barcode_aliases
+                               WHERE reseller_user_id = $1 AND lower(trim(alias)) = lower(trim($3))
+                             )`,
+                            [req.user.id, pieceId, String(alias).trim().slice(0, 128)],
+                        );
+                        await client.query(`RELEASE SAVEPOINT ${sp}`);
+                    } catch (aliasErr) {
+                        await client.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+                        await client.query(`RELEASE SAVEPOINT ${sp}`);
+                        console.warn('erp split vendor alias:', aliasErr.message);
+                    }
                 };
                 const markSystemBarcode = async (pieceId) => {
                     await client.query(
@@ -391,9 +408,12 @@ function registerTagOpsRoutes(app, deps) {
                             avg_weight, gross_weight, purity, wastage_pct, mc_rate, mc_type, pcs,
                             box_charges, stone_charges, stone_wt, metal_type, item_code, image_url,
                             attr_color, attr_stone, fixed_price, bags, bag_wt, rfid_tag,
-                            split_from_barcode, status, payload_json
+                            split_from_barcode, status, payload_json,
+                            mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
+                            metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct
                          ) VALUES (
-                            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,'in_stock',$28::jsonb
+                            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,'in_stock',$28::jsonb,
+                            $29,$30,$31,$32,$33,$34,$35,$36
                          ) RETURNING *`,
                         [
                             req.user.id,
@@ -429,6 +449,14 @@ function registerTagOpsRoutes(app, deps) {
                                 part_label: s.part_label,
                                 kc_system_barcode: true,
                             }),
+                            source.mc_rate_slab_r,
+                            source.mc_rate_slab_r1,
+                            source.mc_rate_slab_w,
+                            source.mc_rate_slab_f,
+                            source.metal_slab_r_pct,
+                            source.metal_slab_r1_pct,
+                            source.metal_slab_w_pct,
+                            source.metal_slab_f_pct,
                         ],
                     );
                     const mapped = mapPieceRow(ins.rows[0]);

@@ -731,8 +731,11 @@ function purityHintMatches(rowPurity, purityHint) {
 
 function pickDesignSkuRow(rows, jewelleryMetalHint, purityHint) {
     if (!rows.length) return null;
-    const metalRows = rows.filter((r) => metalHintMatches(r.metal_type, r.style_metal_type, jewelleryMetalHint));
-    const pool = metalRows.length ? metalRows : rows;
+    const hint = String(jewelleryMetalHint || '').trim();
+    const metalRows = rows.filter((r) => metalHintMatches(r.metal_type, r.style_metal_type, hint));
+    // A silver scan must not fall through to the gold SKU of the same name.
+    if (hint && !metalRows.length) return null;
+    const pool = hint ? metalRows : rows;
     const purityRows = pool.filter((r) => purityHintMatches(r.purity, purityHint));
     return (purityRows.length ? purityRows : pool)[0];
 }
@@ -1816,9 +1819,22 @@ function registerDesignMasterRoutes(app, deps) {
                 const style = String(p.style_code || p.style || '').trim();
                 const sku = String(p.sku || '').trim();
                 if (!style || !sku) continue;
-                const d = await lookupDesignDefaults(query, req.user.id, style, sku);
+                const metal = String(p.metal_type || p.jewellery_metal || p.metal || '').trim();
+                const purityRaw = p.purity != null && p.purity !== '' ? Number(p.purity) : null;
+                const purity = Number.isFinite(purityRaw) ? purityRaw : null;
+                const d = await lookupDesignDefaults(
+                    query,
+                    req.user.id,
+                    style,
+                    sku,
+                    metal || undefined,
+                    purity,
+                );
                 if (!d) continue;
-                const key = `${normKey(style)}|${normKey(sku)}`;
+                const metalKey = metal ? normKey(metal).replace(/[^A-Z]/g, '') : '';
+                const key = metalKey
+                    ? `${normKey(style)}|${normKey(sku)}|${metalKey.startsWith('GOLD') ? 'GOLD' : metalKey.startsWith('SILVER') ? 'SILVER' : metalKey}`
+                    : `${normKey(style)}|${normKey(sku)}`;
                 out[key] = d;
             }
             res.json({ defaults: out });

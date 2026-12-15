@@ -324,11 +324,19 @@ function parseNumericCellValue(v: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-function lineDesignLookupKey(line: Pick<ErpBillLine, 'style_code' | 'sku'>): string | null {
+function lineMetalBucket(line: Pick<ErpBillLine, 'metal_type'>): 'GOLD' | 'SILVER' | '' {
+  const s = String(line.metal_type || '').toLowerCase()
+  if (s.includes('gold')) return 'GOLD'
+  if (s.includes('silver')) return 'SILVER'
+  return ''
+}
+
+function lineDesignLookupKey(line: Pick<ErpBillLine, 'style_code' | 'sku' | 'metal_type'>): string | null {
   const style = String(line.style_code || '').trim().toUpperCase()
   const sku = String(line.sku || '').trim().toUpperCase()
   if (!style || !sku) return null
-  return `${style}|${sku}`
+  const metal = lineMetalBucket(line)
+  return metal ? `${style}|${sku}|${metal}` : `${style}|${sku}`
 }
 
 function productToLine(p: ErpProductHit, code: string, slab: ErpRateSlab = 'R'): ErpBillLine {
@@ -2179,8 +2187,12 @@ export function ErpBillingWorkspace() {
       return
     }
     const pairs = designLookupKeys.split('\n').map((row) => {
-      const [style_code, sku] = row.split('|')
-      return { style_code, sku }
+      const [style_code, sku, metal] = row.split('|')
+      return {
+        style_code,
+        sku,
+        metal_type: metal === 'GOLD' ? 'gold' : metal === 'SILVER' ? 'silver' : undefined,
+      }
     })
     void axios
       .post<{ defaults: Record<string, DesignMasterDefaults> }>(

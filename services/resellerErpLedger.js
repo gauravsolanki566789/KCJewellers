@@ -2834,6 +2834,75 @@ function registerResellerErpLedgerRoutes(app, deps) {
             res.status(500).json({ error: e.message || 'Export failed' });
         }
     });
+
+    const { buildStaffDaybook } = require('./resellerErpStaffDaybook');
+    const nonMetal = require('./resellerErpNonMetal');
+    const { getSessionOperator } = require('./resellerErpOperators');
+
+    app.get('/api/reseller/erp/ledger/reports/staff-daybook', checkAuth, erpGate, async (req, res) => {
+        try {
+            const report = await buildStaffDaybook(query, req.user.id, {
+                from: parseDateOrNull(req.query.from) || new Date().toISOString().slice(0, 10),
+                to: parseDateOrNull(req.query.to) || new Date().toISOString().slice(0, 10),
+                staff: req.query.staff,
+            });
+            res.json(report);
+        } catch (e) {
+            console.error('erp staff daybook:', e);
+            res.status(500).json({ error: e.message || 'Failed to load staff daybook' });
+        }
+    });
+
+    app.get('/api/reseller/erp/non-metal', checkAuth, erpGate, async (req, res) => {
+        try {
+            const kinds = await nonMetal.listNonMetalStock(query, req.user.id);
+            res.json({ kinds, can_edit: req.session?.shadowUnlocked === true });
+        } catch (e) {
+            res.status(500).json({ error: e.message || 'Failed to load non-metal stock' });
+        }
+    });
+
+    app.post('/api/reseller/erp/non-metal', checkAuth, erpGate, async (req, res) => {
+        try {
+            if (req.session?.shadowUnlocked !== true) {
+                return res.status(403).json({ error: 'Add or edit non-metals in Jainav mode' });
+            }
+            await nonMetal.saveNonMetalKind(query, req.user.id, req.body || {});
+            res.json({ success: true, kinds: await nonMetal.listNonMetalStock(query, req.user.id) });
+        } catch (e) {
+            res.status(e.status || 500).json({ error: e.message || 'Save failed' });
+        }
+    });
+
+    app.delete('/api/reseller/erp/non-metal/:id', checkAuth, erpGate, async (req, res) => {
+        try {
+            if (req.session?.shadowUnlocked !== true) {
+                return res.status(403).json({ error: 'Delete non-metals in Jainav mode' });
+            }
+            await nonMetal.deleteNonMetalKind(query, req.user.id, req.params.id);
+            res.json({ success: true, kinds: await nonMetal.listNonMetalStock(query, req.user.id) });
+        } catch (e) {
+            res.status(500).json({ error: e.message || 'Delete failed' });
+        }
+    });
+
+    app.post('/api/reseller/erp/non-metal/move', checkAuth, erpGate, async (req, res) => {
+        try {
+            const op = getSessionOperator(req);
+            const lines = Array.isArray(req.body?.lines) ? req.body.lines : [req.body];
+            for (const line of lines) {
+                if (!line || !line.name) continue;
+                await nonMetal.recordNonMetalMove(query, req.user.id, {
+                    ...line,
+                    entry_date: line.entry_date || req.body.entry_date,
+                    narration: line.narration || req.body.narration,
+                }, op?.displayName || op?.username || null);
+            }
+            res.json({ success: true, kinds: await nonMetal.listNonMetalStock(query, req.user.id) });
+        } catch (e) {
+            res.status(e.status || 500).json({ error: e.message || 'Could not update non-metal stock' });
+        }
+    });
 }
 
 module.exports = {
