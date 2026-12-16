@@ -1154,7 +1154,6 @@ var KcExhibitionBillingModule = (() => {
     return line.mc_rate_slab_r != null || line.mc_rate_slab_r1 != null || line.mc_rate_slab_w != null || line.mc_rate_slab_f != null || line.metal_slab_r_pct != null || line.metal_slab_r1_pct != null || line.metal_slab_w_pct != null || line.metal_slab_f_pct != null;
   }
   function pieceSlabMcRate(line, slab) {
-    if (line.manualEntry) return null;
     if (slab === "Q") {
       if (line.mc_rate_slab_r != null && Number.isFinite(Number(line.mc_rate_slab_r))) {
         return Number(line.mc_rate_slab_r);
@@ -1411,7 +1410,6 @@ var KcExhibitionBillingModule = (() => {
     return "mc_rate_slab_r";
   }
   function explicitPieceSlabMcPerUnit(line, slab) {
-    if (line.manualEntry) return null;
     if (slab === "Q") {
       const r = line.mc_rate_slab_r;
       if (r != null && Number.isFinite(Number(r)) && Number(r) > 0) return Number(r);

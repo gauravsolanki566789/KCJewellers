@@ -80,6 +80,34 @@ function pickNum(override: number | null | undefined, fallback: number | null | 
   return fallback ?? null
 }
 
+function slabMcFromRow(
+  row: CustomerSlabRow,
+  slab: string,
+): number | null {
+  const pick = (v: unknown): number | null => {
+    if (v == null || v === '') return null
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+  if (slab === 'R1') return pick(row.mc_rate_slab_r1)
+  if (slab === 'W') return pick(row.mc_rate_slab_w)
+  if (slab === 'F') return pick(row.mc_rate_slab_f)
+  if (slab === 'R' || slab === 'Q') return pick(row.mc_rate_slab_r)
+  return null
+}
+
+/** MC for the active billing slab (MC SPOT → R1, MC ADV → W, etc.), then generic MC. */
+export function customerMcForSlab(
+  row: CustomerSlabRow | null | undefined,
+  rateSlab?: string | null,
+): number | null {
+  if (!row) return null
+  const slab = String(rateSlab || '').trim().toUpperCase()
+  const bySlab = slabMcFromRow(row, slab)
+  if (bySlab != null) return bySlab
+  return pickNum(row.mc_rate, null)
+}
+
 /** Customer slab wins when set; otherwise keep design-master / stock values. */
 export function applyCustomerSlabToLine(
   line: ErpBillLine,
@@ -101,7 +129,9 @@ export function applyCustomerSlabToLine(
   return {
     ...line,
     wastage_pct: pickNum(wastageBySlab ?? row.wastage_pct, line.wastage_pct),
-    mc_rate: line.mcUserLocked ? line.mc_rate : pickNum(row.mc_rate, line.mc_rate),
+    mc_rate: line.mcUserLocked
+      ? line.mc_rate
+      : pickNum(customerMcForSlab(row, rateSlab), line.mc_rate),
     mc_rate_catalog: pickNum(row.mc_rate, line.mc_rate_catalog ?? line.mc_rate),
     mc_type: normalizeMcTypeInput(row.mc_type) ?? line.mc_type,
     mc_rate_slab_r: pickNum(row.mc_rate_slab_r, line.mc_rate_slab_r),

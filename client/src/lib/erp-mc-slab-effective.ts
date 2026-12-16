@@ -75,7 +75,6 @@ export function explicitPieceSlabMcPerUnit(
   line: ErpBillLine,
   slab: ErpRateSlab,
 ): number | null {
-  if (line.manualEntry) return null
   if (slab === 'Q') {
     const r = line.mc_rate_slab_r
     if (r != null && Number.isFinite(Number(r)) && Number(r) > 0) return Number(r)

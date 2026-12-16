@@ -3,7 +3,11 @@ import { normalizeMcTypeInput } from '@/lib/erp-mc-type-field'
 import {
   normalizeMetalSlabPctForUiStorage,
 } from '@/lib/erp-metal-slab-field'
-import { applyCustomerSlabToLine, type CustomerSlabRow } from '@/lib/erp-customer-slab'
+import {
+  applyCustomerSlabToLine,
+  customerMcForSlab,
+  type CustomerSlabRow,
+} from '@/lib/erp-customer-slab'
 
 export type DesignMasterDefaults = Record<string, unknown>
 
@@ -30,6 +34,25 @@ function pickField(
   const lv = line[lineKey]
   if (lv != null && Number.isFinite(Number(lv))) return Number(lv)
   return lv as number | null | undefined
+}
+
+export function designMcForSlab(
+  defaults: DesignMasterDefaults | null,
+  rateSlab?: string | null,
+): number | null {
+  if (!defaults) return null
+  const s = String(rateSlab || '').trim().toUpperCase()
+  const key =
+    s === 'R1'
+      ? 'mc_rate_slab_r1'
+      : s === 'W'
+        ? 'mc_rate_slab_w'
+        : s === 'F'
+          ? 'mc_rate_slab_f'
+          : s === 'R' || s === 'Q'
+            ? 'mc_rate_slab_r'
+            : 'mc_rate'
+  return numFrom(defaults, key) ?? numFrom(defaults, 'mc_rate')
 }
 
 function customerWastageForSlab(
@@ -154,10 +177,10 @@ export function mergeDesignMasterIntoBillLine(
       | undefined,
     mc_rate: line.mcUserLocked
       ? line.mc_rate
-      : (pickField(customerRow, 'mc_rate', defaults, 'mc_rate', line, 'mc_rate') as
-          | number
-          | null
-          | undefined),
+      : (customerMcForSlab(customerRow, rateSlab) ??
+          designMcForSlab(defaults, rateSlab) ??
+          (numFrom(defaults, 'mc_rate') as number | null | undefined) ??
+          line.mc_rate),
     mc_rate_catalog: catalogMc ?? line.mc_rate_catalog,
     mc_type:
       normalizeMcTypeInput(customerRow?.mc_type) ??

@@ -101,12 +101,12 @@ export function billingMcDisplay(
   ) {
     return exactMcRateDisplay(Number(line.displayMcRatePerUnit))
   }
-  if (slab !== 'R' && slab !== 'Q' && lineHasPieceSlabFields(line) && !line.manualEntry) {
+  if (slab !== 'R' && slab !== 'Q' && lineHasPieceSlabFields(line)) {
     const slabMc = pieceSlabMcRate(line, slab)
     if (slabMc != null && Number.isFinite(Number(slabMc)) && Number(slabMc) > 0) {
       return exactMcRateDisplay(Number(slabMc))
     }
-    return ''
+    if (!line.manualEntry) return ''
   }
   if (
     line.displayMcRatePerUnit != null &&

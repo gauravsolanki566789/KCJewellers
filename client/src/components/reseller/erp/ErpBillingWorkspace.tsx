@@ -453,6 +453,11 @@ export function ErpBillingWorkspace() {
   const slabSelectOptions = useMemo(() => billingSlabOptions(shopSlabSettings), [shopSlabSettings])
   const [customerSlabs, setCustomerSlabs] = useState<CustomerSlabRow[]>([])
   const [designDefaultsMap, setDesignDefaultsMap] = useState<Record<string, DesignMasterDefaults>>({})
+  const slabPricingRefreshRef = useRef<{
+    customerId: number | null
+    rateSlab: ErpRateSlab
+    customerSlabsRef: CustomerSlabRow[] | null
+  }>({ customerId: null, rateSlab: 'R', customerSlabsRef: null })
 
   const [customers, setCustomers] = useState<ErpCustomer[]>([])
   const [customerQ, setCustomerQ] = useState('')
@@ -1902,7 +1907,7 @@ export function ErpBillingWorkspace() {
                 designProductCatalog: catalogProducts,
               }
               next = mergeDesignMasterIntoBillLine(
-                next,
+                { ...next, mcUserLocked: false },
                 null,
                 matchCustomerSlab(next, customerSlabs),
                 rateSlab,
@@ -1968,7 +1973,7 @@ export function ErpBillingWorkspace() {
               }
             } else {
               next = mergeDesignMasterIntoBillLine(
-                next,
+                { ...next, mcUserLocked: false },
                 d as DesignMasterDefaults,
                 matchCustomerSlab(
                   {
@@ -2245,13 +2250,19 @@ export function ErpBillingWorkspace() {
 
   useEffect(() => {
     if (!lines.length) return
+    const refreshSlabPricing =
+      slabPricingRefreshRef.current.customerId !== customerId ||
+      slabPricingRefreshRef.current.rateSlab !== rateSlab ||
+      slabPricingRefreshRef.current.customerSlabsRef !== customerSlabs
+    slabPricingRefreshRef.current = { customerId, rateSlab, customerSlabsRef: customerSlabs }
     setLines((prev) =>
       prev.map((l) => {
-        const key = lineDesignLookupKey(l)
+        const base = refreshSlabPricing ? { ...l, mcUserLocked: false } : l
+        const key = lineDesignLookupKey(base)
         let next = mergeDesignMasterIntoBillLine(
-          l,
+          base,
           key ? designDefaultsMap[key] ?? null : null,
-          matchCustomerSlab(l, customerSlabs),
+          matchCustomerSlab(base, customerSlabs),
           rateSlab,
         )
         next = applyBillingSlabToLine(next, rateSlab)

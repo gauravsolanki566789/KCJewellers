@@ -32,8 +32,6 @@ export function lineHasPieceSlabFields(line: ErpBillLine): boolean {
 }
 
 export function pieceSlabMcRate(line: ErpBillLine, slab: ErpRateSlab): number | null {
-  /** Manual S/A/B rows bill catalog MC × catalogue slab % — not Excel MCRateSlabW/F. */
-  if (line.manualEntry) return null
   if (slab === 'Q') {
     if (line.mc_rate_slab_r != null && Number.isFinite(Number(line.mc_rate_slab_r))) {
       return Number(line.mc_rate_slab_r)
@@ -136,19 +134,27 @@ export function applyPieceSlabToLine(line: ErpBillLine, slab: ErpRateSlab): ErpB
 
 /** Weight + displayed MC when billing slab changes (R / W / F / Q). */
 export function applyBillingSlabToLine(line: ErpBillLine, slab: ErpRateSlab): ErpBillLine {
-  if (!lineHasPieceSlabFields(line)) return line
-  let next = applyPieceSlabToLine(line, slab)
-  if (line.manualEntry) return next
-  const slabMc = pieceSlabMcRate(line, slab)
+  let next = line
+  if (lineHasPieceSlabFields(line)) {
+    next = applyPieceSlabToLine(line, slab)
+  }
   const clearMcDisplay = {
     displayMcRatePerUnit: null,
     displayMcInr: null,
     displayMcBeforeDiscount: null,
     displayMcDiscountPct: null,
   }
+  if (line.mcUserLocked) {
+    return lineHasPieceSlabFields(line) ? { ...next, ...clearMcDisplay } : line
+  }
+  const slabMc = pieceSlabMcRate(line, slab)
   if (slabMc != null && Number.isFinite(slabMc)) {
     return { ...next, ...clearMcDisplay, mc_rate: slabMc }
   }
+  if (line.manualEntry) {
+    return lineHasPieceSlabFields(line) ? { ...next, ...clearMcDisplay } : line
+  }
+  if (!lineHasPieceSlabFields(line)) return line
   const base = Number(line.mc_rate_catalog ?? 0)
   if (base > 0) {
     return { ...next, ...clearMcDisplay, mc_rate: base }
