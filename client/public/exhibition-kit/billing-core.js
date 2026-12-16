@@ -1315,6 +1315,46 @@ var KcExhibitionBillingModule = (() => {
     };
   }
 
+  // src/lib/erp-bill-metal-type.ts
+  function invoiceMetalFamily(inv) {
+    const u = inv.toUpperCase();
+    if (u.includes("SILVER")) return "silver";
+    if (u.includes("GOLD")) return "gold";
+    return null;
+  }
+  function looksLikePurityMetalType(raw) {
+    const s = raw.trim();
+    if (!s) return false;
+    if (/^925$|^92\.5$|^92,5$/i.test(s)) return true;
+    const n = Number(s.replace(/,/g, ""));
+    if (!Number.isFinite(n) || n <= 0) return false;
+    if (n >= 37 && n <= 100) return true;
+    if (n >= 370 && n <= 999) return true;
+    return false;
+  }
+  function normalizeErpBillMetalType(line) {
+    const raw = String(line.metal_type ?? "").trim();
+    const lower = raw.toLowerCase();
+    if (lower.startsWith("gold")) return lower.includes("jewellery") ? lower : "gold";
+    if (lower.startsWith("silver")) return lower;
+    if (lower.includes("gift")) return raw || "gift items";
+    const fromInv = invoiceMetalFamily(String(line.invoice_item_name || ""));
+    if (fromInv) return fromInv;
+    const cat = String(line.manualCategory || "");
+    if (cat === "gold_jewellery" || cat === "gold_articles" || cat === "bullion") return "gold";
+    if (cat === "jewellery" || cat === "articles") return "silver";
+    if (looksLikePurityMetalType(raw)) {
+      const fam = invoiceMetalFamily(String(line.invoice_item_name || ""));
+      return fam === "gold" ? "gold" : "silver";
+    }
+    return raw || "silver";
+  }
+  function withNormalizedErpMetalType(line) {
+    const metal_type = normalizeErpBillMetalType(line);
+    if (metal_type === line.metal_type) return line;
+    return { ...line, metal_type };
+  }
+
   // src/lib/erp-gift-mrp-pricing.ts
   function resolveGiftMrpListPrice(line) {
     const stored = Number(line.mrpListPrice);
@@ -1658,12 +1698,13 @@ var KcExhibitionBillingModule = (() => {
     return sku.includes("GIFT") || style.includes("GIFT ITEM") || inv.includes("GIFT ITEM");
   }
   function lineToItem(line) {
+    const metal_type = normalizeErpBillMetalType(line);
     return {
       barcode: line.barcode || line.code,
       sku: line.sku,
       item_name: line.name,
       style_code: line.style_code,
-      metal_type: line.metal_type || "silver",
+      metal_type,
       net_weight: line.originalWeightGm ?? line.weightGm ?? void 0,
       net_wt: line.originalWeightGm ?? line.weightGm ?? void 0,
       purity: line.purity ?? 925,
@@ -1943,6 +1984,7 @@ var KcExhibitionBillingModule = (() => {
     };
   }
   function computeLineBreakdown(line, displayRates, slab, slabSettings, wholesaleGold, wholesaleSilver, goldPerG = 0, silverPerG = 0, goldSlabRShowMc = true, opts) {
+    line = withNormalizedErpMetalType(line);
     const gstPct = erpBillGstPct(opts?.gstEnabled);
     if (isOldExchangeManualLine(line)) {
       return computeOldExchangeBreakdown(line);

@@ -48,6 +48,7 @@ import {
   resolveErpBillTotalInr,
 } from '@/lib/erp-billing-display'
 import { erpCatalogMcPerUnit, erpEffectiveMcPerUnit } from '@/lib/erp-mc-slab-effective'
+import { normalizeErpBillMetalType, withNormalizedErpMetalType } from '@/lib/erp-bill-metal-type'
 import { cachedGet } from '@/lib/api-get-cache'
 import { useBarcodeWedgeAutoSubmit } from '@/lib/erp-barcode-wedge'
 import {
@@ -397,7 +398,12 @@ function productToLine(p: ErpProductHit, code: string, slab: ErpRateSlab = 'R'):
     box_charges: p.box_charges ?? 0,
     stone_charges: p.stone_charges ?? 0,
     stone_wt: p.stone_wt ?? null,
-    metal_type: p.metal_type || 'silver',
+    metal_type: normalizeErpBillMetalType({
+      metal_type: p.metal_type || 'silver',
+      invoice_item_name:
+        (p as ErpProductHit & { invoice_item_name?: string }).invoice_item_name
+        || defaultInvoiceItemName(metal, p.product_name || p.name),
+    }),
     item_code: p.item_code ?? undefined,
     imageUrl: p.image_url ?? null,
     fixed_price: p.fixed_price ?? null,
@@ -768,10 +774,10 @@ export function ErpBillingWorkspace() {
       const mcMode = opts?.goldSlabRShowMc ?? goldSlabRShowMc
       const whGold = opts?.wholesaleGold !== undefined ? opts.wholesaleGold : wholesaleGold
       const whSilver = opts?.wholesaleSilver !== undefined ? opts.wholesaleSilver : wholesaleSilver
-      const withOriginal = {
+      const withOriginal = withNormalizedErpMetalType({
         ...baseLine,
         originalWeightGm: baseLine.originalWeightGm ?? baseLine.weightGm,
-      }
+      })
       const skipPieceSlabWeight =
         isWeightBasedSilverGiftLine(withOriginal) || isSilverGiftStockLine(withOriginal)
       const slabLine = skipPieceSlabWeight
@@ -2939,7 +2945,7 @@ export function ErpBillingWorkspace() {
         return line.stone_charges ?? 0
       case 'metal_type':
         if (line.manualCategory === 'gift' || line.mrpMode) return ''
-        return line.metal_type || 'silver'
+        return normalizeErpBillMetalType(line)
       case 'fixed_price':
         return giftMrpFixedColumnDisplay(line, rateSlab, slabSettings)
       case 'fixed_price_r':

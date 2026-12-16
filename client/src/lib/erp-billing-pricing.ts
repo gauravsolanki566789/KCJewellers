@@ -18,6 +18,7 @@ import {
   resolveErpSilverMetalRatePerG,
 } from '@/lib/erp-piece-slab-pricing'
 import { lineHasMetalSlabPctInput } from '@/lib/erp-metal-slab-field'
+import { normalizeErpBillMetalType, withNormalizedErpMetalType } from '@/lib/erp-bill-metal-type'
 import { applyGiftMrpPieceRate } from '@/lib/erp-gift-mrp-pricing'
 import { computeOldExchangeBreakdown, isOldExchangeManualLine } from '@/lib/erp-old-exchange-pricing'
 import {
@@ -110,12 +111,13 @@ export function isSilverGiftStockLine(line: ErpBillLine): boolean {
 }
 
 export function lineToItem(line: ErpBillLine): Item {
+  const metal_type = normalizeErpBillMetalType(line)
   return {
     barcode: line.barcode || line.code,
     sku: line.sku,
     item_name: line.name,
     style_code: line.style_code,
-    metal_type: line.metal_type || 'silver',
+    metal_type,
     net_weight: line.originalWeightGm ?? line.weightGm ?? undefined,
     net_wt: line.originalWeightGm ?? line.weightGm ?? undefined,
     purity: line.purity ?? 925,
@@ -556,6 +558,7 @@ export function computeLineBreakdown(
   goldSlabRShowMc = true,
   opts?: ComputeLineBreakdownOpts,
 ) {
+  line = withNormalizedErpMetalType(line)
   const gstPct = erpBillGstPct(opts?.gstEnabled)
   if (isOldExchangeManualLine(line)) {
     return computeOldExchangeBreakdown(line)

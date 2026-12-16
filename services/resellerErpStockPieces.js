@@ -59,6 +59,23 @@ function normalizePvMetalLabel(raw) {
     return m.toUpperCase().slice(0, 64);
 }
 
+/** Excel sometimes stores purity (92.5 / 925) in MetalType — billing must treat as silver/gold. */
+function normalizeErpStockMetalType(raw, invoiceItemName) {
+    const m = String(raw || '').trim();
+    const low = m.toLowerCase();
+    if (low.includes('gold')) return 'gold';
+    if (low.includes('silver')) return 'silver';
+    const inv = String(invoiceItemName || '').toUpperCase();
+    if (inv.includes('SILVER')) return 'silver';
+    if (inv.includes('GOLD')) return 'gold';
+    const n = Number(m.replace(/,/g, ''));
+    if (Number.isFinite(n) && n > 0) {
+        if (n >= 37 && n <= 100) return inv.includes('GOLD') ? 'gold' : 'silver';
+        if (n >= 370 && n <= 999) return inv.includes('GOLD') ? 'gold' : 'silver';
+    }
+    return m ? m.slice(0, 64) : 'silver';
+}
+
 function pvAllowedSkuSet(pv) {
     const set = new Set();
     if (!pv) return set;
@@ -4184,6 +4201,7 @@ function registerStockPieceRoutes(app, deps) {
 module.exports = {
     ensureStockPiecesSchema,
     registerStockPieceRoutes,
+    normalizeErpStockMetalType,
     lookupStockPiece,
     markPiecesSold,
     markPiecesShadowLane,
