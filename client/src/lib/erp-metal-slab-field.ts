@@ -49,10 +49,17 @@ export function metalSlabPctMultiplier(line: ErpBillLine, slab: ErpRateSlab): nu
  * When only billable weight is stored, recover net using metal slab %.
  */
 export function erpLineNetWeightGm(line: ErpBillLine, slab: ErpRateSlab = 'R'): number {
+  const metal = String(line.metal_type || '').toLowerCase()
   const og = Number(line.originalWeightGm)
   const wg = Number(line.weightGm ?? 0)
   const hasOg = Number.isFinite(og) && og > 0
   const hasWg = Number.isFinite(wg) && wg > 0
+  if (metal.startsWith('silver')) {
+    if (hasOg && hasWg && og >= wg * 0.99) return og
+    if (hasOg) return og
+    if (hasWg) return wg
+    return 0
+  }
   const mult = metalSlabPctMultiplier(line, slab)
   if (mult != null && mult > 0 && mult < 1) {
     if (hasOg && hasWg) {

@@ -173,7 +173,20 @@ export function parseWastagePercent(item: Item): number | null {
 /** Wastage % from explicit column or derived gross/net (legacy rows). */
 export function resolveProductWastagePercent(item: Item | null | undefined): number {
   if (!item || isFixedPriceCatalogItem(item)) return 0
+  const metal = String(item.metal_type || '').toLowerCase()
   const explicit = parseWastagePercent(item)
+  if (metal.startsWith('silver')) {
+    if (explicit == null || explicit <= 0) return 0
+    const w = snapWastagePercent(explicit)
+    const p = purityPct(item)
+    if (p > 0) {
+      if (Math.abs(w - p) < 0.6) return 0
+      if (Math.abs(w * 10 - p) < 0.6) return 0
+      if (Math.abs(w - p * 10) < 0.6) return 0
+    }
+    if (w > 50) return 0
+    return w
+  }
   if (explicit != null && explicit > 0) return snapWastagePercent(explicit)
   const net = netWeight(item)
   const gross = Number(item.gross_weight ?? (item as { grossWeight?: number }).grossWeight ?? 0) || 0
@@ -482,6 +495,26 @@ export function silverEffectivePurityPct(purity: number): number {
   if (purity >= 90 && purity <= 100) return 100
   if ((purity >= 79 && purity <= 81) || Math.abs(purity - 80) < 1.5) return 100
   return purity
+}
+
+/** Silver ERP wastage — never treat purity (92.5 / 925) or gross−net as billable wastage %. */
+export function erpSilverBillWastagePct(line: {
+  metal_type?: string | null
+  purity?: number | null
+  wastage_pct?: number | null
+}): number {
+  const metal = String(line.metal_type || '').toLowerCase()
+  if (!metal.startsWith('silver')) return Number(line.wastage_pct ?? 0) || 0
+  const w = Number(line.wastage_pct ?? 0) || 0
+  if (w <= 0) return 0
+  const p = purityPct({ purity: line.purity ?? 925, metal_type: 'silver' } as Item)
+  if (p > 0) {
+    if (Math.abs(w - p) < 0.6) return 0
+    if (Math.abs(w * 10 - p) < 0.6) return 0
+    if (Math.abs(w - p * 10) < 0.6) return 0
+  }
+  if (w > 50) return 0
+  return w
 }
 
 export function normalizeMcType(raw: unknown): string | null {

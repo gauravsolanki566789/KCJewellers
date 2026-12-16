@@ -6,6 +6,7 @@
 import { isMcPerPiece, type PriceBreakdown } from '@/lib/pricing'
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import { erpLineNetWeightGm } from '@/lib/erp-metal-slab-field'
+import { erpSilverBillWastagePct } from '@/lib/pricing'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 
 /** Parse Excel fraction: 1 = 100%, 0.94 = 94%, 94 = 94%. */
@@ -193,7 +194,7 @@ export function computeErpPieceSlabBreakdown(
   let metalPart: number
   let mc: number
 
-  const wastPct = Number(line.wastage_pct ?? 0) || 0
+  const wastPct = erpSilverBillWastagePct(line)
   const mcWt =
     mcGm && wastPct > 0 ? Math.round(netWt * (1 + wastPct / 100) * 1000) / 1000 : netWt
 

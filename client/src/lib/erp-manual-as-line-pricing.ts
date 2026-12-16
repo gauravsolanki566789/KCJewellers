@@ -30,9 +30,13 @@ import {
 import {
   erpGoldBillableWeightGm,
   erpGoldMetalPartInr,
+  erpSilverBillWastagePct,
   purityPct,
+  type Item,
   type PriceBreakdown,
 } from '@/lib/pricing'
+
+export { erpSilverBillWastagePct } from '@/lib/pricing'
 
 export function erpMcBillingNetGm(line: ErpBillLine): number {
   const n = Number(line.originalWeightGm ?? line.weightGm ?? 0)
@@ -45,7 +49,7 @@ export function erpMcBillingWeightGm(line: ErpBillLine, slab: ErpRateSlab = 'R')
   if (netWt <= 0) return 0
   const metal = String(line.metal_type || '').toLowerCase()
   if (metal.startsWith('gold')) return netWt
-  const wastPct = Number(line.wastage_pct ?? 0) || 0
+  const wastPct = erpSilverBillWastagePct(line)
   const metalMult = metalSlabPctMultiplier(line, slab)
   if (metalMult != null && metalMult > 0) return netWt
   if (wastPct > 0) return Math.round(netWt * (1 + wastPct / 100) * 1000) / 1000
@@ -204,10 +208,12 @@ export function computeManualAsLineBreakdown(
     return { metal: 0, mc: 0, stone: 0, cgst: 0, sgst: 0, taxable: 0, total: 0 }
   }
 
-  const wastPct = Number(line.wastage_pct ?? 0) || 0
-  const metalMult = metalSlabPctMultiplier(line, slab)
   const metalKey = String(line.metal_type || 'silver').toLowerCase()
   const isGold = metalKey.startsWith('gold')
+  const wastPct = isGold
+    ? Number(line.wastage_pct ?? 0) || 0
+    : erpSilverBillWastagePct(line)
+  const metalMult = metalSlabPctMultiplier(line, slab)
   const wholesaleMetalSlab = erpSlabUsesWholesaleMetal(slab)
   const useMetalSlabMult =
     wholesaleMetalSlab && metalMult != null && metalMult > 0 && !isGold

@@ -99,7 +99,20 @@ var KcExhibitionBillingModule = (() => {
   }
   function resolveProductWastagePercent(item) {
     if (!item || isFixedPriceCatalogItem(item)) return 0;
+    const metal = String(item.metal_type || "").toLowerCase();
     const explicit = parseWastagePercent(item);
+    if (metal.startsWith("silver")) {
+      if (explicit == null || explicit <= 0) return 0;
+      const w = snapWastagePercent(explicit);
+      const p = purityPct(item);
+      if (p > 0) {
+        if (Math.abs(w - p) < 0.6) return 0;
+        if (Math.abs(w * 10 - p) < 0.6) return 0;
+        if (Math.abs(w - p * 10) < 0.6) return 0;
+      }
+      if (w > 50) return 0;
+      return w;
+    }
     if (explicit != null && explicit > 0) return snapWastagePercent(explicit);
     const net = netWeight(item);
     const gross = Number(item.gross_weight ?? item.grossWeight ?? 0) || 0;
@@ -224,6 +237,20 @@ var KcExhibitionBillingModule = (() => {
     if (purity >= 90 && purity <= 100) return 100;
     if (purity >= 79 && purity <= 81 || Math.abs(purity - 80) < 1.5) return 100;
     return purity;
+  }
+  function erpSilverBillWastagePct(line) {
+    const metal = String(line.metal_type || "").toLowerCase();
+    if (!metal.startsWith("silver")) return Number(line.wastage_pct ?? 0) || 0;
+    const w = Number(line.wastage_pct ?? 0) || 0;
+    if (w <= 0) return 0;
+    const p = purityPct({ purity: line.purity ?? 925, metal_type: "silver" });
+    if (p > 0) {
+      if (Math.abs(w - p) < 0.6) return 0;
+      if (Math.abs(w * 10 - p) < 0.6) return 0;
+      if (Math.abs(w - p * 10) < 0.6) return 0;
+    }
+    if (w > 50) return 0;
+    return w;
   }
   function normalizeMcType(raw) {
     if (raw == null || String(raw).trim() === "") return null;
@@ -1063,10 +1090,17 @@ var KcExhibitionBillingModule = (() => {
     return ui / 100;
   }
   function erpLineNetWeightGm(line, slab = "R") {
+    const metal = String(line.metal_type || "").toLowerCase();
     const og = Number(line.originalWeightGm);
     const wg = Number(line.weightGm ?? 0);
     const hasOg = Number.isFinite(og) && og > 0;
     const hasWg = Number.isFinite(wg) && wg > 0;
+    if (metal.startsWith("silver")) {
+      if (hasOg && hasWg && og >= wg * 0.99) return og;
+      if (hasOg) return og;
+      if (hasWg) return wg;
+      return 0;
+    }
     const mult = metalSlabPctMultiplier(line, slab);
     if (mult != null && mult > 0 && mult < 1) {
       if (hasOg && hasWg) {
@@ -1251,7 +1285,7 @@ var KcExhibitionBillingModule = (() => {
     const mcGm = !isMcPerPiece(line.mc_type);
     let metalPart;
     let mc;
-    const wastPct = Number(line.wastage_pct ?? 0) || 0;
+    const wastPct = erpSilverBillWastagePct(line);
     const mcWt = mcGm && wastPct > 0 ? Math.round(netWt * (1 + wastPct / 100) * 1e3) / 1e3 : netWt;
     const mcDisc = Math.max(0, Math.min(100, Number(mcDiscountPct) || 0));
     const skipTierDisc = effectiveMcPerUnit != null && Number(effectiveMcPerUnit) > 0;
@@ -1511,10 +1545,10 @@ var KcExhibitionBillingModule = (() => {
     if (netWt <= 0) {
       return { metal: 0, mc: 0, stone: 0, cgst: 0, sgst: 0, taxable: 0, total: 0 };
     }
-    const wastPct = Number(line.wastage_pct ?? 0) || 0;
-    const metalMult = metalSlabPctMultiplier(line, slab);
     const metalKey = String(line.metal_type || "silver").toLowerCase();
     const isGold = metalKey.startsWith("gold");
+    const wastPct = isGold ? Number(line.wastage_pct ?? 0) || 0 : erpSilverBillWastagePct(line);
+    const metalMult = metalSlabPctMultiplier(line, slab);
     const wholesaleMetalSlab = erpSlabUsesWholesaleMetal(slab);
     const useMetalSlabMult = wholesaleMetalSlab && metalMult != null && metalMult > 0 && !isGold;
     let billedWt = netWt;
@@ -1630,8 +1664,8 @@ var KcExhibitionBillingModule = (() => {
       item_name: line.name,
       style_code: line.style_code,
       metal_type: line.metal_type || "silver",
-      net_weight: line.weightGm ?? void 0,
-      net_wt: line.weightGm ?? void 0,
+      net_weight: line.originalWeightGm ?? line.weightGm ?? void 0,
+      net_wt: line.originalWeightGm ?? line.weightGm ?? void 0,
       purity: line.purity ?? 925,
       wastage_pct: line.wastage_pct ?? void 0,
       mc_rate: line.mc_rate ?? void 0,
@@ -2015,6 +2049,14 @@ var KcExhibitionBillingModule = (() => {
       return applyGstToBreakdown({ ...bd2, taxable: taxable2 }, gstPct);
     }
     let item = lineToItem(slabLine);
+    if (metal.startsWith("silver")) {
+      const silverWast = erpSilverBillWastagePct(slabLine);
+      item = {
+        ...item,
+        wastage_pct: silverWast > 0 ? silverWast : void 0,
+        gross_weight: void 0
+      };
+    }
     const effMc = erpEffectiveMcPerUnit(slabLine, slab, slabSettings);
     if (effMc > 0) item = { ...item, mc_rate: effMc };
     const ctx = buildSlabContext(

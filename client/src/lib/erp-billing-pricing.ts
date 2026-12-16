@@ -22,6 +22,7 @@ import { applyGiftMrpPieceRate } from '@/lib/erp-gift-mrp-pricing'
 import { computeOldExchangeBreakdown, isOldExchangeManualLine } from '@/lib/erp-old-exchange-pricing'
 import {
   computeManualAsLineBreakdown,
+  erpSilverBillWastagePct,
   isManualArticlesOrJewelleryLine,
 } from '@/lib/erp-manual-as-line-pricing'
 import {
@@ -115,8 +116,8 @@ export function lineToItem(line: ErpBillLine): Item {
     item_name: line.name,
     style_code: line.style_code,
     metal_type: line.metal_type || 'silver',
-    net_weight: line.weightGm ?? undefined,
-    net_wt: line.weightGm ?? undefined,
+    net_weight: line.originalWeightGm ?? line.weightGm ?? undefined,
+    net_wt: line.originalWeightGm ?? line.weightGm ?? undefined,
     purity: line.purity ?? 925,
     wastage_pct: line.wastage_pct ?? undefined,
     mc_rate: line.mc_rate ?? undefined,
@@ -686,6 +687,14 @@ export function computeLineBreakdown(
   }
 
   let item = lineToItem(slabLine)
+  if (metal.startsWith('silver')) {
+    const silverWast = erpSilverBillWastagePct(slabLine)
+    item = {
+      ...item,
+      wastage_pct: silverWast > 0 ? silverWast : undefined,
+      gross_weight: undefined,
+    }
+  }
   const effMc = erpEffectiveMcPerUnit(slabLine, slab, slabSettings)
   if (effMc > 0) item = { ...item, mc_rate: effMc }
   const ctx = buildSlabContext(
