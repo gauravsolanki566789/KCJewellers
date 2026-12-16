@@ -736,6 +736,15 @@ function pickDesignSkuRow(rows, jewelleryMetalHint, purityHint) {
     // A silver scan must not fall through to the gold SKU of the same name.
     if (hint && !metalRows.length) return null;
     const pool = hint ? metalRows : rows;
+    const wantPurity =
+        purityHint != null && purityHint !== '' && Number.isFinite(Number(purityHint))
+            ? Number(purityHint)
+            : null;
+    if (wantPurity != null) {
+        const purityRows = pool.filter((r) => purityHintMatches(r.purity, wantPurity));
+        if (purityRows.length) return purityRows[0];
+        return null;
+    }
     const purityRows = pool.filter((r) => purityHintMatches(r.purity, purityHint));
     return (purityRows.length ? purityRows : pool)[0];
 }
@@ -785,7 +794,8 @@ async function lookupDesignDefaults(query, resellerUserId, styleCode, sku, jewel
         [resellerUserId, sc, sk],
     );
     if (!rows.length) return null;
-    const pick = pickDesignSkuRow(rows, jewelleryMetalHint, purityHint) || rows[0];
+    const pick = pickDesignSkuRow(rows, jewelleryMetalHint, purityHint);
+    if (!pick) return null;
     const mapped = mapDesignSku(pick);
     mapped.size_variants = await loadSkuSizes(query, mapped.id, resellerUserId);
     return mapped;
@@ -1358,12 +1368,16 @@ function registerDesignMasterRoutes(app, deps) {
             const metalHint = String(
                 req.query.jewellery_metal || req.query.metal || req.query.metal_type || '',
             ).trim();
+            const purityRaw =
+                req.query.purity != null && req.query.purity !== '' ? Number(req.query.purity) : null;
+            const purityHint = Number.isFinite(purityRaw) ? purityRaw : undefined;
             const defaults = await lookupDesignDefaults(
                 query,
                 req.user.id,
                 style,
                 sku,
                 metalHint || undefined,
+                purityHint,
             );
             res.json({ defaults });
         } catch (e) {
@@ -1832,9 +1846,14 @@ function registerDesignMasterRoutes(app, deps) {
                 );
                 if (!d) continue;
                 const metalKey = metal ? normKey(metal).replace(/[^A-Z]/g, '') : '';
-                const key = metalKey
-                    ? `${normKey(style)}|${normKey(sku)}|${metalKey.startsWith('GOLD') ? 'GOLD' : metalKey.startsWith('SILVER') ? 'SILVER' : metalKey}`
+                const gold = metalKey.startsWith('GOLD');
+                const silver = metalKey.startsWith('SILVER');
+                let key = metalKey
+                    ? `${normKey(style)}|${normKey(sku)}|${gold ? 'GOLD' : silver ? 'SILVER' : metalKey}`
                     : `${normKey(style)}|${normKey(sku)}`;
+                if (gold && purity != null && Number.isFinite(purity)) {
+                    key = `${key}|${purity}`;
+                }
                 out[key] = d;
             }
             res.json({ defaults: out });

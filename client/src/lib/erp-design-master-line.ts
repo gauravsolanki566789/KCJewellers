@@ -6,6 +6,7 @@ import {
 import {
   applyCustomerSlabToLine,
   customerMcForSlab,
+  customerWastageForSlab,
   type CustomerSlabRow,
 } from '@/lib/erp-customer-slab'
 
@@ -53,29 +54,6 @@ export function designMcForSlab(
             ? 'mc_rate_slab_r'
             : 'mc_rate'
   return numFrom(defaults, key) ?? numFrom(defaults, 'mc_rate')
-}
-
-function customerWastageForSlab(
-  customer: CustomerSlabRow | null,
-  rateSlab?: string | null,
-): number | null {
-  if (!customer) return null
-  const s = String(rateSlab || '').trim().toUpperCase()
-  const bySlab =
-    s === 'R1'
-      ? customer.wastage_pct_slab_r1
-      : s === 'W'
-        ? customer.wastage_pct_slab_w
-        : s === 'F'
-          ? customer.wastage_pct_slab_f
-          : s === 'R'
-            ? customer.wastage_pct_slab_r
-            : null
-  if (bySlab != null && Number.isFinite(Number(bySlab))) return Number(bySlab)
-  if (customer.wastage_pct != null && Number.isFinite(Number(customer.wastage_pct))) {
-    return Number(customer.wastage_pct)
-  }
-  return null
 }
 
 function metalBucket(raw: unknown): 'gold' | 'silver' | '' {
@@ -162,6 +140,13 @@ export function mergeDesignMasterIntoBillLine(
           ? Number(line.purity)
           : null
       if (stockPurity != null && (line.stock_piece_id != null || String(line.barcode || '').trim())) {
+        return stockPurity
+      }
+      if (
+        isManualMetalLockedLine(line) &&
+        stockPurity != null &&
+        metalBucket(line.metal_type) === 'gold'
+      ) {
         return stockPurity
       }
       return (numFrom(defaults, 'purity') ?? line.purity) as number | null | undefined

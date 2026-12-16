@@ -49,6 +49,10 @@ function metalKey(v: unknown): string {
   return s.toUpperCase()
 }
 
+function purityNear(a: number, b: number): boolean {
+  return Math.abs(a - b) < 0.05
+}
+
 export function matchCustomerSlab(
   line: Pick<ErpBillLine, 'style_code' | 'sku' | 'metal_type' | 'purity'>,
   rows: CustomerSlabRow[] | null | undefined,
@@ -58,7 +62,10 @@ export function matchCustomerSlab(
   const sku = norm(line.sku)
   if (!style || !sku) return null
   const metal = metalKey(line.metal_type)
-  const linePurity = line.purity != null && Number.isFinite(Number(line.purity)) ? Number(line.purity) : null
+  const linePurity =
+    line.purity != null && Number.isFinite(Number(line.purity)) && Number(line.purity) > 0
+      ? Number(line.purity)
+      : null
   const candidates = rows.filter(
     (r) =>
       norm(r.style_code) === style &&
@@ -66,13 +73,46 @@ export function matchCustomerSlab(
       (!r.metal_type || metalKey(r.metal_type) === metal || metalKey(r.metal_type) === ''),
   )
   if (!candidates.length) return null
+
+  const withPurity = candidates.filter((r) => r.purity != null && Number.isFinite(Number(r.purity)))
+  const withoutPurity = candidates.filter((r) => r.purity == null)
+
   if (linePurity != null) {
-    const exact = candidates.find(
-      (r) => r.purity != null && Math.abs(Number(r.purity) - linePurity) < 0.0001,
-    )
+    const exact = withPurity.find((r) => purityNear(Number(r.purity), linePurity))
     if (exact) return exact
+    // Do not fall back to another karat (e.g. 37.5 when bill line is 75).
+    return null
   }
-  return candidates.find((r) => r.purity == null) || candidates[0] || null
+
+  if (withoutPurity.length) return withoutPurity[0]
+  if (withPurity.length === 1) return withPurity[0]
+  // Gold SKU has multiple karat rows — wait until purity is entered on the bill line.
+  if (metal === 'GOLD' && withPurity.length > 1) return null
+  return withPurity[0] || candidates[0] || null
+}
+
+/** Wastage % for the active billing slab (Wast % SPOT → R1, etc.). */
+export function customerWastageForSlab(
+  row: CustomerSlabRow | null | undefined,
+  rateSlab?: string | null,
+): number | null {
+  if (!row) return null
+  const slab = String(rateSlab || '').trim().toUpperCase()
+  const bySlab =
+    slab === 'R1'
+      ? row.wastage_pct_slab_r1
+      : slab === 'W'
+        ? row.wastage_pct_slab_w
+        : slab === 'F'
+          ? row.wastage_pct_slab_f
+          : slab === 'R' || slab === 'Q'
+            ? row.wastage_pct_slab_r
+            : null
+  if (bySlab != null && Number.isFinite(Number(bySlab))) return Number(bySlab)
+  if (row.wastage_pct != null && Number.isFinite(Number(row.wastage_pct))) {
+    return Number(row.wastage_pct)
+  }
+  return null
 }
 
 function pickNum(override: number | null | undefined, fallback: number | null | undefined): number | null {
@@ -115,20 +155,9 @@ export function applyCustomerSlabToLine(
   rateSlab?: string | null,
 ): ErpBillLine {
   if (!row) return line
-  const slab = String(rateSlab || '').toUpperCase()
-  const wastageBySlab =
-    slab === 'R1'
-      ? row.wastage_pct_slab_r1
-      : slab === 'W'
-        ? row.wastage_pct_slab_w
-        : slab === 'F'
-          ? row.wastage_pct_slab_f
-          : slab === 'R'
-            ? row.wastage_pct_slab_r
-            : null
   return {
     ...line,
-    wastage_pct: pickNum(wastageBySlab ?? row.wastage_pct, line.wastage_pct),
+    wastage_pct: pickNum(customerWastageForSlab(row, rateSlab), line.wastage_pct),
     mc_rate: line.mcUserLocked
       ? line.mc_rate
       : pickNum(customerMcForSlab(row, rateSlab), line.mc_rate),

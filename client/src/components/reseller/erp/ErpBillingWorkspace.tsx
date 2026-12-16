@@ -339,12 +339,21 @@ function lineMetalBucket(line: Pick<ErpBillLine, 'metal_type'>): 'GOLD' | 'SILVE
   return ''
 }
 
-function lineDesignLookupKey(line: Pick<ErpBillLine, 'style_code' | 'sku' | 'metal_type'>): string | null {
+function lineDesignLookupKey(
+  line: Pick<ErpBillLine, 'style_code' | 'sku' | 'metal_type' | 'purity'>,
+): string | null {
   const style = String(line.style_code || '').trim().toUpperCase()
   const sku = String(line.sku || '').trim().toUpperCase()
   if (!style || !sku) return null
   const metal = lineMetalBucket(line)
-  return metal ? `${style}|${sku}|${metal}` : `${style}|${sku}`
+  const puritySuffix =
+    metal === 'GOLD' &&
+    line.purity != null &&
+    Number.isFinite(Number(line.purity)) &&
+    Number(line.purity) > 0
+      ? `|${Number(line.purity)}`
+      : ''
+  return metal ? `${style}|${sku}|${metal}${puritySuffix}` : `${style}|${sku}`
 }
 
 function productToLine(p: ErpProductHit, code: string, slab: ErpRateSlab = 'R'): ErpBillLine {
@@ -1862,6 +1871,10 @@ export function ErpBillingWorkspace() {
               : String(current?.metal_type || '').toLowerCase().includes('silver')
                 ? 'silver'
                 : null) || null
+        const linePurity =
+          current?.purity != null && Number.isFinite(Number(current.purity)) && Number(current.purity) > 0
+            ? Number(current.purity)
+            : null
         const res = await axios.get<{ defaults: Record<string, unknown> | null }>(
           '/api/reseller/erp/design-master/lookup',
           {
@@ -1869,6 +1882,7 @@ export function ErpBillingWorkspace() {
               style_code: styleCode,
               sku,
               ...(metalHint ? { jewellery_metal: metalHint } : {}),
+              ...(metalHint === 'gold' && linePurity != null ? { purity: linePurity } : {}),
             },
           },
         )
@@ -2232,11 +2246,17 @@ export function ErpBillingWorkspace() {
       return
     }
     const pairs = designLookupKeys.split('\n').map((row) => {
-      const [style_code, sku, metal] = row.split('|')
+      const parts = row.split('|')
+      const style_code = parts[0]
+      const sku = parts[1]
+      const metal = parts[2]
+      const purityRaw = parts[3]
+      const purityNum = purityRaw != null && purityRaw !== '' ? Number(purityRaw) : null
       return {
         style_code,
         sku,
         metal_type: metal === 'GOLD' ? 'gold' : metal === 'SILVER' ? 'silver' : undefined,
+        ...(purityNum != null && Number.isFinite(purityNum) ? { purity: purityNum } : {}),
       }
     })
     void axios
@@ -2273,6 +2293,25 @@ export function ErpBillingWorkspace() {
       }),
     )
   }, [customerSlabs, customerId, rateSlab, metalLedgerOn, designDefaultsMap, recalcLine])
+
+  const remergeLinePricing = useCallback(
+    (line: ErpBillLine): ErpBillLine => {
+      const base = { ...line, mcUserLocked: false }
+      const key = lineDesignLookupKey(base)
+      let next = mergeDesignMasterIntoBillLine(
+        base,
+        key ? designDefaultsMap[key] ?? null : null,
+        matchCustomerSlab(base, customerSlabs),
+        rateSlab,
+      )
+      next = applyBillingSlabToLine(next, rateSlab)
+      if (metalLedgerOn && isLineRateUnfixed(next)) {
+        next = { ...next, rateLocked: true, ratePerGram: null }
+      }
+      return recalcLine(next)
+    },
+    [designDefaultsMap, customerSlabs, rateSlab, metalLedgerOn, recalcLine],
+  )
 
   const totals = useMemo(() => {
     let taxable = 0
@@ -2954,6 +2993,12 @@ export function ErpBillingWorkspace() {
       const patch: Partial<ErpBillLine> = { mc_rate: parsed, mcUserLocked: true }
       if (line.manualEntry) updateManualLine(idx, patch)
       else updateLine(idx, patch)
+      return
+    }
+    if (k === 'purity') {
+      setLines((prev) =>
+        prev.map((l, i) => (i === idx ? remergeLinePricing({ ...l, purity: parsed }) : l)),
+      )
       return
     }
     let storageKey: keyof ErpBillLine | 'metal_slab_pct' =
