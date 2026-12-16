@@ -314,11 +314,6 @@ function resolveMcDiscountPct(item: Item, settings: ResellerSlabTierSettings): n
 }
 
 function mcBillingWeightGm(item: Item): number {
-  const metal = String(item.metal_type || '').toLowerCase()
-  if (metal.startsWith('silver')) {
-    const bill = metalBillableWeight(item)
-    if (bill > 0) return bill
-  }
   return netWeight(item)
 }
 

@@ -7,6 +7,7 @@ import { isMcPerPiece, type PriceBreakdown } from '@/lib/pricing'
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import { erpLineNetWeightGm } from '@/lib/erp-metal-slab-field'
 import { erpSilverBillWastagePct } from '@/lib/pricing'
+import { normalizeErpBillMetalType } from '@/lib/erp-bill-metal-type'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 
 /** Parse Excel fraction: 1 = 100%, 0.94 = 94%, 94 = 94%. */
@@ -82,10 +83,11 @@ export function pieceSlabMetalFraction(line: ErpBillLine, slab: ErpRateSlab): nu
   return parseMetalSlabFraction(line.metal_slab_r_pct ?? 1)
 }
 
-/** Billable weight for current slab (net × metal slab %). */
+/** Billable weight for current slab (net × metal slab %). Silver bills on tag net grams only. */
 export function pieceSlabBillableWeight(line: ErpBillLine, slab: ErpRateSlab): number {
   const net = erpLineNetWeightGm(line, slab)
   if (net <= 0) return 0
+  if (normalizeErpBillMetalType(line).startsWith('silver')) return net
   const frac = pieceSlabMetalFraction(line, slab)
   return Math.round(net * frac * 1000) / 1000
 }
@@ -126,10 +128,12 @@ export function resolveErpLineSilverMetalRatePerG(
 export function applyPieceSlabToLine(line: ErpBillLine, slab: ErpRateSlab): ErpBillLine {
   if (!lineHasPieceSlabFields(line)) return line
   const net = erpLineNetWeightGm(line, slab) || null
+  const isSilver = normalizeErpBillMetalType(line).startsWith('silver')
+  const billWt = isSilver ? net : pieceSlabBillableWeight(line, slab)
   return {
     ...line,
     originalWeightGm: net,
-    weightGm: pieceSlabBillableWeight(line, slab),
+    weightGm: billWt,
   }
 }
 
@@ -174,7 +178,8 @@ export function computeErpPieceSlabBreakdown(
   effectiveMcPerUnit?: number | null,
 ): PriceBreakdown {
   const netWt = erpLineNetWeightGm(line, slab)
-  const billWt = pieceSlabBillableWeight(line, slab)
+  const isSilver = normalizeErpBillMetalType(line).startsWith('silver')
+  const billWt = isSilver ? netWt : pieceSlabBillableWeight(line, slab)
   const metalRate = resolveErpLineSilverMetalRatePerG(
     line,
     slab,

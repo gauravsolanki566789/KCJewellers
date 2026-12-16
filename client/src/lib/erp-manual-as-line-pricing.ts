@@ -218,10 +218,13 @@ export function computeManualAsLineBreakdown(
   const useMetalSlabMult =
     wholesaleMetalSlab && metalMult != null && metalMult > 0 && !isGold
 
+  const isSilver = metalKey.startsWith('silver')
   let billedWt = netWt
   if (isGold) {
     const purityVal = purityPct(manualLineAsItemForGoldRate(line))
     billedWt = erpGoldBillableWeightGm(netWt, purityVal, wastPct)
+  } else if (isSilver) {
+    if (wastPct > 0) billedWt = netWt * (1 + wastPct / 100)
   } else if (useMetalSlabMult) {
     billedWt = netWt * (metalMult as number)
   } else if (wastPct > 0) {
@@ -255,7 +258,9 @@ export function computeManualAsLineBreakdown(
   const effMcRate = manualEffectiveMcRatePerUnit(line, slab, slabSettings)
   let mcWt = netWt
   if (perGm) {
-    if (isGold || metalMult != null && metalMult > 0) {
+    if (isGold || isSilver) {
+      mcWt = wastPct > 0 && !isSilver ? billedWt : netWt
+    } else if (metalMult != null && metalMult > 0) {
       mcWt = netWt
     } else if (wastPct > 0) {
       mcWt = billedWt

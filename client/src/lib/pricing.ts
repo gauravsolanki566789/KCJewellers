@@ -207,6 +207,12 @@ export function snapWastagePercent(pct: number): number {
 /** Gold/silver billable weight for metal ₹ — full precision (no 3 dp round before × rate). */
 export function metalBillableWeight(item: Item): number {
   const net = netWeight(item)
+  const metal = String(item.metal_type || '').toLowerCase()
+  if (metal.startsWith('silver')) {
+    const w = erpSilverBillWastagePct(item)
+    if (w > 0 && net > 0) return net * (1 + w / 100)
+    return net
+  }
   const w = resolveProductWastagePercent(item)
   if (w > 0 && net > 0) return net * (1 + w / 100)
   const gross =
@@ -500,7 +506,7 @@ export function silverEffectivePurityPct(purity: number): number {
 /** Silver ERP wastage — never treat purity (92.5 / 925) or gross−net as billable wastage %. */
 export function erpSilverBillWastagePct(line: {
   metal_type?: string | null
-  purity?: number | null
+  purity?: number | string | null
   wastage_pct?: number | null
 }): number {
   const metal = String(line.metal_type || '').toLowerCase()
@@ -552,7 +558,7 @@ function mcAmount(item: Item): number {
   const pcs = linePieceCount(item)
   if (isMcPerPiece(item.mc_type)) return val * pcs
   const metal = String(item.metal_type || '').toLowerCase()
-  const wt = metal.startsWith('silver') ? metalBillableWeight(item) : netWeight(item)
+  const wt = netWeight(item)
   return wt * val * pcs
 }
 

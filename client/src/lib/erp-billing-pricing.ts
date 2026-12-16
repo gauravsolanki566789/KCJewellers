@@ -17,7 +17,7 @@ import {
   resolveErpLineSilverMetalRatePerG,
   resolveErpSilverMetalRatePerG,
 } from '@/lib/erp-piece-slab-pricing'
-import { lineHasMetalSlabPctInput } from '@/lib/erp-metal-slab-field'
+import { erpLineNetWeightGm, lineHasMetalSlabPctInput } from '@/lib/erp-metal-slab-field'
 import { normalizeErpBillMetalType, withNormalizedErpMetalType } from '@/lib/erp-bill-metal-type'
 import { applyGiftMrpPieceRate } from '@/lib/erp-gift-mrp-pricing'
 import { computeOldExchangeBreakdown, isOldExchangeManualLine } from '@/lib/erp-old-exchange-pricing'
@@ -110,16 +110,17 @@ export function isSilverGiftStockLine(line: ErpBillLine): boolean {
   return sku.includes('GIFT') || style.includes('GIFT ITEM') || inv.includes('GIFT ITEM')
 }
 
-export function lineToItem(line: ErpBillLine): Item {
+export function lineToItem(line: ErpBillLine, slab: ErpRateSlab = 'R'): Item {
   const metal_type = normalizeErpBillMetalType(line)
+  const netGm = erpLineNetWeightGm(line, slab)
   return {
     barcode: line.barcode || line.code,
     sku: line.sku,
     item_name: line.name,
     style_code: line.style_code,
     metal_type,
-    net_weight: line.originalWeightGm ?? line.weightGm ?? undefined,
-    net_wt: line.originalWeightGm ?? line.weightGm ?? undefined,
+    net_weight: netGm > 0 ? netGm : line.weightGm ?? line.originalWeightGm ?? undefined,
+    net_wt: netGm > 0 ? netGm : line.weightGm ?? line.originalWeightGm ?? undefined,
     purity: line.purity ?? 925,
     wastage_pct: line.wastage_pct ?? undefined,
     mc_rate: line.mc_rate ?? undefined,
@@ -245,9 +246,9 @@ function computeSilverGiftMcGmBreakdown(
   wholesaleSilver?: number | null,
   gstPct = 3,
 ): PriceBreakdown {
-  const netWt = Number(line.originalWeightGm ?? line.weightGm ?? 0) || 0
+  const netWt = erpLineNetWeightGm(line, slab) || 0
   const qty = Math.max(1, Number(line.qty) || 1)
-  const wastPct = Number(line.wastage_pct ?? 0) || 0
+  const wastPct = erpSilverBillWastagePct(line)
   let billWt = netWt
   if (wastPct > 0) {
     billWt = Math.round(netWt * (1 + wastPct / 100) * 1000) / 1000
@@ -630,9 +631,11 @@ export function computeLineBreakdown(
   }
 
   const metal = String(line.metal_type || '').toLowerCase()
+  const netForBill = erpLineNetWeightGm(line, slab)
   const slabLine = {
     ...line,
-    originalWeightGm: line.originalWeightGm ?? line.weightGm,
+    originalWeightGm: netForBill > 0 ? netForBill : (line.weightGm ?? line.originalWeightGm),
+    weightGm: netForBill > 0 ? netForBill : (line.weightGm ?? line.originalWeightGm),
   }
   const useStockPieceSlab =
     !slabLine.manualEntry &&
@@ -689,7 +692,7 @@ export function computeLineBreakdown(
     return applyGstToBreakdown({ ...bd, taxable }, gstPct)
   }
 
-  let item = lineToItem(slabLine)
+  let item = lineToItem(slabLine, slab)
   if (metal.startsWith('silver')) {
     const silverWast = erpSilverBillWastagePct(slabLine)
     item = {

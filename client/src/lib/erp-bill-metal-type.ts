@@ -49,6 +49,15 @@ export function normalizeErpBillMetalType(line: MetalHintLine): string {
 
 export function withNormalizedErpMetalType<T extends ErpBillLine>(line: T): T {
   const metal_type = normalizeErpBillMetalType(line)
-  if (metal_type === line.metal_type) return line
-  return { ...line, metal_type }
+  const isSilver = metal_type.startsWith('silver')
+  const next: T = { ...line, metal_type }
+  if (isSilver && line.gross_weight != null && Number(line.gross_weight) > 0) {
+    const net = Number(line.originalWeightGm ?? line.weightGm ?? 0)
+    const gross = Number(line.gross_weight)
+    if (net > 0 && gross > net + 0.05) {
+      ;(next as ErpBillLine).gross_weight = null
+    }
+  }
+  if (metal_type === line.metal_type && next.gross_weight === line.gross_weight) return line
+  return next
 }

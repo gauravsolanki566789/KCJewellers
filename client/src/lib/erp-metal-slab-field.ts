@@ -1,4 +1,5 @@
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
+import { normalizeErpBillMetalType } from '@/lib/erp-bill-metal-type'
 import { shouldUseWeightSilverNotMrp } from '@/lib/erp-billing-pricing'
 import { erpSlabUsesWholesaleMetal, isRetailQuoteSlab, type ErpRateSlab } from '@/lib/erp-billing-pricing'
 import { type ErpSlabSettings, shopShowsMcSlabFieldKey } from '@/lib/erp-slab-settings'
@@ -54,10 +55,17 @@ export function erpLineNetWeightGm(line: ErpBillLine, slab: ErpRateSlab = 'R'): 
   const wg = Number(line.weightGm ?? 0)
   const hasOg = Number.isFinite(og) && og > 0
   const hasWg = Number.isFinite(wg) && wg > 0
-  if (metal.startsWith('silver')) {
-    if (hasOg && hasWg && og >= wg * 0.99) return og
-    if (hasOg) return og
+  if (normalizeErpBillMetalType(line).startsWith('silver')) {
+    const gross = Number(line.gross_weight ?? 0)
+    if (hasOg && hasWg) {
+      const lo = Math.min(og, wg)
+      if (Number.isFinite(gross) && gross > lo + 0.05 && Math.abs(og - gross) < 0.05) {
+        return wg
+      }
+      return lo
+    }
     if (hasWg) return wg
+    if (hasOg) return og
     return 0
   }
   const mult = metalSlabPctMultiplier(line, slab)
@@ -70,6 +78,7 @@ export function erpLineNetWeightGm(line: ErpBillLine, slab: ErpRateSlab = 'R'): 
     if (hasOg) return og
     if (hasWg) return Math.round((wg / mult) * 1000) / 1000
   }
+  if (hasOg && hasWg) return Math.min(og, wg)
   if (hasOg) return og
   return hasWg ? wg : 0
 }
