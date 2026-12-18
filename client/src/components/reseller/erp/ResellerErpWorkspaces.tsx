@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useErpModuleSession } from '@/hooks/useErpModuleSession'
 import Link from 'next/link'
 import axios from '@/lib/axios'
@@ -25,6 +25,7 @@ import { clearErpModuleSession } from '@/lib/erp-module-session'
 import { customerWhatsAppHref } from '@/lib/catalog-inquiry-shared'
 import { ErpDateInput } from '@/components/reseller/erp/ErpDateInput'
 import { ErpWhatsAppCloudPanel } from '@/components/reseller/erp/ErpWhatsAppCloudPanel'
+import { useErpOperator } from '@/context/ErpOperatorContext'
 import {
   erpBtnGhost,
   erpBtnPrimary,
@@ -144,6 +145,10 @@ export function CustomersWorkspace() {
     shipping_address: '',
   })
   const [editingId, setEditingId] = useState<number | null>(null)
+  const { canDeleteRecords } = useErpOperator()
+  const [directoryCustomers, setDirectoryCustomers] = useState<ErpCustomer[]>([])
+  const [directoryBusy, setDirectoryBusy] = useState(false)
+  const [directorySelected, setDirectorySelected] = useState<Set<number>>(new Set())
 
   /** Persist search only — restoring draft form caused stale one-line addresses to overwrite edits. */
   const sessionRestore = useErpModuleSession('customers', () => ({ q }), [q])
@@ -212,6 +217,94 @@ export function CustomersWorkspace() {
     void load().catch(() => setUpcomingEvents([]))
   }, [load])
 
+  const loadDirectory = useCallback(async () => {
+    if (!canDeleteRecords) {
+      setDirectoryCustomers([])
+      setDirectorySelected(new Set())
+      return
+    }
+    setDirectoryBusy(true)
+    try {
+      const res = await axios.get<{ customers: ErpCustomer[] }>('/api/reseller/erp/customers', {
+        params: { limit: 5000, sort: 'name' },
+      })
+      const rows = (res.data.customers || []).filter((c) => !isInternalErpCustomer(c))
+      setDirectoryCustomers(rows)
+    } catch {
+      setDirectoryCustomers([])
+    } finally {
+      setDirectoryBusy(false)
+    }
+  }, [canDeleteRecords])
+
+  useEffect(() => {
+    void loadDirectory()
+  }, [loadDirectory])
+
+  const filteredDirectory = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    if (!needle) return directoryCustomers
+    return directoryCustomers.filter((c) => {
+      const blob = [c.name, c.mobile, c.gstin, c.pan, c.email, c.address]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return blob.includes(needle)
+    })
+  }, [directoryCustomers, q])
+
+  const toggleDirectoryOne = (id: number) => {
+    setDirectorySelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const toggleDirectoryAll = () => {
+    if (directorySelected.size === filteredDirectory.length && filteredDirectory.length > 0) {
+      setDirectorySelected(new Set())
+      return
+    }
+    setDirectorySelected(new Set(filteredDirectory.map((c) => c.id)))
+  }
+
+  const deleteDirectorySelected = async () => {
+    if (!directorySelected.size) return
+    if (
+      !(await appConfirm(
+        `Delete ${directorySelected.size} customer(s)? This cannot be undone.`,
+      ))
+    ) {
+      return
+    }
+    setDirectoryBusy(true)
+    const idsToDelete = Array.from(directorySelected)
+    const editWasSelected = editingId != null && idsToDelete.includes(editingId)
+    try {
+      const res = await axios.post<{ deleted: number; blocked?: string[] }>(
+        '/api/reseller/erp/customers/bulk-delete',
+        { ids: idsToDelete },
+      )
+      setDirectorySelected(new Set())
+      if (editWasSelected) {
+        setEditingId(null)
+        setForm(emptyForm())
+      }
+      await loadDirectory()
+      await load()
+      const blocked = res.data.blocked?.length
+        ? ` Skipped system books: ${res.data.blocked.join(', ')}.`
+        : ''
+      setMsg(`Deleted ${res.data.deleted || 0} customer(s).${blocked}`)
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setDirectoryBusy(false)
+    }
+  }
+
   const save = async () => {
     if (!form.name.trim() || busy) return
     setBusy(true)
@@ -237,6 +330,7 @@ export function CustomersWorkspace() {
       setEditingId(null)
       clearErpModuleSession('customers')
       await load()
+      await loadDirectory()
       setMsg(wasEdit ? 'Customer updated.' : 'Customer saved.')
     } catch (e) {
       alert(erpErr(e))
@@ -254,6 +348,7 @@ export function CustomersWorkspace() {
         setForm(emptyForm())
       }
       await load()
+      await loadDirectory()
       setMsg('Customer deleted.')
     } catch (e) {
       appAlert(erpErr(e), 'error')
@@ -606,6 +701,96 @@ export function CustomersWorkspace() {
           className="w-full"
         />
       </div>
+
+      {canDeleteRecords ? (
+        <div className={erpCardCls}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">
+                All customers (Jainav mode)
+              </p>
+              <p className="mt-0.5 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+                Cash and Jainav-2 are hidden. Multi-select to delete — use search above to filter this list.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={erpBtnGhost} disabled={directoryBusy} onClick={() => void loadDirectory()}>
+                {directoryBusy ? <Loader2 className="size-4 animate-spin" /> : 'Refresh'}
+              </button>
+              <button
+                type="button"
+                className={erpBtnGhost}
+                disabled={!filteredDirectory.length || directoryBusy}
+                onClick={toggleDirectoryAll}
+              >
+                {directorySelected.size === filteredDirectory.length && filteredDirectory.length > 0
+                  ? 'Deselect all'
+                  : 'Select all'}
+              </button>
+              <button
+                type="button"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                disabled={!directorySelected.size || directoryBusy}
+                onClick={() => void deleteDirectorySelected()}
+              >
+                <Trash2 className="size-3.5" />
+                Delete selected ({directorySelected.size})
+              </button>
+            </div>
+          </div>
+          {directoryBusy && !directoryCustomers.length ? (
+            <p className="flex items-center gap-2 text-sm text-[var(--color-jewelry-black,#1a1814)]/60">
+              <Loader2 className="size-4 animate-spin" />
+              Loading customers…
+            </p>
+          ) : filteredDirectory.length === 0 ? (
+            <p className="text-sm text-[var(--color-jewelry-black,#1a1814)]/55">No customers match your search.</p>
+          ) : (
+            <ul className="max-h-[min(70vh,520px)] space-y-1 overflow-y-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-white p-1">
+              {filteredDirectory.map((c) => {
+                const checked = directorySelected.has(c.id)
+                return (
+                  <li key={c.id}>
+                    <label
+                      className={`flex min-h-[44px] cursor-pointer items-start gap-3 rounded-lg px-2 py-2 touch-manipulation ${
+                        checked ? 'bg-rose-50/80 ring-1 ring-rose-200/60' : 'hover:bg-[var(--color-slate-900,#f7f4ef)]/80'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-1 size-4 shrink-0 rounded border-[var(--color-slate-700,#e8e4df)] accent-rose-600"
+                        checked={checked}
+                        onChange={() => toggleDirectoryOne(c.id)}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">
+                          {c.name}
+                        </span>
+                        <span className="block text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
+                          {[c.mobile, c.gstin].filter(Boolean).join(' · ') || '—'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold text-[var(--color-jewelry-black,#1a1814)]/70 hover:bg-white hover:text-[var(--color-jewelry-black,#1a1814)]"
+                        onClick={(e) => {
+                          e.preventDefault()
+                          void loadCustomerIntoForm(c)
+                        }}
+                      >
+                        Edit
+                      </button>
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <p className="mt-2 text-[11px] text-[var(--color-jewelry-black,#1a1814)]/45">
+            Showing {filteredDirectory.length} of {directoryCustomers.length} customer(s).
+          </p>
+        </div>
+      ) : null}
 
       <ErpCrmCampaignsPanel />
     </div>

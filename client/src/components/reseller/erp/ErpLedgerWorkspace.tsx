@@ -1327,8 +1327,13 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       alert('Select a customer to set opening balance')
       return
     }
+    const openingBalanceEntry =
+      form.entry_type === 'opening' ||
+      form.metal_kind === 'opening_credit' ||
+      form.metal_kind === 'opening_debit'
     const needsCategory =
       metalLedgerShop &&
+      !openingBalanceEntry &&
       (form.currency === 'metal' || convertInrToGm || form.payment_mode === 'metal')
     if (needsCategory && !form.ledger_category) {
       alert('Select a category')
@@ -2938,6 +2943,11 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                 {metalLedgerShop ? (
                   <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                     Category
+                    {form.metal_kind === 'opening_credit' || form.metal_kind === 'opening_debit' ? (
+                      <span className="ml-1 font-normal text-[var(--color-jewelry-black,#1a1814)]/45">
+                        (optional for opening balance)
+                      </span>
+                    ) : null}
                     <select
                       className={`${erpInputCls} mt-1`}
                       value={form.ledger_category}

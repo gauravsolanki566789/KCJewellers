@@ -59,6 +59,21 @@ function initialLetter(name: string): string {
   return '#'
 }
 
+function compareCatalogNavCategories(a: CatalogNavCategory, b: CatalogNavCategory): number {
+  const la = initialLetter(a.name)
+  const lb = initialLetter(b.name)
+  if (la !== lb) {
+    if (la === '#') return 1
+    if (lb === '#') return -1
+    return la.localeCompare(lb)
+  }
+  const byName = String(a.name || '').localeCompare(String(b.name || ''), undefined, {
+    sensitivity: 'base',
+  })
+  if (byName !== 0) return byName
+  return a.id - b.id
+}
+
 function readRecentIds(): number[] {
   if (typeof window === 'undefined') return []
   try {
@@ -214,6 +229,12 @@ export default function CatalogStyleNavigator({
     })
   }, [categories, q])
 
+  /** Letter headers assume contiguous A–Z runs; sort by name within each letter. */
+  const alphabetizedFiltered = useMemo(
+    () => [...filtered].sort(compareCatalogNavCategories),
+    [filtered],
+  )
+
   const searchSuggestions = useMemo(() => {
     if (!q) return []
     return filtered.slice(0, 20)
@@ -229,18 +250,18 @@ export default function CatalogStyleNavigator({
   }, [categories, recentIds])
 
   const desktopListCategories = useMemo(() => {
-    if (variant !== 'desktop') return filtered
-    if (q || desktopBrowseAll) return filtered
-    const active = filtered.find((c) => c.id === activeStyleId)
+    if (variant !== 'desktop') return alphabetizedFiltered
+    if (q || desktopBrowseAll) return alphabetizedFiltered
+    const active = alphabetizedFiltered.find((c) => c.id === activeStyleId)
     if (active) return [active]
     const combined = [...recentCategories]
-    for (const c of filtered.slice(0, 6)) {
+    for (const c of alphabetizedFiltered.slice(0, 6)) {
       if (!combined.some((x) => x.id === c.id)) combined.push(c)
     }
     return combined.slice(0, 8)
   }, [
     variant,
-    filtered,
+    alphabetizedFiltered,
     q,
     desktopBrowseAll,
     activeStyleId,
@@ -668,7 +689,7 @@ export default function CatalogStyleNavigator({
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] kc-scroll-contain [scrollbar-gutter:stable]"
           >
             <div className="space-y-0.5">
-              {renderList(filtered, {
+              {renderList(alphabetizedFiltered, {
                 dense: true,
                 showRecent: true,
                 onPicked: () => setMobileBrowseOpen(false),

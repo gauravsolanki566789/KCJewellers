@@ -272,6 +272,32 @@ async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
  * Bulk import customer slab rates from parsed Excel rows.
  * Style-only rows apply to every SKU under that style (same as manual “select all SKUs”).
  */
+async function collectMissingSlabImportCustomers(query, resellerUserId, rawRows, defaultCustomerId) {
+    const missing = new Set();
+    const checked = new Map();
+    for (const raw of rawRows || []) {
+        if (!raw || typeof raw !== 'object') continue;
+        let customerId = parseInt(String(raw.customer_id || ''), 10);
+        if (Number.isFinite(customerId) && customerId > 0) continue;
+        const name = String(raw.customer_name || '').trim();
+        if (!name) {
+            if (!(Number.isFinite(defaultCustomerId) && defaultCustomerId > 0)) {
+                missing.add('(row without CUSTOMER — pick a customer on screen or add CUSTOMER column)');
+            }
+            continue;
+        }
+        const key = name.toLowerCase();
+        if (checked.has(key)) {
+            if (!checked.get(key)) missing.add(name);
+            continue;
+        }
+        const id = await resolveCustomerId(query, resellerUserId, name);
+        checked.set(key, id);
+        if (!id) missing.add(name);
+    }
+    return [...missing];
+}
+
 async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts = {}) {
     await ensureCustomerSlabPurityUniqueIndex(query);
     const defaultCustomerId = parseInt(String(opts.default_customer_id || ''), 10);
@@ -573,8 +599,23 @@ function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, re
                 return res.status(400).json({ error: 'Too many rows (max 5000 per upload).' });
             }
             const defaultCustomerId = parseInt(String(req.body.default_customer_id || ''), 10);
+            const defaultId = Number.isFinite(defaultCustomerId) && defaultCustomerId > 0 ? defaultCustomerId : null;
+            const customersMissing = await collectMissingSlabImportCustomers(
+                query,
+                req.user.id,
+                rows,
+                defaultId,
+            );
+            if (customersMissing.length) {
+                return res.status(400).json({
+                    error: `Customer not found in CRM: ${customersMissing.slice(0, 6).join(', ')}${
+                        customersMissing.length > 6 ? ` (+${customersMissing.length - 6} more)` : ''
+                    }. Add the customer first, then upload again.`,
+                    customersMissing,
+                });
+            }
             const result = await importCustomerSlabsFromRows(query, req.user.id, rows, {
-                default_customer_id: Number.isFinite(defaultCustomerId) ? defaultCustomerId : null,
+                default_customer_id: defaultId,
             });
             res.json(result);
         } catch (e) {

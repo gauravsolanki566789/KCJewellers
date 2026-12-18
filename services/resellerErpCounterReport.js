@@ -566,7 +566,7 @@ async function counterMovements(query, resellerUserId, from, to, jewelleryMetalF
         SELECT
             LOWER(TRIM(COALESCE(ledger_category, ''))) AS cat,
             COALESCE(SUM(${ledgerGramsSql}) FILTER (
-                WHERE entry_type IN ('payment_in', 'purchase', 'opening', 'suspense_in')
+                WHERE entry_type IN ('payment_in', 'purchase', 'suspense_in')
                   AND COALESCE(fixed_asset_metal, false) = false
             ), 0)::float AS receipt_gm,
             COALESCE(SUM(${ledgerGramsSql}) FILTER (
@@ -733,6 +733,7 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
            AND e.entry_date <= $3::date
            AND LOWER(TRIM(COALESCE(e.ledger_category, ''))) IN ('metal', 'item')
            AND COALESCE(e.fixed_asset_metal, false) = false
+           AND LOWER(TRIM(COALESCE(e.entry_type, ''))) NOT IN ('opening', 'opening_balance')
            ${ledMetalSql}
          ORDER BY e.entry_date ASC, e.id ASC
          LIMIT 5000`,
@@ -748,9 +749,7 @@ async function buildCounterDaybook(query, resellerUserId, from, to, opts = {}) {
             if (gross > 0) weight = gross;
         }
         if (weight < 0.0005) continue;
-        const isIn = ['payment_in', 'purchase', 'opening', 'suspense_in'].includes(
-            String(r.entry_type || ''),
-        );
+        const isIn = ['payment_in', 'purchase', 'suspense_in'].includes(String(r.entry_type || ''));
         const isOut = ['payment_out', 'expense'].includes(String(r.entry_type || ''));
         if (!isIn && !isOut) continue;
         pushDaybookEvent(events, {

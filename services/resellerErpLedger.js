@@ -1467,12 +1467,15 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     : Number.isFinite(weightKg)
                       ? weightKg
                       : null;
-            const ledgerCategory = trimStr(
+            let ledgerCategory = trimStr(
                 req.body.ledger_category || req.body.pv_category || req.body.category,
                 64,
             )
                 .toLowerCase()
                 .replace(/[\s-]+/g, '_') || null;
+            if (entryType === 'opening' || entryType === 'opening_balance') {
+                ledgerCategory = null;
+            }
             const sessionOp = getSessionOperator(req);
             const createdByName = String(
                 sessionOp?.displayName || sessionOp?.username || req.user?.name || req.user?.email || '',

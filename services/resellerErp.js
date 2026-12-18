@@ -1252,9 +1252,14 @@ function registerResellerErpRoutes(app, deps) {
         try {
             await ensureCashBookCustomers(query, req.user.id);
             const q = String(req.query.q || '').trim();
+            const jainavList = req.session?.shadowUnlocked === true;
+            const limitCap = jainavList ? 5000 : 500;
             const limitRaw = parseInt(String(req.query.limit || '500'), 10);
-            const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 500;
-            const laneBooks = String(req.query.lane_books || '') === '1' && req.session?.shadowUnlocked === true;
+            const limit = Number.isFinite(limitRaw)
+                ? Math.min(limitCap, Math.max(1, limitRaw))
+                : Math.min(500, limitCap);
+            const sortByName = String(req.query.sort || '').toLowerCase() === 'name';
+            const laneBooks = String(req.query.lane_books || '') === '1' && jainavList;
             const cashBookSearch = String(req.query.cash_book || '') === '1';
             const idRaw = parseInt(String(req.query.id || ''), 10);
             const customerId = Number.isFinite(idRaw) && idRaw > 0 ? idRaw : null;
@@ -1306,6 +1311,8 @@ function registerResellerErpRoutes(app, deps) {
                         ELSE 3
                     END,
                     updated_at DESC, id DESC LIMIT ${limit}`;
+            } else if (sortByName) {
+                sql += ` ORDER BY name ASC, id ASC LIMIT ${limit}`;
             } else {
                 sql += ` ORDER BY updated_at DESC, id DESC LIMIT ${limit}`;
             }
@@ -1446,6 +1453,52 @@ function registerResellerErpRoutes(app, deps) {
             res.status(500).json({ error: e.message || 'Failed to delete customer' });
         }
     });
+
+    app.post(
+        '/api/reseller/erp/customers/bulk-delete',
+        checkAuth,
+        erpGate,
+        requireJson,
+        requireJainavUnlockedAdmin(),
+        async (req, res) => {
+            try {
+                const rawIds = Array.isArray(req.body.ids) ? req.body.ids : [];
+                const ids = [...new Set(rawIds.map((x) => parseInt(String(x), 10)).filter((n) => n > 0))];
+                if (!ids.length) {
+                    return res.status(400).json({ error: 'Select at least one customer to delete.' });
+                }
+                const found = await query(
+                    `SELECT id, name, notes FROM reseller_erp_customers
+                     WHERE reseller_user_id = $1 AND id = ANY($2::int[])`,
+                    [req.user.id, ids],
+                );
+                const deletable = found.filter((r) => !isInternalErpCustomerRow(r));
+                const blocked = found.filter((r) => isInternalErpCustomerRow(r)).map((r) => r.name);
+                if (!deletable.length) {
+                    return res.status(400).json({
+                        error: blocked.length
+                            ? 'System customers (Cash, Jainav-2) cannot be deleted.'
+                            : 'No matching customers found.',
+                        blocked,
+                    });
+                }
+                const delIds = deletable.map((r) => r.id);
+                await query(
+                    `DELETE FROM reseller_erp_customers WHERE reseller_user_id = $1 AND id = ANY($2::int[])`,
+                    [req.user.id, delIds],
+                );
+                res.json({
+                    success: true,
+                    deleted: delIds.length,
+                    skipped: ids.length - delIds.length,
+                    blocked,
+                });
+            } catch (e) {
+                console.error('erp customers bulk-delete:', e);
+                res.status(500).json({ error: e.message || 'Failed to delete customers' });
+            }
+        },
+    );
 
     app.get('/api/reseller/erp/customers/export', checkAuth, erpGate, async (req, res) => {
         try {
