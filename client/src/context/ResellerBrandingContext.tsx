@@ -36,6 +36,8 @@ export type EffectiveResellerBranding = {
   showLiveStock: boolean
   /** Custom homepage + Profile → Your website (admin toggle). */
   storefrontWebsiteEnabled: boolean
+  /** OTP required before storefront / shared-catalogue cart on this host. */
+  sharedCatalogOtpEnabled: boolean
   /** Vanity-host website/catalogue subscription (null on KC platform host). */
   websiteSubscription: Pick<ResellerModuleAccess, 'hasAccess' | 'status' | 'headline' | 'detail'> | null
 }
@@ -54,6 +56,7 @@ const defaultBranding: EffectiveResellerBranding = {
   hidePrices: false,
   showLiveStock: false,
   storefrontWebsiteEnabled: false,
+  sharedCatalogOtpEnabled: false,
   websiteSubscription: null,
 }
 
@@ -89,6 +92,7 @@ export function ResellerBrandingProvider({
         hidePrices: initialFromHost.hidePrices ?? false,
         showLiveStock: initialFromHost.showLiveStock ?? false,
         storefrontWebsiteEnabled: initialFromHost.storefrontWebsiteEnabled ?? false,
+        sharedCatalogOtpEnabled: initialFromHost.sharedCatalogOtpEnabled ?? false,
         websiteSubscription: initialFromHost.websiteSubscription ?? null,
       }
     }
@@ -121,6 +125,7 @@ export function ResellerBrandingProvider({
           hidePrices: false,
           showLiveStock: false,
           storefrontWebsiteEnabled: false,
+          sharedCatalogOtpEnabled: false,
           websiteSubscription: null,
         }
       }
@@ -139,6 +144,7 @@ export function ResellerBrandingProvider({
       hidePrices: false,
       showLiveStock: false,
       storefrontWebsiteEnabled: false,
+      sharedCatalogOtpEnabled: false,
       websiteSubscription: null,
     }
   }, [initialFromHost, customDomainHost, customerTier, auth.isAuthenticated, user])

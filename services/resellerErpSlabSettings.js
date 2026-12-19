@@ -78,38 +78,33 @@ function compactCustomerName(name) {
         .replace(/[^a-z0-9]+/g, '');
 }
 
-async function resolveCustomerId(query, resellerUserId, rawName) {
+async function loadResellerCustomers(query, resellerUserId) {
+    return query(
+        `SELECT id, name FROM reseller_erp_customers WHERE reseller_user_id = $1 ORDER BY id`,
+        [resellerUserId],
+    );
+}
+
+function resolveCustomerIdFromRows(customers, rawName) {
     const name = String(rawName || '').trim();
     if (!name) return null;
     const base = name.split(/\s*[-–]\s*/)[0].trim();
-    const rows = await query(
-        `SELECT id FROM reseller_erp_customers
-         WHERE reseller_user_id = $1
-           AND (
-                upper(trim(name)) = upper(trim($2))
-                OR upper(trim(name)) = upper(trim($3))
-           )
-         ORDER BY id
-         LIMIT 1`,
-        [resellerUserId, name, base],
-    );
-    if (rows[0]?.id) return rows[0].id;
-    const like = await query(
-        `SELECT id FROM reseller_erp_customers
-         WHERE reseller_user_id = $1 AND name ILIKE $2
-         ORDER BY id
-         LIMIT 1`,
-        [resellerUserId, base],
-    );
-    if (like[0]?.id) return like[0].id;
-
+    const upperName = name.toUpperCase();
+    const upperBase = base.toUpperCase();
+    for (const row of customers || []) {
+        const n = String(row.name || '').trim();
+        if (!n) continue;
+        const u = n.toUpperCase();
+        if (u === upperName || u === upperBase) return row.id;
+    }
+    const baseLow = base.toLowerCase();
+    for (const row of customers || []) {
+        const n = String(row.name || '').trim().toLowerCase();
+        if (n && n === baseLow) return row.id;
+    }
     const compact = compactCustomerName(name);
     if (compact.length >= 4) {
-        const all = await query(
-            `SELECT id, name FROM reseller_erp_customers WHERE reseller_user_id = $1 ORDER BY id`,
-            [resellerUserId],
-        );
-        for (const row of all) {
+        for (const row of customers || []) {
             const c = compactCustomerName(row.name);
             if (!c) continue;
             if (c === compact || c.includes(compact) || compact.includes(c)) return row.id;
@@ -118,22 +113,47 @@ async function resolveCustomerId(query, resellerUserId, rawName) {
     return null;
 }
 
-async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalType, purity) {
+async function resolveCustomerId(query, resellerUserId, rawName, customersCache) {
+    const customers = customersCache || (await loadResellerCustomers(query, resellerUserId));
+    return resolveCustomerIdFromRows(customers, rawName);
+}
+
+async function loadDesignSkuIndex(query, resellerUserId) {
     const styleRows = await query(
-        `SELECT id, metal_type FROM reseller_erp_design_styles
-         WHERE reseller_user_id = $1 AND upper(trim(style_code)) = upper(trim($2))`,
-        [resellerUserId, styleCode],
+        `SELECT id, style_code, metal_type FROM reseller_erp_design_styles
+         WHERE reseller_user_id = $1`,
+        [resellerUserId],
     );
+    const skuRows = await query(
+        `SELECT style_id, sku, metal_type, purity FROM reseller_erp_design_skus
+         WHERE reseller_user_id = $1
+         ORDER BY sku, purity NULLS LAST`,
+        [resellerUserId],
+    );
+    const stylesByCode = new Map();
+    for (const row of styleRows || []) {
+        const key = String(row.style_code || '').trim().toUpperCase();
+        if (!key) continue;
+        if (!stylesByCode.has(key)) stylesByCode.set(key, []);
+        stylesByCode.get(key).push(row);
+    }
+    const skusByStyleId = new Map();
+    for (const row of skuRows || []) {
+        const sid = row.style_id;
+        if (!skusByStyleId.has(sid)) skusByStyleId.set(sid, []);
+        skusByStyleId.get(sid).push(row);
+    }
+    return { stylesByCode, skusByStyleId };
+}
+
+function listDesignSkusFromIndex(index, styleCode, metalType, purity) {
+    const key = String(styleCode || '').trim().toUpperCase();
+    const styleRows = index?.stylesByCode?.get(key) || [];
     const style =
         styleRows.find((r) => metalMatches(r.metal_type, metalType)) ||
         (styleRows.length === 1 ? styleRows[0] : null);
     if (!style?.id) return [];
-    const skuRows = await query(
-        `SELECT sku, metal_type, purity FROM reseller_erp_design_skus
-         WHERE reseller_user_id = $1 AND style_id = $2
-         ORDER BY sku, purity NULLS LAST`,
-        [resellerUserId, style.id],
-    );
+    const skuRows = index.skusByStyleId.get(style.id) || [];
     const wantPurity = numOrNull(purity);
     return skuRows
         .filter((sk) => metalMatches(sk.metal_type || style.metal_type, metalType))
@@ -147,6 +167,11 @@ async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalTyp
             purity: numOrNull(sk.purity),
         }))
         .filter((sk) => sk.sku);
+}
+
+async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalType, purity, skuIndex) {
+    const index = skuIndex || (await loadDesignSkuIndex(query, resellerUserId));
+    return listDesignSkusFromIndex(index, styleCode, metalType, purity);
 }
 
 async function dropLegacyCustomerSlabUniqueRules(query) {
@@ -300,14 +325,28 @@ function collapseStyleCode(raw) {
         .trim();
 }
 
-async function collectMissingSlabImportCustomers(query, resellerUserId, rawRows, defaultCustomerId) {
+async function collectMissingSlabImportCustomers(
+    query,
+    resellerUserId,
+    rawRows,
+    defaultCustomerId,
+    extraNames,
+    customersCache,
+) {
+    const customers = customersCache || (await loadResellerCustomers(query, resellerUserId));
     const missing = new Set();
     const checked = new Map();
+    const names = [];
     for (const raw of rawRows || []) {
         if (!raw || typeof raw !== 'object') continue;
         let customerId = parseInt(String(raw.customer_id || ''), 10);
         if (Number.isFinite(customerId) && customerId > 0) continue;
-        const name = String(raw.customer_name || '').trim();
+        names.push(String(raw.customer_name || '').trim());
+    }
+    for (const extra of extraNames || []) {
+        names.push(String(extra || '').trim());
+    }
+    for (const name of names) {
         if (!name) {
             if (!(Number.isFinite(defaultCustomerId) && defaultCustomerId > 0)) {
                 missing.add('(row without CUSTOMER — pick a customer on screen or add CUSTOMER column)');
@@ -319,20 +358,115 @@ async function collectMissingSlabImportCustomers(query, resellerUserId, rawRows,
             if (!checked.get(key)) missing.add(name);
             continue;
         }
-        const id = await resolveCustomerId(query, resellerUserId, name);
+        const id = resolveCustomerIdFromRows(customers, name);
         checked.set(key, id);
         if (!id) missing.add(name);
     }
     return [...missing];
 }
 
+function slabRateFields(rates) {
+    return [
+        numOrNull(rates.wastage_pct),
+        numOrNull(rates.mc_rate),
+        numOrNull(rates.mc_rate_slab_r),
+        numOrNull(rates.mc_rate_slab_r1),
+        numOrNull(rates.mc_rate_slab_w),
+        numOrNull(rates.mc_rate_slab_f),
+        numOrNull(rates.metal_slab_r_pct),
+        numOrNull(rates.metal_slab_r1_pct),
+        numOrNull(rates.metal_slab_w_pct),
+        numOrNull(rates.metal_slab_f_pct),
+        numOrNull(rates.wastage_pct_slab_r),
+        numOrNull(rates.wastage_pct_slab_r1),
+        numOrNull(rates.wastage_pct_slab_w),
+        numOrNull(rates.wastage_pct_slab_f),
+        rates.mc_type != null && String(rates.mc_type).trim() !== ''
+            ? String(rates.mc_type).trim().slice(0, 32)
+            : null,
+    ];
+}
+
+async function upsertCustomerSlabsBatch(query, resellerUserId, targets) {
+    if (!targets.length) return 0;
+    const CHUNK = 80;
+    let written = 0;
+    for (let i = 0; i < targets.length; i += CHUNK) {
+        const chunk = targets.slice(i, i + CHUNK);
+        const values = [];
+        const params = [];
+        let p = 1;
+        for (const t of chunk) {
+            const fields = slabRateFields(t.rates || {});
+            values.push(
+                `($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},NOW())`,
+            );
+            params.push(
+                resellerUserId,
+                t.customerId,
+                t.metal,
+                t.style,
+                t.sku,
+                t.purity,
+                ...fields,
+            );
+        }
+        try {
+            await query(
+                `INSERT INTO reseller_erp_customer_slabs (
+                    reseller_user_id, customer_id, metal_type, style_code, sku, purity,
+                    wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
+                    metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct,
+                    wastage_pct_slab_r, wastage_pct_slab_r1, wastage_pct_slab_w, wastage_pct_slab_f, mc_type, updated_at
+                 ) VALUES ${values.join(',')}
+                 ON CONFLICT (
+                    reseller_user_id,
+                    customer_id,
+                    (upper(trim(metal_type))),
+                    (upper(trim(style_code))),
+                    (upper(trim(sku))),
+                    (coalesce(purity, (-1)::numeric))
+                 ) DO UPDATE SET
+                    wastage_pct = COALESCE(EXCLUDED.wastage_pct, reseller_erp_customer_slabs.wastage_pct),
+                    mc_rate = COALESCE(EXCLUDED.mc_rate, reseller_erp_customer_slabs.mc_rate),
+                    mc_rate_slab_r = COALESCE(EXCLUDED.mc_rate_slab_r, reseller_erp_customer_slabs.mc_rate_slab_r),
+                    mc_rate_slab_r1 = COALESCE(EXCLUDED.mc_rate_slab_r1, reseller_erp_customer_slabs.mc_rate_slab_r1),
+                    mc_rate_slab_w = COALESCE(EXCLUDED.mc_rate_slab_w, reseller_erp_customer_slabs.mc_rate_slab_w),
+                    mc_rate_slab_f = COALESCE(EXCLUDED.mc_rate_slab_f, reseller_erp_customer_slabs.mc_rate_slab_f),
+                    metal_slab_r_pct = COALESCE(EXCLUDED.metal_slab_r_pct, reseller_erp_customer_slabs.metal_slab_r_pct),
+                    metal_slab_r1_pct = COALESCE(EXCLUDED.metal_slab_r1_pct, reseller_erp_customer_slabs.metal_slab_r1_pct),
+                    metal_slab_w_pct = COALESCE(EXCLUDED.metal_slab_w_pct, reseller_erp_customer_slabs.metal_slab_w_pct),
+                    metal_slab_f_pct = COALESCE(EXCLUDED.metal_slab_f_pct, reseller_erp_customer_slabs.metal_slab_f_pct),
+                    wastage_pct_slab_r = COALESCE(EXCLUDED.wastage_pct_slab_r, reseller_erp_customer_slabs.wastage_pct_slab_r),
+                    wastage_pct_slab_r1 = COALESCE(EXCLUDED.wastage_pct_slab_r1, reseller_erp_customer_slabs.wastage_pct_slab_r1),
+                    wastage_pct_slab_w = COALESCE(EXCLUDED.wastage_pct_slab_w, reseller_erp_customer_slabs.wastage_pct_slab_w),
+                    wastage_pct_slab_f = COALESCE(EXCLUDED.wastage_pct_slab_f, reseller_erp_customer_slabs.wastage_pct_slab_f),
+                    mc_type = COALESCE(EXCLUDED.mc_type, reseller_erp_customer_slabs.mc_type),
+                    updated_at = NOW()`,
+                params,
+            );
+            written += chunk.length;
+        } catch (e) {
+            console.warn('customer slabs batch upsert fallback:', e.message);
+            for (const t of chunk) {
+                await upsertCustomerSlabPartial(query, resellerUserId, t);
+                written += 1;
+            }
+        }
+    }
+    return written;
+}
+
 async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts = {}) {
     await ensureCustomerSlabPurityUniqueIndex(query);
     const defaultCustomerId = parseInt(String(opts.default_customer_id || ''), 10);
-    let slabRowsUpserted = 0;
     let excelRowsApplied = 0;
     let skipped = 0;
     const customersMissing = new Set();
+    const customers = await loadResellerCustomers(query, resellerUserId);
+    const skuIndex = await loadDesignSkuIndex(query, resellerUserId);
+    const pending = [];
+    const pendingKeys = new Set();
 
     for (const raw of rawRows || []) {
         if (!raw || typeof raw !== 'object') {
@@ -347,7 +481,7 @@ async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts 
         const skuSingle = String(raw.sku || '').trim().slice(0, 128);
         let customerId = parseInt(String(raw.customer_id || ''), 10);
         if (!Number.isFinite(customerId) || customerId <= 0) {
-            customerId = await resolveCustomerId(query, resellerUserId, raw.customer_name);
+            customerId = resolveCustomerIdFromRows(customers, raw.customer_name);
         }
         if (!Number.isFinite(customerId) || customerId <= 0) {
             if (Number.isFinite(defaultCustomerId) && defaultCustomerId > 0) customerId = defaultCustomerId;
@@ -366,7 +500,7 @@ async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts 
         if (skuSingle) {
             targets = [{ sku: skuSingle, purity }];
         } else {
-            targets = await listDesignSkusForStyle(query, resellerUserId, style, metal, purity);
+            targets = listDesignSkusFromIndex(skuIndex, style, metal, purity);
         }
         if (!targets.length) {
             skipped += 1;
@@ -374,18 +508,41 @@ async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts 
         }
 
         for (const t of targets) {
-            await upsertCustomerSlabPartial(query, resellerUserId, {
+            const purityVal = t.purity != null ? t.purity : purity;
+            const dedupeKey = [
+                customerId,
+                String(metal).toUpperCase(),
+                String(style).toUpperCase(),
+                String(t.sku).toUpperCase(),
+                purityVal == null ? -1 : purityVal,
+            ].join('|');
+            const row = {
                 customerId,
                 metal,
                 style,
                 sku: t.sku,
-                purity: t.purity != null ? t.purity : purity,
+                purity: purityVal,
                 rates,
-            });
-            slabRowsUpserted += 1;
+            };
+            if (pendingKeys.has(dedupeKey)) {
+                const idx = pending.findIndex(
+                    (p) =>
+                        p.customerId === customerId &&
+                        String(p.metal).toUpperCase() === String(metal).toUpperCase() &&
+                        String(p.style).toUpperCase() === String(style).toUpperCase() &&
+                        String(p.sku).toUpperCase() === String(t.sku).toUpperCase() &&
+                        (p.purity == null ? -1 : p.purity) === (purityVal == null ? -1 : purityVal),
+                );
+                if (idx >= 0) pending[idx] = row;
+            } else {
+                pendingKeys.add(dedupeKey);
+                pending.push(row);
+            }
         }
         excelRowsApplied += 1;
     }
+
+    const slabRowsUpserted = await upsertCustomerSlabsBatch(query, resellerUserId, pending);
 
     return {
         slabRowsUpserted,
@@ -628,11 +785,13 @@ function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, re
             }
             const defaultCustomerId = parseInt(String(req.body.default_customer_id || ''), 10);
             const defaultId = Number.isFinite(defaultCustomerId) && defaultCustomerId > 0 ? defaultCustomerId : null;
+            const extraNames = Array.isArray(req.body.customer_names) ? req.body.customer_names : [];
             const customersMissing = await collectMissingSlabImportCustomers(
                 query,
                 req.user.id,
                 rows,
                 defaultId,
+                extraNames,
             );
             if (customersMissing.length) {
                 return res.status(400).json({

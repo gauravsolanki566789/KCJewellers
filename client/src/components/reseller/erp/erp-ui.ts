@@ -390,6 +390,9 @@ export function erpErr(e: unknown): string {
   if (err?.code === 'ECONNABORTED' || /timeout/i.test(String(err?.message || ''))) {
     return 'Upload timed out. Pick one customer on Customer slabs first, or split the Excel into smaller files.'
   }
+  if (err?.code === 'ERR_NETWORK' || /^network error$/i.test(String(err?.message || ''))) {
+    return 'Could not reach the server while saving slabs. Wait a moment and upload again — the file is imported in smaller batches now.'
+  }
   if (err?.response?.status === 413) {
     return 'File too large for the server. Try one customer at a time or fewer rows per sheet.'
   }

@@ -378,7 +378,7 @@ function ResellerCatalogAnalyticsContent() {
 
       <p className="mt-8 flex items-start gap-2 text-xs leading-relaxed text-slate-500">
         <MessageCircle className="mt-0.5 size-3.5 shrink-0" />
-        Each WhatsApp or PDF tap logs one inquiry. Resellers can mark status from their profile.
+        Each WhatsApp, PDF, or website order logs one inquiry. Resellers can mark status from their profile.
         &quot;No sale&quot; rows are hidden from quoted totals.
       </p>
     </div>

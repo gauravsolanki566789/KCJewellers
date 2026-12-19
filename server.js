@@ -1579,6 +1579,18 @@ app.get('/api/public/reseller-branding', async (req, res) => {
         } catch (e) {
             console.warn('reseller-branding subscription:', e.message);
         }
+        let sharedCatalogOtpEnabled = false;
+        try {
+            await ensureResellerSmsColumns(pool);
+            const otpMeta = await getSharedCatalogOtpForCreator(
+                query,
+                rows[0].id,
+                getSharedCatalogOtpEnabled,
+            );
+            sharedCatalogOtpEnabled = !!otpMeta.otpEnabled;
+        } catch (otpErr) {
+            console.warn('reseller-branding otp:', otpErr.message);
+        }
         res.json({
             business_name: rows[0].business_name || null,
             logo_url: rows[0].logo_url || null,
@@ -1595,6 +1607,7 @@ app.get('/api/public/reseller-branding', async (req, res) => {
             reseller_show_live_stock: !!rows[0].reseller_show_live_stock,
             storefront_website_enabled: !!rows[0].reseller_storefront_website_enabled,
             website_subscription: websiteSubscription,
+            shared_catalog_otp_enabled: sharedCatalogOtpEnabled,
         });
     } catch (error) {
         console.error('reseller-branding:', error);
@@ -8815,6 +8828,166 @@ app.post('/api/shared-catalog/:uuid/inquiry', globalLimiter, requireJson, async 
         });
     } catch (error) {
         console.error('shared-catalog inquiry:', error);
+        res.status(500).json({ error: error.message || 'Failed to record inquiry' });
+    }
+});
+
+function storefrontDomainFromReq(req) {
+    return (
+        normalizeDomain(req.query?.domain) ||
+        normalizeDomain(req.body?.domain) ||
+        normalizeDomain(req.headers['x-storefront-domain']) ||
+        normalizeDomain(req.headers['x-custom-domain'])
+    );
+}
+
+async function loadWeightOnlyStorefrontReseller(req) {
+    const domain = storefrontDomainFromReq(req);
+    if (!domain) return { error: 'Storefront domain required', status: 400 };
+    const reseller = await findResellerByDomain(domain);
+    if (!reseller?.id) return { error: 'Storefront not found', status: 404 };
+    const rows = await query(
+        `SELECT id, COALESCE(reseller_hide_prices, false) AS reseller_hide_prices
+         FROM users WHERE id = $1 LIMIT 1`,
+        [reseller.id],
+    );
+    if (!rows.length) return { error: 'Storefront not found', status: 404 };
+    if (!rows[0].reseller_hide_prices) {
+        return { error: 'Website orders are available on weight-only catalogues', status: 403 };
+    }
+    return { resellerId: reseller.id, domain };
+}
+
+/** Weight-only reseller website: mobile-only sign-in when OTP is off. */
+app.post('/api/public/storefront/register-mobile', authLimiter, requireJson, async (req, res) => {
+    try {
+        const loaded = await loadWeightOnlyStorefrontReseller(req);
+        if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
+        await ensureResellerSmsColumns(pool);
+        const otpMeta = await getSharedCatalogOtpForCreator(
+            query,
+            loaded.resellerId,
+            getSharedCatalogOtpEnabled,
+        );
+        const countryCode = req.body.country_code ?? req.body.countryCode ?? null;
+        const rawMobile = String(req.body.mobile_number || req.body.mobile || '').trim();
+        let stored;
+        if (countryCode != null && String(countryCode).trim()) {
+            const parsed = parseInternationalMobileInput(countryCode, rawMobile);
+            if (!parsed.ok) {
+                return res.status(400).json({ error: parsed.error });
+            }
+            stored = parsed.stored;
+        } else {
+            stored = normalizeStoredMobile(rawMobile);
+        }
+        if (stored.length < 8) {
+            return res.status(400).json({ error: 'Valid mobile number required' });
+        }
+        if (otpMeta.otpEnabled && isIndianMobileDigits(stored)) {
+            return res.status(403).json({
+                error: 'OTP verification is required for Indian numbers. Use Send OTP to continue.',
+            });
+        }
+        const payload = await loginCustomerByMobile(req, res, stored);
+        res.json(payload);
+    } catch (error) {
+        console.error('storefront register-mobile:', error.message || error);
+        res.status(500).json({ error: error.message || 'Could not save mobile number' });
+    }
+});
+
+/** Weight-only reseller website: send OTP with this reseller's SMS credentials. */
+app.post('/api/public/storefront/send-otp', authLimiter, requireJson, async (req, res) => {
+    try {
+        const loaded = await loadWeightOnlyStorefrontReseller(req);
+        if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
+        await ensureResellerSmsColumns(pool);
+        const countryCode = req.body.country_code ?? req.body.countryCode ?? '91';
+        const rawMobile = String(req.body.mobile_number || '').trim();
+        const parsed = parseInternationalMobileInput(countryCode, rawMobile);
+        if (!parsed.ok) {
+            return res.status(400).json({ error: parsed.error });
+        }
+        if (!parsed.isIndian) {
+            return res.status(400).json({
+                error: 'SMS OTP is available for Indian (+91) numbers only. Tap Continue — international numbers are verified without SMS.',
+            });
+        }
+        const otpMeta = await getSharedCatalogOtpForCreator(
+            query,
+            loaded.resellerId,
+            getSharedCatalogOtpEnabled,
+        );
+        if (!otpMeta.otpEnabled) {
+            if (otpMeta.otpRequested && !otpMeta.otpConfigured) {
+                return res.status(503).json({
+                    error: 'OTP is enabled but SMS is not configured yet. Use mobile-only sign-in.',
+                });
+            }
+            return res.status(403).json({ error: 'OTP verification is not enabled for this store.' });
+        }
+        let smsConfig = null;
+        if (otpMeta.usesResellerConfig) {
+            smsConfig = await getResellerSmsConfigForSend(query, loaded.resellerId);
+        }
+        if (!smsConfig) {
+            smsConfig = await getSmsConfig(query);
+        }
+        const result = await createAndSendOtp(parsed.stored, smsConfig);
+        res.json(result);
+    } catch (error) {
+        console.error('storefront send-otp:', error.message || error);
+        res.status(500).json({ error: error.message || 'Could not send OTP' });
+    }
+});
+
+/** Weight-only reseller website checkout → catalogue inquiries. */
+app.post('/api/public/storefront/inquiry', globalLimiter, requireJson, async (req, res) => {
+    try {
+        const loaded = await loadWeightOnlyStorefrontReseller(req);
+        if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
+        await ensureSharedCatalogLimitColumns(pool);
+        const body = req.body || {};
+        const lineCount = parseInt(String(body.lineCount ?? body.line_count ?? 0), 10) || 0;
+        const totalPieces = parseInt(String(body.totalPieces ?? body.total_pieces ?? 0), 10) || 0;
+        const lines = Array.isArray(body.lines) ? body.lines.slice(0, 200) : [];
+        if (!lines.length) {
+            return res.status(400).json({ error: 'Add at least one item before confirming the order' });
+        }
+        const catalogUrl = body.catalogUrl ?? body.catalog_url ?? null;
+        const clickId = body.clickId ?? body.click_id ?? null;
+        const customerIdentity = await resolveInquiryCustomerIdentity(query, req, body);
+        if (!customerIdentity) {
+            return res.status(401).json({
+                error: 'Enter your mobile number before confirming the order',
+            });
+        }
+        const billingName = String(body.customerName ?? body.customer_name ?? body.billingName ?? '').trim();
+        const customerName = (billingName || customerIdentity.customerName || '').slice(0, 255);
+        const saved = await logSharedCatalogInquiry(query, {
+            sharedCatalogId: null,
+            resellerUserId: loaded.resellerId,
+            source: 'website',
+            lineCount: lineCount || lines.length,
+            totalPieces,
+            totalInr: null,
+            lines,
+            catalogUrl,
+            customerUserId: customerIdentity.customerUserId,
+            customerMobile: customerIdentity.customerMobile,
+            customerName,
+            clickId,
+        });
+        res.json({
+            success: true,
+            id: saved.id,
+            createdAt: saved.created_at,
+            inquiryNumber: saved.reseller_inquiry_number ?? null,
+            deduplicated: saved.deduplicated === true,
+        });
+    } catch (error) {
+        console.error('storefront inquiry:', error);
         res.status(500).json({ error: error.message || 'Failed to record inquiry' });
     }
 });

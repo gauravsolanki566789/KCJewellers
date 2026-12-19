@@ -360,24 +360,49 @@ export function ErpSlabsWorkspace() {
         )
         return
       }
-      const res = await axios.post<{
-        slabRowsUpserted: number
-        excelRowsApplied: number
-        skipped: number
-        customersMissing: string[]
-      }>('/api/reseller/erp/customer-slabs/import', {
-        rows,
-        default_customer_id: selectedCustomer?.id,
-      })
-      const miss = res.data.customersMissing?.length
-        ? ` Unknown customer(s): ${res.data.customersMissing.slice(0, 5).join(', ')}.`
+      const customerNames = [
+        ...new Set(
+          rows
+            .map((r) => String(r.customer_name || '').trim())
+            .filter(Boolean),
+        ),
+      ]
+      const CHUNK = 120
+      let slabRowsUpserted = 0
+      let skippedServer = 0
+      const missingNames = new Set<string>()
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        const chunk = rows.slice(i, i + CHUNK)
+        setExcelMsg(
+          `Importing sheet “${sheetName}”… ${Math.min(i + chunk.length, rows.length)} / ${rows.length} style row(s)`,
+        )
+        const res = await axios.post<{
+          slabRowsUpserted: number
+          excelRowsApplied: number
+          skipped: number
+          customersMissing: string[]
+        }>(
+          '/api/reseller/erp/customer-slabs/import',
+          {
+            rows: chunk,
+            default_customer_id: selectedCustomer?.id,
+            customer_names: customerNames,
+          },
+          { timeout: 180000 },
+        )
+        slabRowsUpserted += res.data.slabRowsUpserted || 0
+        skippedServer += res.data.skipped || 0
+        for (const n of res.data.customersMissing || []) missingNames.add(n)
+      }
+      const miss = missingNames.size
+        ? ` Unknown customer(s): ${[...missingNames].slice(0, 5).join(', ')}.`
         : ''
       const scopeNote =
         selectedCustomer && skippedOtherCustomers > 0
           ? ` (${skippedOtherCustomers} other-customer row(s) ignored — importing only ${selectedCustomer.name}.)`
           : ''
       const okMsg =
-        `Sheet “${sheetName}”: ${rows.length} style row(s) — ${res.data.slabRowsUpserted} SKU rate(s) saved, ${res.data.skipped + parseSkipped} skipped.${scopeNote}${miss}`
+        `Sheet “${sheetName}”: ${rows.length} style row(s) — ${slabRowsUpserted} SKU rate(s) saved, ${skippedServer + parseSkipped} skipped.${scopeNote}${miss}`
       setExcelMsg(okMsg)
       appAlert(okMsg, 'success')
       if (selectedCustomer) await loadCustomerSlabs(selectedCustomer.id, metalType)

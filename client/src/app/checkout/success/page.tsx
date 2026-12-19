@@ -6,12 +6,37 @@ import { useSearchParams } from 'next/navigation'
 import { CheckCircle2, MessageCircle, Package } from 'lucide-react'
 import { CATALOG_PATH } from '@/lib/routes'
 import { buildWhatsAppBusinessChatLink, orderConfirmationWhatsAppMessage } from '@/lib/whatsapp'
+import { useResellerBranding } from '@/context/ResellerBrandingContext'
 
 function CheckoutSuccessInner() {
   const searchParams = useSearchParams()
+  const { businessName } = useResellerBranding()
+  const finalized = searchParams.get('finalized') === '1'
   const orderIdParam = searchParams.get('orderId')
   const orderId = orderIdParam ? parseInt(orderIdParam, 10) : NaN
   const hasOrder = !Number.isNaN(orderId)
+
+  if (finalized) {
+    return (
+      <div className="min-h-screen bg-[var(--color-slate-950,#f8fafc)] text-[var(--color-jewelry-black,#1a1814)] flex items-center justify-center p-4 pb-28">
+        <div className="max-w-md w-full text-center">
+          <div className="w-16 h-16 rounded-full bg-green-500/20 flex items-center justify-center mx-auto mb-6">
+            <CheckCircle2 className="size-10 text-green-600" />
+          </div>
+          <h1 className="text-2xl font-semibold mb-2">Your order is finalized</h1>
+          <p className="mb-6 text-sm leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/70">
+            {businessName ? `${businessName} has received your order.` : 'The store has received your order.'}
+          </p>
+          <Link
+            href={CATALOG_PATH}
+            className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[#1d4ed8] px-6 text-sm font-semibold text-white"
+          >
+            Go back to catalogue
+          </Link>
+        </div>
+      </div>
+    )
+  }
 
   const wa = hasOrder
     ? buildWhatsAppBusinessChatLink(

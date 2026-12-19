@@ -13,13 +13,26 @@ import { useCustomerTier } from '@/context/CustomerTierContext'
 import { useResellerBranding } from '@/context/ResellerBrandingContext'
 import { useCatalogPricingSettings } from '@/context/CatalogPricingSettingsContext'
 import { withStorefrontCatalogMargin } from '@/lib/storefront-catalog-margin'
+import {
+  STOREFRONT_MAX_PIECE_QTY,
+  cartLinePieces,
+  isWeightOnlyStorefrontCart,
+  storefrontInStockCap,
+} from '@/lib/storefront-weight-cart'
 
 /**
  * ProductLite extends Item to ensure all product fields are available in cart items.
  * This prevents type errors when accessing item_name, short_name, style_code, etc.
  */
 type ProductLite = Item
-type CartItem = { id: string, item: ProductLite, qty: number, price: number, breakdown: unknown }
+type CartItem = {
+  id: string
+  item: ProductLite
+  qty: number
+  price: number
+  breakdown: unknown
+  makeOnOrderQty?: number
+}
 
 const CartCtx = createContext<{
   items: CartItem[]
@@ -28,6 +41,9 @@ const CartCtx = createContext<{
   addWithQty: (p: ProductLite, qty: number) => void
   remove: (id: string) => void
   setQty: (id: string, qty: number) => void
+  setMakeOnOrderQty: (id: string, qty: number) => void
+  incrementQty: (id: string) => void
+  decrementQty: (id: string) => void
   /** Clear all lines (e.g. after WhatsApp order handoff). */
   clearAll: () => void
   isCartOpen: boolean
@@ -36,7 +52,25 @@ const CartCtx = createContext<{
   lastAdded: ProductLite | null
   clearLastAdded: () => void
   ratesReady: boolean
-}>({ items: [], add: () => {}, addWithQty: () => {}, remove: () => {}, setQty: () => {}, clearAll: () => {}, isCartOpen: false, openCart: () => {}, closeCart: () => {}, lastAdded: null, clearLastAdded: () => {}, ratesReady: false })
+  pieceCount: number
+}>({
+  items: [],
+  add: () => {},
+  addWithQty: () => {},
+  remove: () => {},
+  setQty: () => {},
+  setMakeOnOrderQty: () => {},
+  incrementQty: () => {},
+  decrementQty: () => {},
+  clearAll: () => {},
+  isCartOpen: false,
+  openCart: () => {},
+  closeCart: () => {},
+  lastAdded: null,
+  clearLastAdded: () => {},
+  ratesReady: false,
+  pieceCount: 0,
+})
 
 function loadCartFromStorage(): CartItem[] {
   if (typeof window === 'undefined') return []
@@ -47,12 +81,14 @@ function loadCartFromStorage(): CartItem[] {
     if (!Array.isArray(parsed)) return []
     return parsed.map((ci: any) => {
       const id = String(ci?.id || '')
-      const qty = Math.max(1, Number(ci?.qty || 1))
+      const makeOnOrderQty = Math.max(0, Math.floor(Number(ci?.makeOnOrderQty || 0)))
+      const qtyRaw = Math.floor(Number(ci?.qty || 0))
+      const qty = makeOnOrderQty > 0 ? Math.max(0, qtyRaw) : Math.max(1, qtyRaw || 1)
       const price = Number(ci?.price || 0)
       const item: ProductLite = ci?.item ?? {}
       const breakdown: unknown = ci?.breakdown ?? {}
-      return { id, qty, price, item, breakdown }
-    }).filter((ci: CartItem) => ci.id)
+      return { id, qty, price, item, breakdown, makeOnOrderQty }
+    }).filter((ci: CartItem) => ci.id && cartLinePieces(ci) > 0)
   } catch {
     return []
   }
@@ -60,8 +96,9 @@ function loadCartFromStorage(): CartItem[] {
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { wholesalePricing } = useCustomerTier()
-  const { customDomainHost, storefrontMarginPct } = useResellerBranding()
+  const { customDomainHost, storefrontMarginPct, hidePrices, showLiveStock } = useResellerBranding()
   const { pricingOptions } = useCatalogPricingSettings()
+  const weightOnlyCart = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices })
   const [isCartOpen, setIsCartOpen] = useState(false)
   const [lastAdded, setLastAdded] = useState<ProductLite | null>(null)
   const [items, setItems] = useState<CartItem[]>([])
@@ -143,29 +180,65 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }),
     )
   }, [breakdownForItem, lastRates])
-  const add = useCallback((p: ProductLite) => {
-    const b = breakdownForItem(p, lastRates)
-    const box = p.include_box ? getProductBoxCharges(p) : 0
-    const ci: CartItem = { id: String(p.barcode || p.id || ''), item: p, qty: 1, price: b.total + box, breakdown: b }
-    setLastAdded(p)
+
+  const trackAdd = (p: ProductLite, qty?: number) => {
     axios.post('/api/analytics/track', {
       action_type: 'add_to_cart',
       target_id: p.barcode || p.sku || String(p.id || ''),
-      metadata: { product_name: p.item_name || p.short_name || 'Product' },
+      metadata: { product_name: p.item_name || p.short_name || 'Product', ...(qty ? { qty } : {}) },
     }).catch(() => {})
+  }
+
+  const add = useCallback((p: ProductLite) => {
+    const b = breakdownForItem(p, lastRates)
+    const box = p.include_box ? getProductBoxCharges(p) : 0
+    const cap = weightOnlyCart ? storefrontInStockCap(p, showLiveStock) : STOREFRONT_MAX_PIECE_QTY
+    const startQty = weightOnlyCart && cap <= 0 ? 0 : 1
+    const startMto = weightOnlyCart && cap <= 0 ? 1 : 0
+    const ci: CartItem = {
+      id: String(p.barcode || p.id || ''),
+      item: p,
+      qty: startQty,
+      price: b.total + box,
+      breakdown: b,
+      makeOnOrderQty: startMto,
+    }
+    setLastAdded(p)
+    trackAdd(p)
     setItems(prev => {
       const exists = prev.find(x => x.id === ci.id)
       if (exists) {
-        const updated = { ...exists, qty: exists.qty + 1 }
         const freshB = breakdownForItem(exists.item, lastRates)
-        const box = exists.item.include_box ? getProductBoxCharges(exists.item) : 0
-        updated.price = freshB.total + box
-        updated.breakdown = freshB
-        return prev.map(x => x.id === ci.id ? updated : x)
+        const lineBox = exists.item.include_box ? getProductBoxCharges(exists.item) : 0
+        if (!weightOnlyCart) {
+          return prev.map(x => x.id === ci.id ? {
+            ...exists,
+            qty: exists.qty + 1,
+            price: freshB.total + lineBox,
+            breakdown: freshB,
+          } : x)
+        }
+        const liveCap = storefrontInStockCap(exists.item, showLiveStock)
+        let qty = exists.qty
+        let makeOnOrderQty = exists.makeOnOrderQty ?? 0
+        if (liveCap <= 0) {
+          makeOnOrderQty = Math.min(STOREFRONT_MAX_PIECE_QTY, makeOnOrderQty + 1)
+        } else if (qty < liveCap) {
+          qty += 1
+        } else {
+          makeOnOrderQty = Math.min(STOREFRONT_MAX_PIECE_QTY, makeOnOrderQty + 1)
+        }
+        return prev.map(x => x.id === ci.id ? {
+          ...exists,
+          qty,
+          makeOnOrderQty,
+          price: freshB.total + lineBox,
+          breakdown: freshB,
+        } : x)
       }
       return [...prev, ci]
     })
-  }, [lastRates, breakdownForItem])
+  }, [lastRates, breakdownForItem, weightOnlyCart, showLiveStock])
 
   const addWithQty = useCallback((p: ProductLite, qty: number) => {
     const q = Math.max(1, Math.min(9999, Math.floor(Number(qty) || 1)))
@@ -174,11 +247,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const b = breakdownForItem(p, lastRates)
     const box = p.include_box ? getProductBoxCharges(p) : 0
     setLastAdded(p)
-    axios.post('/api/analytics/track', {
-      action_type: 'add_to_cart',
-      target_id: p.barcode || p.sku || String(p.id || ''),
-      metadata: { product_name: p.item_name || p.short_name || 'Product', qty: q },
-    }).catch(() => {})
+    trackAdd(p, q)
     setItems((prev) => {
       const exists = prev.find((x) => x.id === id)
       if (exists) {
@@ -195,19 +264,74 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const clearAll = useCallback(() => setItems([]), [])
   /** qty below 1 removes the line (minus at quantity 1 matches Remove). */
   const setQty = useCallback((id: string, qty: number) => {
-    if (qty < 1) {
-      setItems((prev) => prev.filter((x) => x.id !== id))
-      return
-    }
-    setItems((prev) => prev.map((x) => (x.id === id ? { ...x, qty } : x)))
+    setItems((prev) => {
+      const line = prev.find((x) => x.id === id)
+      if (!line) return prev
+      if (!weightOnlyCart) {
+        if (qty < 1) return prev.filter((x) => x.id !== id)
+        return prev.map((x) => (x.id === id ? { ...x, qty } : x))
+      }
+      const cap = storefrontInStockCap(line.item, showLiveStock)
+      const nextQty = cap <= 0 ? 0 : Math.max(0, Math.min(cap, Math.floor(qty)))
+      const mto = line.makeOnOrderQty ?? 0
+      if (nextQty < 1 && mto < 1) return prev.filter((x) => x.id !== id)
+      return prev.map((x) => (x.id === id ? { ...x, qty: nextQty } : x))
+    })
+  }, [weightOnlyCart, showLiveStock])
+  const setMakeOnOrderQty = useCallback((id: string, qty: number) => {
+    const q = Math.max(0, Math.min(STOREFRONT_MAX_PIECE_QTY, Math.floor(Number(qty) || 0)))
+    setItems((prev) => {
+      const line = prev.find((x) => x.id === id)
+      if (!line) return prev
+      if (q < 1 && (line.qty ?? 0) < 1) return prev.filter((x) => x.id !== id)
+      return prev.map((x) => (x.id === id ? { ...x, makeOnOrderQty: q } : x))
+    })
   }, [])
+  const incrementQty = useCallback((id: string) => {
+    setItems((prev) => {
+      const line = prev.find((x) => x.id === id)
+      if (!line) return prev
+      if (!weightOnlyCart) {
+        return prev.map((x) => (x.id === id ? { ...x, qty: x.qty + 1 } : x))
+      }
+      const cap = storefrontInStockCap(line.item, showLiveStock)
+      if (cap <= 0 || line.qty >= cap) {
+        const mto = Math.min(STOREFRONT_MAX_PIECE_QTY, (line.makeOnOrderQty ?? 0) + 1)
+        return prev.map((x) => (x.id === id ? { ...x, makeOnOrderQty: mto } : x))
+      }
+      return prev.map((x) => (x.id === id ? { ...x, qty: x.qty + 1 } : x))
+    })
+  }, [weightOnlyCart, showLiveStock])
+  const decrementQty = useCallback((id: string) => {
+    setItems((prev) => {
+      const line = prev.find((x) => x.id === id)
+      if (!line) return prev
+      const mto = line.makeOnOrderQty ?? 0
+      if (weightOnlyCart && mto > 0 && line.qty >= storefrontInStockCap(line.item, showLiveStock)) {
+        const nextMto = mto - 1
+        if (nextMto < 1 && line.qty < 1) return prev.filter((x) => x.id !== id)
+        return prev.map((x) => (x.id === id ? { ...x, makeOnOrderQty: nextMto } : x))
+      }
+      if (line.qty <= 1) {
+        if (mto > 0) return prev.map((x) => (x.id === id ? { ...x, qty: 0 } : x))
+        return prev.filter((x) => x.id !== id)
+      }
+      return prev.map((x) => (x.id === id ? { ...x, qty: x.qty - 1 } : x))
+    })
+  }, [weightOnlyCart, showLiveStock])
   const openCart = useCallback(() => setIsCartOpen(true), [])
   const closeCart = useCallback(() => setIsCartOpen(false), [])
   const clearLastAdded = useCallback(() => setLastAdded(null), [])
-  const value = useMemo(() => ({ items, add, addWithQty, remove, setQty, clearAll, isCartOpen, openCart, closeCart, lastAdded, clearLastAdded, ratesReady }), [items, add, addWithQty, remove, setQty, clearAll, isCartOpen, openCart, closeCart, lastAdded, clearLastAdded, ratesReady])
+  const pieceCount = useMemo(() => items.reduce((sum, i) => sum + cartLinePieces(i), 0), [items])
+  const value = useMemo(() => ({
+    items, add, addWithQty, remove, setQty, setMakeOnOrderQty, incrementQty, decrementQty,
+    clearAll, isCartOpen, openCart, closeCart, lastAdded, clearLastAdded, ratesReady, pieceCount,
+  }), [items, add, addWithQty, remove, setQty, setMakeOnOrderQty, incrementQty, decrementQty, clearAll, isCartOpen, openCart, closeCart, lastAdded, clearLastAdded, ratesReady, pieceCount])
   return <CartCtx.Provider value={value}>{children}</CartCtx.Provider>
 }
 
 export function useCart() {
   return useContext(CartCtx)
 }
+
+export type { CartItem }

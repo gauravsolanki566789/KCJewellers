@@ -30,6 +30,8 @@ export type PublicResellerBranding = {
   showLiveStock: boolean;
   /** Admin opt-in: custom homepage + website editor (`users.reseller_storefront_website_enabled`). */
   storefrontWebsiteEnabled: boolean;
+  /** Shared-catalogue / storefront cart OTP for this reseller. */
+  sharedCatalogOtpEnabled: boolean;
   /** Public compact website/catalogue subscription for this vanity host. */
   websiteSubscription: Pick<ResellerModuleAccess, 'hasAccess' | 'status' | 'headline' | 'detail'> | null;
 };
@@ -69,6 +71,7 @@ export async function fetchPublicResellerBranding(
       reseller_hide_prices?: boolean;
       reseller_show_live_stock?: boolean;
       storefront_website_enabled?: boolean;
+      shared_catalog_otp_enabled?: boolean;
       website_subscription?: {
         hasAccess?: boolean;
         status?: ResellerModuleAccess['status'];
@@ -100,6 +103,7 @@ export async function fetchPublicResellerBranding(
       hidePrices: !!data?.reseller_hide_prices,
       showLiveStock: !!data?.reseller_show_live_stock,
       storefrontWebsiteEnabled: !!data?.storefront_website_enabled,
+      sharedCatalogOtpEnabled: !!data?.shared_catalog_otp_enabled,
       websiteSubscription: data?.website_subscription
         ? {
             hasAccess: data.website_subscription.hasAccess !== false,

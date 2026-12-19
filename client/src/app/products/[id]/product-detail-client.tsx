@@ -61,6 +61,12 @@ import {
 import { useCart } from "@/context/CartContext";
 import { useCustomerTier } from "@/context/CustomerTierContext";
 import { useResellerBranding } from "@/context/ResellerBrandingContext";
+import { useStorefrontCustomer } from "@/context/StorefrontCustomerContext";
+import {
+  isWeightOnlyStorefrontCart,
+  storefrontInStockCap,
+} from "@/lib/storefront-weight-cart";
+import WeightOnlyQtyControls from "@/components/storefront/WeightOnlyQtyControls";
 import { calculateStorefrontBreakdown } from "@/lib/storefront-catalog-margin";
 import {
   normalizeStorefrontProductId,
@@ -134,12 +140,18 @@ export default function ProductDetailClient({
     active: resellerBrandingActive,
   } = useResellerBranding();
   const storefrontWeightOnly = hidePrices;
+  const storefrontCustomer = useStorefrontCustomer();
+  const weightOnlyCart = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices });
   const { pricingOptions } = useCatalogPricingSettings();
   const showInclGst = product ? productPriceShowsInclGst(product, pricingOptions) : true;
   const productRef = useRef<Item | null>(null);
   const [imageAnalysis, setImageAnalysis] = useState<ProductImageAnalysis | null>(null);
   const [pdpImageUnoptimized, setPdpImageUnoptimized] = useState(false);
   const [includeBox, setIncludeBox] = useState(initialIncludeBox);
+  const [shareOrigin, setShareOrigin] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setShareOrigin(window.location.origin);
+  }, []);
   const boxOnly = product ? productWithBoxChargesOnly(product) : false;
   const resolvedIncludeBox = product ? effectiveIncludeBox(product, includeBox) : includeBox;
 
@@ -588,23 +600,28 @@ export default function ProductDetailClient({
     (resolvedIncludeBox && productHasBoxOption(product) ? getProductBoxCharges(product) : 0);
 
   const handleAddToCart = () => {
-    cart.add({
-      ...product,
-      id: product.id ? String(product.id) : product.barcode,
-      include_box: resolvedIncludeBox,
-    });
-    trackAddToCart(
-      product.barcode || String(product.id || ""),
-      displayName,
-      displayPrice
-    );
+    if (!product) return;
+    const run = () => {
+      cart.add({
+        ...product,
+        id: product.id ? String(product.id) : product.barcode,
+        include_box: resolvedIncludeBox,
+      });
+      trackAddToCart(
+        product.barcode || String(product.id || ""),
+        displayName,
+        displayPrice
+      );
+    };
+    if (weightOnlyCart) storefrontCustomer.requireCustomer(run);
+    else run();
   };
 
   const shareText = productShareMessage({
     name: displayName,
     weightGm: netWeightLabel,
     barcode,
-    origin: typeof window !== "undefined" ? window.location.origin : undefined,
+    origin: shareOrigin,
     brandName: resellerBrandingActive ? businessName : undefined,
   });
 
@@ -613,7 +630,7 @@ export default function ProductDetailClient({
       <div
         className={cn(
           'mx-auto max-w-6xl px-4 pt-4 md:mt-8 md:pb-10 md:pt-6',
-          storefrontWeightOnly ? 'pb-10' : 'pb-32',
+          storefrontWeightOnly && !weightOnlyCart ? 'pb-10' : 'pb-32',
         )}
       >
         <button
@@ -1056,7 +1073,7 @@ export default function ProductDetailClient({
             </div>
 
             <div className="mt-8 hidden flex-col gap-3 md:flex">
-              {!storefrontWeightOnly ? (
+              {!storefrontWeightOnly || weightOnlyCart ? (
                 <div className="flex flex-col sm:flex-row gap-3">
                   <button
                     type="button"
@@ -1065,6 +1082,7 @@ export default function ProductDetailClient({
                   >
                     Add to Cart
                   </button>
+                  {!storefrontWeightOnly ? (
                   <button
                     type="button"
                     className="order-1 w-full rounded-xl border border-slate-700/50 bg-white/70 px-6 py-3 font-medium tracking-wide text-slate-100 transition-colors hover:border-slate-600 hover:bg-white sm:order-2 sm:w-auto"
@@ -1072,8 +1090,25 @@ export default function ProductDetailClient({
                   >
                     View Breakdown
                   </button>
+                  ) : null}
                 </div>
               ) : null}
+              {weightOnlyCart && product ? (() => {
+                const lineId = String(product.barcode || product.id || '')
+                const line = cart.items.find((ci) => ci.id === lineId)
+                if (!line) return null
+                const live = !!(product.reseller_show_live_stock ?? storefrontShowLiveStock)
+                return (
+                  <WeightOnlyQtyControls
+                    qty={line.qty}
+                    makeOnOrderQty={line.makeOnOrderQty ?? 0}
+                    inStockCap={storefrontInStockCap(product, live)}
+                    showLiveStock={live}
+                    onQty={(q) => cart.setQty(line.id, q)}
+                    onMakeOnOrder={(q) => cart.setMakeOnOrderQty(line.id, q)}
+                  />
+                )
+              })() : null}
               <WhatsAppShareButton
                 message={shareText}
                 className="w-full sm:w-auto"
@@ -1082,7 +1117,7 @@ export default function ProductDetailClient({
           </div>
         </div>
 
-        {!storefrontWeightOnly ? (
+        {!storefrontWeightOnly || weightOnlyCart ? (
           <div className="kc-pdp-sticky-bar kc-bottom-above-mobile-nav fixed left-0 right-0 z-30 px-4 py-3 safe-area-pb md:hidden">
             <div className="mx-auto flex max-w-lg items-center gap-3">
               {!hidePriceDisplay ? (

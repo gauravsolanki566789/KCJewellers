@@ -109,6 +109,7 @@ export function catalogInquirySourceLabel(source: string): string {
   const s = source.toLowerCase()
   if (s === 'pdf') return 'PDF'
   if (s === 'whatsapp') return 'WhatsApp'
+  if (s === 'website') return 'Website'
   return source
 }
 

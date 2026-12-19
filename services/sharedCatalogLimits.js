@@ -150,7 +150,7 @@ const INQUIRY_LIST_SELECT = `
     sci.status_note,
     sci.customer_user_id, sci.customer_mobile, sci.customer_name,
     sci.reseller_inquiry_number,
-    COALESCE(sc.hide_prices, false) AS hide_prices,
+    COALESCE(sc.hide_prices, u.reseller_hide_prices, false) AS hide_prices,
     COALESCE(NULLIF(TRIM(u.business_name), ''), u.email) AS reseller_label,
     u.custom_domain AS reseller_domain
 `;
@@ -572,37 +572,65 @@ async function logSharedCatalogInquiry(query, payload) {
     }
 
     // Idempotent dedup: WhatsApp = 2 min anti double-tap / retry; PDF = 15 min same shortlist.
-    if (sharedCatalogId && mobile.length >= 8) {
+    if (mobile.length >= 8) {
         const sourceNorm = String(source || 'whatsapp').trim().toLowerCase();
-        const dedupInterval = sourceNorm === 'whatsapp' ? '2 minutes' : '15 minutes';
-        const dup = await query(
-            `SELECT id, created_at
-             FROM shared_catalog_inquiries
-             WHERE shared_catalog_id = $1::uuid
-               AND customer_mobile = $2
-               AND LOWER(TRIM(source)) = LOWER(TRIM($3))
-               AND line_count = $4
-               AND total_pieces = $5
-               AND (
-                 (total_inr IS NULL AND $6::float8 IS NULL)
-                 OR total_inr = $6::float8
-               )
-               AND lines_json = $7::jsonb
-               AND created_at >= NOW() - INTERVAL '${dedupInterval}'
-             ORDER BY created_at DESC
-             LIMIT 1`,
-            [
-                sharedCatalogId,
-                mobile,
-                String(source || 'whatsapp').slice(0, 32),
-                clampInt(lineCount, 0, 9999),
-                clampInt(totalPieces, 0, 999999),
-                totalInrVal,
-                linesJson,
-            ],
-        );
-        if (dup.length) {
-            return { ...dup[0], deduplicated: true };
+        const dedupInterval = sourceNorm === 'pdf' ? '15 minutes' : '2 minutes';
+        if (sharedCatalogId) {
+            const dup = await query(
+                `SELECT id, created_at
+                 FROM shared_catalog_inquiries
+                 WHERE shared_catalog_id = $1::uuid
+                   AND customer_mobile = $2
+                   AND LOWER(TRIM(source)) = LOWER(TRIM($3))
+                   AND line_count = $4
+                   AND total_pieces = $5
+                   AND (
+                     (total_inr IS NULL AND $6::float8 IS NULL)
+                     OR total_inr = $6::float8
+                   )
+                   AND lines_json = $7::jsonb
+                   AND created_at >= NOW() - INTERVAL '${dedupInterval}'
+                 ORDER BY created_at DESC
+                 LIMIT 1`,
+                [
+                    sharedCatalogId,
+                    mobile,
+                    String(source || 'whatsapp').slice(0, 32),
+                    clampInt(lineCount, 0, 9999),
+                    clampInt(totalPieces, 0, 999999),
+                    totalInrVal,
+                    linesJson,
+                ],
+            );
+            if (dup.length) {
+                return { ...dup[0], deduplicated: true };
+            }
+        } else if (resellerUserId) {
+            const dup = await query(
+                `SELECT id, created_at
+                 FROM shared_catalog_inquiries
+                 WHERE shared_catalog_id IS NULL
+                   AND reseller_user_id = $1
+                   AND customer_mobile = $2
+                   AND LOWER(TRIM(source)) = LOWER(TRIM($3))
+                   AND line_count = $4
+                   AND total_pieces = $5
+                   AND lines_json = $6::jsonb
+                   AND created_at >= NOW() - INTERVAL '${dedupInterval}'
+                 ORDER BY created_at DESC
+                 LIMIT 1`,
+                [
+                    resellerUserId,
+                    mobile,
+                    String(source || 'website').slice(0, 32),
+                    clampInt(lineCount, 0, 9999),
+                    clampInt(totalPieces, 0, 999999),
+                    linesJson,
+                ],
+            );
+            if (dup.length) {
+                return { ...dup[0], deduplicated: true };
+            }
         }
     }
 

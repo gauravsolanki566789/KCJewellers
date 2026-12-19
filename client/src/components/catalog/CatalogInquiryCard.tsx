@@ -12,6 +12,7 @@ import {
   FileText,
   Loader2,
   MessageCircle,
+  Package,
 } from 'lucide-react'
 import InquiryFollowUpPdfButton from '@/components/catalog/InquiryFollowUpPdfButton'
 import {
@@ -56,7 +57,8 @@ export default function CatalogInquiryCard({
   const lines = inquiry.lines ?? []
   const weightOnly = inquiryIsWeightOnly(inquiry)
   const inquiryNum = inquiryDisplayNumber(inquiry)
-  const SourceIcon = inquiry.source.toLowerCase() === 'pdf' ? FileText : MessageCircle
+  const sourceKey = inquiry.source.toLowerCase()
+  const SourceIcon = sourceKey === 'pdf' ? FileText : sourceKey === 'website' ? Package : MessageCircle
   const statusMeta = catalogInquiryStatusMeta(inquiry.inquiry_status)
   const busy = statusBusyId === inquiry.id || localBusy
   const followUpApi = pdfApiPath ?? theme

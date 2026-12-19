@@ -535,9 +535,9 @@ export default function StorefrontHomeView({
 
   return (
     <div className="kc-storefront-home min-h-screen bg-[#faf7f2] text-[var(--color-jewelry-black,#1a1814)]">
-      {site.customCss ? <style dangerouslySetInnerHTML={{ __html: site.customCss }} /> : null}
+      {site.customCss ? <style suppressHydrationWarning dangerouslySetInnerHTML={{ __html: site.customCss }} /> : null}
       {site.customHeadHtml && !preview ? (
-        <div hidden dangerouslySetInnerHTML={{ __html: site.customHeadHtml }} />
+        <div hidden suppressHydrationWarning dangerouslySetInnerHTML={{ __html: site.customHeadHtml }} />
       ) : null}
 
       {site.announcement?.enabled && site.announcement.text ? (

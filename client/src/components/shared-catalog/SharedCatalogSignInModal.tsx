@@ -32,6 +32,10 @@ type Props = {
   catalogUuid?: string
   /** DigiGold/DigiSilver storefront — uses reseller SMS via public digi send-otp. */
   digiStore?: { domain?: string; code?: string }
+  /** Weight-only reseller website cart — uses public storefront OTP / mobile register. */
+  storefront?: boolean
+  title?: string
+  continueLabel?: string
 }
 
 function sanitizeAuthError(raw: unknown): string {
@@ -53,6 +57,9 @@ export default function SharedCatalogSignInModal({
   otpEnabled = true,
   catalogUuid,
   digiStore,
+  storefront = false,
+  title,
+  continueLabel,
 }: Props) {
   const [step, setStep] = useState<'mobile' | 'otp'>('mobile')
   const [countryCode, setCountryCode] = useState('91')
@@ -110,7 +117,7 @@ export default function SharedCatalogSignInModal({
 
   const registerMobile = async (parsed: ParsedMobile) => {
     const res = await axios.post(
-      '/api/auth/register-mobile',
+      storefront ? '/api/public/storefront/register-mobile' : '/api/auth/register-mobile',
       {
         mobile_number: parsed.national,
         country_code: parsed.countryCode,
@@ -139,6 +146,8 @@ export default function SharedCatalogSignInModal({
         }
         if (catalogUuid) {
           otpUrl = `/api/shared-catalog/${encodeURIComponent(catalogUuid)}/send-otp`
+        } else if (storefront) {
+          otpUrl = '/api/public/storefront/send-otp'
         } else if (digiStore) {
           otpUrl = '/api/public/digi/send-otp'
           if (digiStore.domain) otpBody.domain = digiStore.domain
@@ -197,7 +206,7 @@ export default function SharedCatalogSignInModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg font-semibold text-[var(--color-jewelry-black,#1a1814)]">
             <ShieldCheck className="size-5 text-[var(--kc-accent,#c41e3a)]" aria-hidden />
-            {otpEnabled && step === 'otp' ? 'Verify OTP' : 'Verify mobile'}
+            {otpEnabled && step === 'otp' ? 'Verify OTP' : title || 'Verify mobile'}
           </DialogTitle>
         </DialogHeader>
 
@@ -308,10 +317,10 @@ export default function SharedCatalogSignInModal({
                 {otpEnabled && parsedMobile?.isIndian
                   ? 'Send OTP'
                   : otpEnabled && parsedMobile && !parsedMobile.isIndian
-                    ? 'Continue'
+                    ? continueLabel || 'Continue'
                     : otpEnabled
                       ? 'Send OTP'
-                      : 'Continue'}
+                      : continueLabel || 'Continue'}
               </button>
             </div>
           ) : (

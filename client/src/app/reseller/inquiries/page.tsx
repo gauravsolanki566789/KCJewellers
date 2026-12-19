@@ -128,7 +128,7 @@ function ResellerInquiriesContent() {
             Catalogue inquiries
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/55">
-            When customers tap WhatsApp or PDF on your shared catalogue links, they appear here.
+            When customers tap WhatsApp or PDF on your shared catalogue links, or confirm an order on your website, they appear here.
             Mark completed sales or &quot;No sale&quot; to keep your totals accurate.
           </p>
         </header>

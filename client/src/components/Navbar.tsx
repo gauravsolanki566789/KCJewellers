@@ -4,7 +4,7 @@ import { useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
-import { usePathname, useSearchParams } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { useCart } from '@/context/CartContext'
 import { invalidateAuthCache, useAuth } from '@/hooks/useAuth'
 import { useLoginModal } from '@/context/LoginModalContext'
@@ -17,6 +17,7 @@ import {
   LineChart,
   Package,
   BookMarked,
+  Store,
 } from 'lucide-react'
 import axios from 'axios'
 import {
@@ -73,7 +74,7 @@ const BOTTOM_NAV: Array<{
   shortLabel?: string
 }> = [
   { href: CATALOG_PATH, icon: Home, label: 'Home' },
-  { href: RATES_PATH, icon: LineChart, label: 'Today Rates', shortLabel: 'Rates' },
+  { href: RATES_PATH, icon: LineChart, label: "Today's Rates", shortLabel: 'Rates' },
   { href: SIP_PATH, icon: TrendingUp, label: 'Invest' },
   { href: PROFILE_PATH, icon: User, label: 'Profile' },
 ]
@@ -83,8 +84,7 @@ export default function Navbar() {
   const pathname = usePathname()
   const isMdUp = useMediaQuery('(min-width: 768px)', false)
   const isSharedBrochure = pathname?.startsWith('/shared/')
-  const searchParams = useSearchParams()
-  const { items, openCart } = useCart()
+  const { items, openCart, pieceCount } = useCart()
   const auth = useAuth()
   const { hasB2bPortalAccess, customerTier } = useCustomerTier()
   const {
@@ -98,19 +98,30 @@ export default function Navbar() {
   const storefrontInvestAvailable = isStorefrontInvestAvailable(customDomainHost, investEnabled)
   const vanityWebsiteHome = customDomainHost && storefrontWebsiteEnabled
   const homeHref = vanityWebsiteHome ? '/' : CATALOG_PATH
-  const navItems = useMemo(
-    () =>
-      BOTTOM_NAV.map((item) =>
-        item.href === CATALOG_PATH ? { ...item, href: homeHref } : item,
-      ).filter((item) => {
-        if (item.href === SIP_PATH && !storefrontInvestAvailable) return false
-        return true
-      }),
-    [homeHref, storefrontInvestAvailable],
-  )
+  const navItems = useMemo(() => {
+    const items = BOTTOM_NAV.map((item) =>
+      item.href === CATALOG_PATH ? { ...item, href: homeHref } : item,
+    ).filter((item) => {
+      if (item.href === SIP_PATH && !storefrontInvestAvailable) return false
+      return true
+    })
+    if (vanityWebsiteHome) {
+      const shop = {
+        href: CATALOG_PATH,
+        icon: Store,
+        label: 'Shop',
+        shortLabel: 'Shop',
+      }
+      const profileIdx = items.findIndex((item) => item.href === PROFILE_PATH)
+      if (profileIdx >= 0) items.splice(profileIdx, 0, shop)
+      else items.push(shop)
+    }
+    return items
+  }, [homeHref, storefrontInvestAvailable, vanityWebsiteHome])
 
   useEffect(() => {
     const hrefs = new Set<string>([homeHref, CATALOG_PATH, RATES_PATH, PROFILE_PATH])
+    if (vanityWebsiteHome) hrefs.add(CATALOG_PATH)
     if (storefrontInvestAvailable) hrefs.add(SIP_PATH)
     for (const href of hrefs) {
       try {
@@ -119,13 +130,17 @@ export default function Navbar() {
         /* ignore */
       }
     }
-  }, [router, homeHref, storefrontInvestAvailable])
+  }, [router, homeHref, storefrontInvestAvailable, vanityWebsiteHome])
   const { open: openLoginModal } = useLoginModal()
   const user = auth.user as UserType | undefined
-  const count = items.reduce((sum, i) => sum + i.qty, 0)
-  const returnTo = pathname
-    ? pathname + (searchParams?.toString() ? `?${searchParams.toString()}` : '')
-    : HOME_PATH
+  const count = pieceCount || items.reduce((sum, i) => sum + i.qty, 0)
+  const openSignIn = () => {
+    const returnTo =
+      typeof window !== 'undefined'
+        ? window.location.pathname + window.location.search
+        : pathname || HOME_PATH
+    openLoginModal(returnTo)
+  }
 
   const strictAdminInbox = userCanCallStrictAdminApi(user)
   const isResellerTier = customerTier === CUSTOMER_TIER.RESELLER
@@ -253,7 +268,7 @@ export default function Navbar() {
               {auth.hasChecked && !auth.isAuthenticated && (
                 <button
                   type="button"
-                  onClick={() => openLoginModal(returnTo)}
+                  onClick={openSignIn}
                   className="inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-slate-700/40 bg-white/90 px-2.5 text-[10px] font-medium tracking-wide text-slate-600 transition-colors hover:border-amber-500/35 hover:text-amber-600 sm:h-9 sm:px-3.5 sm:text-xs"
                 >
                   Sign in

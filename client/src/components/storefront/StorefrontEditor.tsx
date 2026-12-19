@@ -726,6 +726,7 @@ export default function StorefrontEditor() {
                   hidePrices: branding.hidePrices,
                   showLiveStock: branding.showLiveStock,
                   storefrontWebsiteEnabled: true,
+                  sharedCatalogOtpEnabled: branding.sharedCatalogOtpEnabled ?? false,
                   websiteSubscription: branding.websiteSubscription ?? {
                     hasAccess: true,
                     status: 'open',

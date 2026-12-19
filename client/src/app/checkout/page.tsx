@@ -16,6 +16,8 @@ import { getItemWeight } from '@/lib/pricing'
 import { normalizeCatalogImageSrc } from '@/lib/normalize-image-url'
 import { productImageWellClass } from '@/lib/product-image-theme'
 import { useResellerBranding } from '@/context/ResellerBrandingContext'
+import WeightOnlyCheckout from '@/components/storefront/WeightOnlyCheckout'
+import { isWeightOnlyStorefrontCart } from '@/lib/storefront-weight-cart'
 import {
   buildCartWhatsAppMessage,
   getDefaultStoreWhatsAppDigits,
@@ -690,6 +692,19 @@ function CheckoutContent() {
   )
 }
 
+function CheckoutGate() {
+  const rb = useResellerBranding()
+  if (
+    isWeightOnlyStorefrontCart({
+      customDomainHost: rb.customDomainHost,
+      hidePrices: rb.hidePrices,
+    })
+  ) {
+    return <WeightOnlyCheckout />
+  }
+  return <CheckoutContent />
+}
+
 export default function CheckoutPage() {
   return (
     <Suspense fallback={
@@ -697,7 +712,7 @@ export default function CheckoutPage() {
         <div className="text-slate-400 animate-pulse">Loading…</div>
       </div>
     }>
-      <CheckoutContent />
+      <CheckoutGate />
     </Suspense>
   )
 }

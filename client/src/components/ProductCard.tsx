@@ -18,6 +18,12 @@ import { ProductMetalSpecExtras } from '@/components/catalog/ProductMetalSpecExt
 import { getProductSelectionKey } from '@/lib/catalog-product-filters'
 import { useCustomerTier } from '@/context/CustomerTierContext'
 import { useResellerBranding } from '@/context/ResellerBrandingContext'
+import { useStorefrontCustomer } from '@/context/StorefrontCustomerContext'
+import {
+  isWeightOnlyStorefrontCart,
+  storefrontInStockCap,
+} from '@/lib/storefront-weight-cart'
+import WeightOnlyQtyControls from '@/components/storefront/WeightOnlyQtyControls'
 import { useCatalogPricingSettings } from '@/context/CatalogPricingSettingsContext'
 import { withStorefrontCatalogMargin, withStorefrontCatalogTotal } from '@/lib/storefront-catalog-margin'
 import { normalizeCatalogImageSrc } from '@/lib/normalize-image-url'
@@ -107,7 +113,9 @@ export default function ProductCard({
   const catalogBuilder = useCatalogBuilderOptional()
   const { wholesalePricing, hasWholesaleAccess } = useCustomerTier()
   const { customDomainHost, storefrontMarginPct, showMrpBehindBox, hidePrices, showLiveStock: storefrontShowLiveStock } = useResellerBranding()
+  const storefrontCustomer = useStorefrontCustomer()
   const storefrontWeightOnly = hidePrices
+  const weightOnlyCart = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices })
   const { pricingOptions } = useCatalogPricingSettings()
 
   const variants = useMemo(
@@ -201,6 +209,22 @@ export default function ProductCard({
   const fetchPriority = imageFetchPriority ?? (priority ? 'high' : undefined)
 
   const showImage = !!imageSrc
+  const cartLineId = String(active.barcode || active.id || product.barcode || product.id || '')
+  const cartLine = cart.items.find((ci) => ci.id === cartLineId)
+  const inStockCap = storefrontInStockCap(active, showLiveStock)
+
+  const addActiveToCart = () => {
+    const payload = {
+      ...active,
+      include_box: resolvedIncludeBox,
+      image_url: active.image_url || product.image_url,
+      secondary_image_url:
+        active.secondary_image_url ?? product.secondary_image_url ?? undefined,
+    }
+    const run = () => cart.add(payload)
+    if (weightOnlyCart) storefrontCustomer.requireCustomer(run)
+    else run()
+  }
 
   const builderSelected =
     catalogBuilderActive && catalogBuilder
@@ -423,25 +447,30 @@ export default function ProductCard({
         <p className="mt-2 text-center text-[10px] font-medium text-slate-500">
           {builderSelected ? 'Tap to remove' : 'Tap to select'}
         </p>
-      ) : !storefrontWeightOnly ? (
+      ) : !storefrontWeightOnly || weightOnlyCart ? (
+        cartLine && weightOnlyCart ? (
+          <WeightOnlyQtyControls
+            qty={cartLine.qty}
+            makeOnOrderQty={cartLine.makeOnOrderQty ?? 0}
+            inStockCap={inStockCap}
+            showLiveStock={showLiveStock}
+            onQty={(q) => cart.setQty(cartLine.id, q)}
+            onMakeOnOrder={(q) => cart.setMakeOnOrderQty(cartLine.id, q)}
+          />
+        ) : (
         <button
           className="mt-2 w-full"
           onClick={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            cart.add({
-              ...active,
-              include_box: resolvedIncludeBox,
-              image_url: active.image_url || product.image_url,
-              secondary_image_url:
-                active.secondary_image_url ?? product.secondary_image_url ?? undefined,
-            })
+            addActiveToCart()
           }}
         >
           <span className="kc-btn-cart">
             {showLiveStock && stockQty <= 0 ? 'Make on order' : 'Add to Cart'}
           </span>
         </button>
+        )
       ) : null}
     </div>
   )

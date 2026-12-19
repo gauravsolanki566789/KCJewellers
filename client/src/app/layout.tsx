@@ -20,6 +20,7 @@ import {
 import { isLightKcThemeId, normalizeKcThemeId } from "@/lib/kc-theme-ids";
 import { publicRequestOrigin } from "@/lib/storefront-seo";
 import { CartProvider } from "@/context/CartContext";
+import { StorefrontCustomerProvider } from "@/context/StorefrontCustomerContext";
 // Ensure axios sends cookies with cross-origin requests (must load before any API calls)
 import "@/lib/axios";
 import { BookRateProvider } from "@/context/BookRateContext";
@@ -211,6 +212,7 @@ export default async function RootLayout({
         isLightKcThemeId(resolvedKcThemeId) ? "light" : "dark"
       }
       className="min-h-screen bg-slate-950"
+      suppressHydrationWarning
     >
       <head>
         {imageHost ? (
@@ -230,6 +232,7 @@ export default async function RootLayout({
       </head>
       <body
         className={`${GeistSans.variable} ${GeistMono.variable} ${cormorantDisplay.variable} font-sans antialiased bg-slate-950 text-slate-100 min-h-screen flex flex-col`}
+        suppressHydrationWarning
       >
         <KcThemeProvider initialKcThemeId={resolvedKcThemeId}>
         <CatalogPricingSettingsProvider>
@@ -240,11 +243,10 @@ export default async function RootLayout({
           customDomainHost={customDomainHost}
         >
         <CartProvider>
+          <StorefrontCustomerProvider>
           <BookRateProvider>
             <LoginModalProvider>
-            <Suspense fallback={null}>
-              <Navbar />
-            </Suspense>
+            <Navbar />
             <ResellerSubscriptionBanner />
             <ResellerAttentionSectionSync />
             <Suspense fallback={null}>
@@ -265,6 +267,7 @@ export default async function RootLayout({
             <PdfViewerOverlay />
             </LoginModalProvider>
           </BookRateProvider>
+          </StorefrontCustomerProvider>
         </CartProvider>
         </ResellerBrandingProvider>
         </CustomerTierProvider>
