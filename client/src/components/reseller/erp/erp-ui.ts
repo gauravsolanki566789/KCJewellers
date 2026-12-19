@@ -381,5 +381,20 @@ export type ErpStockItem = {
 }
 
 export function erpErr(e: unknown): string {
-  return (e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Something went wrong'
+  const err = e as {
+    response?: { data?: { error?: string }; status?: number }
+    code?: string
+    message?: string
+  }
+  if (err?.response?.data?.error) return String(err.response.data.error)
+  if (err?.code === 'ECONNABORTED' || /timeout/i.test(String(err?.message || ''))) {
+    return 'Upload timed out. Pick one customer on Customer slabs first, or split the Excel into smaller files.'
+  }
+  if (err?.response?.status === 413) {
+    return 'File too large for the server. Try one customer at a time or fewer rows per sheet.'
+  }
+  if (err?.message && !/^request failed with status code/i.test(err.message)) {
+    return err.message
+  }
+  return 'Something went wrong'
 }

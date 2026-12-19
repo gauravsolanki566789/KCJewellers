@@ -1102,9 +1102,15 @@ function numOrNullImport(v) {
     return Number.isFinite(n) ? n : null;
 }
 
+function collapseDesignStyleCode(raw) {
+    return String(raw || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 function normalizeImportRow(raw) {
     if (!raw || typeof raw !== 'object') return null;
-    const style_code = String(raw.style_code || raw.style || '').trim().slice(0, 128);
+    const style_code = collapseDesignStyleCode(raw.style_code || raw.style).slice(0, 128);
     const sku = String(raw.sku || '').trim().slice(0, 128);
     const product_name = String(raw.product_name || raw.product || raw.name || '').trim().slice(0, 255);
     const metal_type = String(raw.metal_type || raw.metal || '').trim().slice(0, 64) || null;

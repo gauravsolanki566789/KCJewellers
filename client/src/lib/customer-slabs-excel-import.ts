@@ -41,6 +41,45 @@ function normalizeHeaderKey(raw: string): string {
     .trim()
 }
 
+/** Match design-master style codes (Excel often has double spaces). */
+export function collapseSlabStyleCode(raw: string): string {
+  return String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function compactSlabCustomerKey(name: string | null | undefined): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '')
+}
+
+/** When a customer is picked on screen, keep only their rows from a multi-customer workbook. */
+export function filterCustomerSlabRowsForCustomer<
+  T extends { customer_name?: string },
+>(rows: T[], customer: { name: string }): { rows: T[]; skippedOtherCustomers: number } {
+  const target = compactSlabCustomerKey(customer.name)
+  if (!target) return { rows, skippedOtherCustomers: 0 }
+  const out: T[] = []
+  let skippedOtherCustomers = 0
+  for (const row of rows) {
+    const rawName = String(row.customer_name || '').trim()
+    if (!rawName) {
+      out.push(row)
+      continue
+    }
+    const key = compactSlabCustomerKey(rawName)
+    if (key === target || key.includes(target) || target.includes(key)) {
+      out.push(row)
+    } else {
+      skippedOtherCustomers += 1
+    }
+  }
+  return { rows: out, skippedOtherCustomers }
+}
+
 function numOrUndef(raw: unknown): number | undefined {
   if (raw == null || raw === '') return undefined
   const n = Number(String(raw).replace(/[,₹\s]/g, ''))
@@ -154,7 +193,7 @@ export function parseCustomerSlabsExcelRows(
   const out: CustomerSlabExcelRow[] = []
   let skipped = 0
   for (const row of rawRows) {
-    const style_code = pickCell(row, STYLE_KEYS).slice(0, 128)
+    const style_code = collapseSlabStyleCode(pickCell(row, STYLE_KEYS)).slice(0, 128)
     const customer_name = pickCell(row, CUSTOMER_KEYS).slice(0, 255) || undefined
     const metalRaw = pickCell(row, METAL_KEYS)
     const sku = pickCell(row, SKU_KEYS).slice(0, 128) || undefined
@@ -183,14 +222,24 @@ export function parseCustomerSlabsExcelRows(
 export async function readCustomerSlabsExcelFile(
   file: File,
   settings: ErpSlabSettings,
-): Promise<{ rows: CustomerSlabExcelRow[]; skipped: number }> {
+): Promise<{ rows: CustomerSlabExcelRow[]; skipped: number; sheetName: string }> {
   const buf = await file.arrayBuffer()
   const XLSX = await import('xlsx')
   const wb = XLSX.read(buf, { type: 'array' })
-  const sheet = wb.Sheets[wb.SheetNames[0] || '']
-  if (!sheet) return { rows: [], skipped: 0 }
-  const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
-  return parseCustomerSlabsExcelRows(raw, settings)
+  let bestName = wb.SheetNames[0] || ''
+  let bestRaw: Record<string, unknown>[] = []
+  for (const name of wb.SheetNames) {
+    const sheet = wb.Sheets[name]
+    if (!sheet) continue
+    const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+    if (raw.length > bestRaw.length) {
+      bestRaw = raw
+      bestName = name
+    }
+  }
+  if (!bestRaw.length) return { rows: [], skipped: 0, sheetName: bestName }
+  const parsed = parseCustomerSlabsExcelRows(bestRaw, settings)
+  return { ...parsed, sheetName: bestName }
 }
 
 export function customerSlabsSampleColumnHeaders(settings: ErpSlabSettings): string[] {

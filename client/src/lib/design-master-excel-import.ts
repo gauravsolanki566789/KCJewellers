@@ -62,6 +62,12 @@ const METAL_KEYS = ['metal', 'metal type', 'metal_type', 'jewellery metal']
 const MCTYPE_KEYS = ['mctype', 'mc type', 'mc_type', 'making charge type']
 const PURITY_KEYS = ['purity', 'karat', 'kt']
 
+function collapseStyleCode(raw: string): string {
+  return String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 function numOrUndef(raw: unknown): number | undefined {
   if (raw == null || raw === '') return undefined
   const n = Number(String(raw).replace(/[,]/g, ''))
@@ -74,7 +80,7 @@ export function parseDesignMasterExcelRows(
   const out: DesignMasterExcelRow[] = []
   let skipped = 0
   for (const row of rawRows) {
-    const style_code = pickCell(row, STYLE_KEYS).slice(0, 128)
+    const style_code = collapseStyleCode(pickCell(row, STYLE_KEYS)).slice(0, 128)
     const sku = pickCell(row, SKU_KEYS).slice(0, 128)
     const product_name = pickCell(row, PRODUCT_KEYS).slice(0, 255)
     const metal_type = pickCell(row, METAL_KEYS).slice(0, 64)

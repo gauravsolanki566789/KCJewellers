@@ -498,6 +498,11 @@ export function ErpDesignMasterWorkspace() {
         )
         return
       }
+      const goldRows = rows.filter((r) => /gold/i.test(String(r.metal_type || ''))).length
+      const silverRows = rows.filter((r) => /silver/i.test(String(r.metal_type || ''))).length
+      const importMetal: DesignMetalType =
+        goldRows > silverRows ? 'Gold' : silverRows > goldRows ? 'Silver' : newStyleMetalType
+
       const res = await axios.post<{
         stylesCreated: number
         skusCreated: number
@@ -508,11 +513,14 @@ export function ErpDesignMasterWorkspace() {
       }>('/api/reseller/erp/design-master/import-sku-map', {
         rows,
         overwrite_product_name: excelOverwrite,
-        default_metal_type: newStyleMetalType,
+        default_metal_type: importMetal,
       })
+      setNewStyleMetalType(importMetal)
+      setExpandedMetalGroups((m) => ({ ...m, [importMetal]: true }))
       setMsg(
-        `Excel: ${rows.length} row(s) — ${res.data.stylesCreated} new styles, ${res.data.skusCreated} new SKUs, ${res.data.skusUpdated} updated, ${res.data.stockPiecesUpdated} stock row(s) synced.` +
-          (res.data.skipped ? ` (${res.data.skipped} skipped)` : ''),
+        `Excel (${importMetal}): ${rows.length} row(s) — ${res.data.stylesCreated} new styles, ${res.data.skusCreated} new SKUs, ${res.data.skusUpdated} updated, ${res.data.stockPiecesUpdated} stock row(s) synced.` +
+          (res.data.skipped ? ` (${res.data.skipped} skipped)` : '') +
+          ` Open the ${importMetal} group in Styles if you do not see new codes.`,
       )
       await reload()
     } catch (e) {

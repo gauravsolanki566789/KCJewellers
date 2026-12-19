@@ -70,6 +70,14 @@ function normalizeMetalLabel(raw) {
     return m.charAt(0).toUpperCase() + m.slice(1);
 }
 
+function compactCustomerName(name) {
+    return String(name || '')
+        .trim()
+        .toLowerCase()
+        .replace(/&/g, ' and ')
+        .replace(/[^a-z0-9]+/g, '');
+}
+
 async function resolveCustomerId(query, resellerUserId, rawName) {
     const name = String(rawName || '').trim();
     if (!name) return null;
@@ -93,7 +101,21 @@ async function resolveCustomerId(query, resellerUserId, rawName) {
          LIMIT 1`,
         [resellerUserId, base],
     );
-    return like[0]?.id || null;
+    if (like[0]?.id) return like[0].id;
+
+    const compact = compactCustomerName(name);
+    if (compact.length >= 4) {
+        const all = await query(
+            `SELECT id, name FROM reseller_erp_customers WHERE reseller_user_id = $1 ORDER BY id`,
+            [resellerUserId],
+        );
+        for (const row of all) {
+            const c = compactCustomerName(row.name);
+            if (!c) continue;
+            if (c === compact || c.includes(compact) || compact.includes(c)) return row.id;
+        }
+    }
+    return null;
 }
 
 async function listDesignSkusForStyle(query, resellerUserId, styleCode, metalType, purity) {
@@ -272,6 +294,12 @@ async function upsertCustomerSlabPartial(query, resellerUserId, payload) {
  * Bulk import customer slab rates from parsed Excel rows.
  * Style-only rows apply to every SKU under that style (same as manual “select all SKUs”).
  */
+function collapseStyleCode(raw) {
+    return String(raw || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 async function collectMissingSlabImportCustomers(query, resellerUserId, rawRows, defaultCustomerId) {
     const missing = new Set();
     const checked = new Map();
@@ -311,7 +339,7 @@ async function importCustomerSlabsFromRows(query, resellerUserId, rawRows, opts 
             skipped += 1;
             continue;
         }
-        const style = String(raw.style_code || '').trim().slice(0, 128);
+        const style = collapseStyleCode(raw.style_code).slice(0, 128);
         const metal = normalizeMetalLabel(raw.metal_type);
         const rates = raw.rates && typeof raw.rates === 'object' ? { ...raw.rates } : { ...raw };
         const purity = numOrNull(raw.purity ?? rates.purity);
@@ -610,7 +638,7 @@ function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, re
                 return res.status(400).json({
                     error: `Customer not found in CRM: ${customersMissing.slice(0, 6).join(', ')}${
                         customersMissing.length > 6 ? ` (+${customersMissing.length - 6} more)` : ''
-                    }. Add the customer first, then upload again.`,
+                    }. Add them under Customers, or pick one customer on screen before upload to import only their rows.`,
                     customersMissing,
                 });
             }

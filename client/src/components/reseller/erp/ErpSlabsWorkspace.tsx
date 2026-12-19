@@ -27,6 +27,7 @@ import { appAlert, appConfirm } from '@/lib/app-notice'
 import { DESIGN_METAL_TYPE_OPTIONS } from '@/lib/design-master-metal-type'
 import {
   downloadCustomerSlabsSampleExcel,
+  filterCustomerSlabRowsForCustomer,
   readCustomerSlabsExcelFile,
 } from '@/lib/customer-slabs-excel-import'
 
@@ -340,10 +341,22 @@ export function ErpSlabsWorkspace() {
         enabled_keys: ERP_SLAB_KEYS.filter((k) => enabled[k]),
         labels,
       }
-      const { rows, skipped: parseSkipped } = await readCustomerSlabsExcelFile(file, slabSettings)
+      const { rows: parsedRows, skipped: parseSkipped, sheetName } = await readCustomerSlabsExcelFile(
+        file,
+        slabSettings,
+      )
+      let rows = parsedRows
+      let skippedOtherCustomers = 0
+      if (selectedCustomer) {
+        const filtered = filterCustomerSlabRowsForCustomer(parsedRows, selectedCustomer)
+        rows = filtered.rows
+        skippedOtherCustomers = filtered.skippedOtherCustomers
+      }
       if (!rows.length) {
         setExcelMsg(
-          'No rate rows found. Use CUSTOMER (or pick a customer below), METAL, STYLE, and columns named like your slabs (MC, MC SPOT, MC ADV, etc.). Empty cells are skipped.',
+          selectedCustomer
+            ? `No rows for ${selectedCustomer.name} on sheet “${sheetName}”. Pick the customer first or use a file with a CUSTOMER column.`
+            : 'No rate rows found. Use CUSTOMER (or pick a customer below), METAL, STYLE, and columns named like your slabs (MC, MC SPOT, MC ADV, etc.).',
         )
         return
       }
@@ -359,7 +372,12 @@ export function ErpSlabsWorkspace() {
       const miss = res.data.customersMissing?.length
         ? ` Unknown customer(s): ${res.data.customersMissing.slice(0, 5).join(', ')}.`
         : ''
-      const okMsg = `Excel: ${rows.length} style row(s) — ${res.data.slabRowsUpserted} SKU rate(s) saved, ${res.data.skipped + parseSkipped} skipped.${miss}`
+      const scopeNote =
+        selectedCustomer && skippedOtherCustomers > 0
+          ? ` (${skippedOtherCustomers} other-customer row(s) ignored — importing only ${selectedCustomer.name}.)`
+          : ''
+      const okMsg =
+        `Sheet “${sheetName}”: ${rows.length} style row(s) — ${res.data.slabRowsUpserted} SKU rate(s) saved, ${res.data.skipped + parseSkipped} skipped.${scopeNote}${miss}`
       setExcelMsg(okMsg)
       appAlert(okMsg, 'success')
       if (selectedCustomer) await loadCustomerSlabs(selectedCustomer.id, metalType)
@@ -430,6 +448,9 @@ export function ErpSlabsWorkspace() {
       <div className={`${erpCardCls} space-y-4`}>
         <div>
           <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">Customer slabs</p>
+          <p className="mt-0.5 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+            Multi-customer Excel (e.g. UJ Gold slabs): select the customer below first — only their rows are imported.
+          </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
