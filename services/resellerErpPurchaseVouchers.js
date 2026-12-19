@@ -77,14 +77,17 @@ function resolvePurchaseWeightKg(body) {
 }
 
 function parseDateOrNull(v) {
-    if (!v) return null;
+    if (v == null || v === '') return null;
     const s = String(v).trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-        const dt = new Date(s);
-        if (!Number.isNaN(dt.getTime())) return dt.toISOString().slice(0, 10);
-        return null;
+    if (!s) return null;
+    const dmY = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s);
+    if (dmY) {
+        return `${dmY[3]}-${dmY[2].padStart(2, '0')}-${dmY[1].padStart(2, '0')}`;
     }
-    return s;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const dt = new Date(s);
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString().slice(0, 10);
+    return null;
 }
 
 async function coercePvEntryDate(req, query, requested, existingDate) {

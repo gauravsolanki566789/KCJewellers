@@ -16,7 +16,7 @@ import { withStorefrontCatalogMargin } from '@/lib/storefront-catalog-margin'
 import {
   STOREFRONT_MAX_PIECE_QTY,
   cartLinePieces,
-  isWeightOnlyStorefrontCart,
+  isStorefrontWebsiteCart,
   storefrontInStockCap,
 } from '@/lib/storefront-weight-cart'
 
@@ -96,9 +96,18 @@ function loadCartFromStorage(): CartItem[] {
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { wholesalePricing } = useCustomerTier()
-  const { customDomainHost, storefrontMarginPct, hidePrices, showLiveStock } = useResellerBranding()
+  const {
+    customDomainHost,
+    storefrontMarginPct,
+    hidePrices,
+    showLiveStock,
+    storefrontWebsiteEnabled,
+  } = useResellerBranding()
   const { pricingOptions } = useCatalogPricingSettings()
-  const weightOnlyCart = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices })
+  const storefrontWebsiteCart = isStorefrontWebsiteCart({
+    customDomainHost,
+    storefrontWebsiteEnabled,
+  })
   const [isCartOpen, setIsCartOpen] = useState(false)
   const [lastAdded, setLastAdded] = useState<ProductLite | null>(null)
   const [items, setItems] = useState<CartItem[]>([])
@@ -192,9 +201,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const add = useCallback((p: ProductLite) => {
     const b = breakdownForItem(p, lastRates)
     const box = p.include_box ? getProductBoxCharges(p) : 0
-    const cap = weightOnlyCart ? storefrontInStockCap(p, showLiveStock) : STOREFRONT_MAX_PIECE_QTY
-    const startQty = weightOnlyCart && cap <= 0 ? 0 : 1
-    const startMto = weightOnlyCart && cap <= 0 ? 1 : 0
+    const cap = storefrontWebsiteCart ? storefrontInStockCap(p, showLiveStock) : STOREFRONT_MAX_PIECE_QTY
+    const startQty = storefrontWebsiteCart && cap <= 0 ? 0 : 1
+    const startMto = storefrontWebsiteCart && cap <= 0 ? 1 : 0
     const ci: CartItem = {
       id: String(p.barcode || p.id || ''),
       item: p,
@@ -210,7 +219,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (exists) {
         const freshB = breakdownForItem(exists.item, lastRates)
         const lineBox = exists.item.include_box ? getProductBoxCharges(exists.item) : 0
-        if (!weightOnlyCart) {
+        if (!storefrontWebsiteCart) {
           return prev.map(x => x.id === ci.id ? {
             ...exists,
             qty: exists.qty + 1,
@@ -238,7 +247,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       return [...prev, ci]
     })
-  }, [lastRates, breakdownForItem, weightOnlyCart, showLiveStock])
+  }, [lastRates, breakdownForItem, storefrontWebsiteCart, showLiveStock])
 
   const addWithQty = useCallback((p: ProductLite, qty: number) => {
     const q = Math.max(1, Math.min(9999, Math.floor(Number(qty) || 1)))
@@ -267,7 +276,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setItems((prev) => {
       const line = prev.find((x) => x.id === id)
       if (!line) return prev
-      if (!weightOnlyCart) {
+      if (!storefrontWebsiteCart) {
         if (qty < 1) return prev.filter((x) => x.id !== id)
         return prev.map((x) => (x.id === id ? { ...x, qty } : x))
       }
@@ -277,7 +286,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (nextQty < 1 && mto < 1) return prev.filter((x) => x.id !== id)
       return prev.map((x) => (x.id === id ? { ...x, qty: nextQty } : x))
     })
-  }, [weightOnlyCart, showLiveStock])
+  }, [storefrontWebsiteCart, showLiveStock])
   const setMakeOnOrderQty = useCallback((id: string, qty: number) => {
     const q = Math.max(0, Math.min(STOREFRONT_MAX_PIECE_QTY, Math.floor(Number(qty) || 0)))
     setItems((prev) => {
@@ -291,7 +300,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setItems((prev) => {
       const line = prev.find((x) => x.id === id)
       if (!line) return prev
-      if (!weightOnlyCart) {
+      if (!storefrontWebsiteCart) {
         return prev.map((x) => (x.id === id ? { ...x, qty: x.qty + 1 } : x))
       }
       const cap = storefrontInStockCap(line.item, showLiveStock)
@@ -301,13 +310,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       return prev.map((x) => (x.id === id ? { ...x, qty: x.qty + 1 } : x))
     })
-  }, [weightOnlyCart, showLiveStock])
+  }, [storefrontWebsiteCart, showLiveStock])
   const decrementQty = useCallback((id: string) => {
     setItems((prev) => {
       const line = prev.find((x) => x.id === id)
       if (!line) return prev
       const mto = line.makeOnOrderQty ?? 0
-      if (weightOnlyCart && mto > 0 && line.qty >= storefrontInStockCap(line.item, showLiveStock)) {
+      if (storefrontWebsiteCart && mto > 0 && line.qty >= storefrontInStockCap(line.item, showLiveStock)) {
         const nextMto = mto - 1
         if (nextMto < 1 && line.qty < 1) return prev.filter((x) => x.id !== id)
         return prev.map((x) => (x.id === id ? { ...x, makeOnOrderQty: nextMto } : x))
@@ -318,7 +327,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       return prev.map((x) => (x.id === id ? { ...x, qty: x.qty - 1 } : x))
     })
-  }, [weightOnlyCart, showLiveStock])
+  }, [storefrontWebsiteCart, showLiveStock])
   const openCart = useCallback(() => setIsCartOpen(true), [])
   const closeCart = useCallback(() => setIsCartOpen(false), [])
   const clearLastAdded = useCallback(() => setLastAdded(null), [])

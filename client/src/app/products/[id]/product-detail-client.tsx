@@ -63,7 +63,7 @@ import { useCustomerTier } from "@/context/CustomerTierContext";
 import { useResellerBranding } from "@/context/ResellerBrandingContext";
 import { useStorefrontCustomer } from "@/context/StorefrontCustomerContext";
 import {
-  isWeightOnlyStorefrontCart,
+  isStorefrontWebsiteCart,
   storefrontInStockCap,
 } from "@/lib/storefront-weight-cart";
 import WeightOnlyQtyControls from "@/components/storefront/WeightOnlyQtyControls";
@@ -148,10 +148,14 @@ export default function ProductDetailClient({
     showLiveStock: storefrontShowLiveStock,
     businessName,
     active: resellerBrandingActive,
+    storefrontWebsiteEnabled,
   } = useResellerBranding();
   const storefrontWeightOnly = hidePrices;
   const storefrontCustomer = useStorefrontCustomer();
-  const weightOnlyCart = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices });
+  const storefrontWebsiteCart = isStorefrontWebsiteCart({
+    customDomainHost,
+    storefrontWebsiteEnabled,
+  });
   const { pricingOptions } = useCatalogPricingSettings();
   const showInclGst = product ? productPriceShowsInclGst(product, pricingOptions) : true;
   const productRef = useRef<Item | null>(null);
@@ -623,7 +627,7 @@ export default function ProductDetailClient({
         displayPrice
       );
     };
-    if (weightOnlyCart) storefrontCustomer.requireCustomer(run);
+    if (storefrontWebsiteCart) storefrontCustomer.requireCustomer(run);
     else run();
   };
 
@@ -640,7 +644,7 @@ export default function ProductDetailClient({
       <div
         className={cn(
           'mx-auto max-w-6xl px-4 pt-4 md:mt-8 md:pb-10 md:pt-6',
-          storefrontWeightOnly && !weightOnlyCart ? 'pb-10' : 'pb-32',
+          storefrontWeightOnly && !storefrontWebsiteCart ? 'pb-10' : 'pb-32',
         )}
       >
         <button
@@ -1083,7 +1087,7 @@ export default function ProductDetailClient({
             </div>
 
             <div className="mt-8 hidden flex-col gap-3 md:flex">
-              {!storefrontWeightOnly || weightOnlyCart ? (
+              {!storefrontWeightOnly || storefrontWebsiteCart ? (
                 <div className="flex flex-col sm:flex-row gap-3">
                   <button
                     type="button"
@@ -1103,7 +1107,7 @@ export default function ProductDetailClient({
                   ) : null}
                 </div>
               ) : null}
-              {weightOnlyCart && product ? (() => {
+              {storefrontWebsiteCart && product ? (() => {
                 const lineId = String(product.barcode || product.id || '')
                 const line = cart.items.find((ci) => ci.id === lineId)
                 if (!line) return null
@@ -1127,7 +1131,7 @@ export default function ProductDetailClient({
           </div>
         </div>
 
-        {!storefrontWeightOnly || weightOnlyCart ? (
+        {!storefrontWeightOnly || storefrontWebsiteCart ? (
           <div className="kc-pdp-sticky-bar kc-bottom-above-mobile-nav fixed left-0 right-0 z-30 px-4 py-3 safe-area-pb md:hidden">
             <div className="mx-auto flex max-w-lg items-center gap-3">
               {!hidePriceDisplay ? (

@@ -20,7 +20,7 @@ import { useCustomerTier } from '@/context/CustomerTierContext'
 import { useResellerBranding } from '@/context/ResellerBrandingContext'
 import { useStorefrontCustomer } from '@/context/StorefrontCustomerContext'
 import {
-  isWeightOnlyStorefrontCart,
+  isStorefrontWebsiteCart,
   storefrontInStockCap,
 } from '@/lib/storefront-weight-cart'
 import WeightOnlyQtyControls from '@/components/storefront/WeightOnlyQtyControls'
@@ -112,10 +112,20 @@ export default function ProductCard({
   const cart = useCart()
   const catalogBuilder = useCatalogBuilderOptional()
   const { wholesalePricing, hasWholesaleAccess } = useCustomerTier()
-  const { customDomainHost, storefrontMarginPct, showMrpBehindBox, hidePrices, showLiveStock: storefrontShowLiveStock } = useResellerBranding()
+  const {
+    customDomainHost,
+    storefrontMarginPct,
+    showMrpBehindBox,
+    hidePrices,
+    showLiveStock: storefrontShowLiveStock,
+    storefrontWebsiteEnabled,
+  } = useResellerBranding()
   const storefrontCustomer = useStorefrontCustomer()
   const storefrontWeightOnly = hidePrices
-  const weightOnlyCart = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices })
+  const storefrontWebsiteCart = isStorefrontWebsiteCart({
+    customDomainHost,
+    storefrontWebsiteEnabled,
+  })
   const { pricingOptions } = useCatalogPricingSettings()
 
   const variants = useMemo(
@@ -222,7 +232,7 @@ export default function ProductCard({
         active.secondary_image_url ?? product.secondary_image_url ?? undefined,
     }
     const run = () => cart.add(payload)
-    if (weightOnlyCart) storefrontCustomer.requireCustomer(run)
+    if (storefrontWebsiteCart) storefrontCustomer.requireCustomer(run)
     else run()
   }
 
@@ -447,8 +457,8 @@ export default function ProductCard({
         <p className="mt-2 text-center text-[10px] font-medium text-slate-500">
           {builderSelected ? 'Tap to remove' : 'Tap to select'}
         </p>
-      ) : !(cartLine && weightOnlyCart) &&
-        (!storefrontWeightOnly || weightOnlyCart) ? (
+      ) : !(cartLine && storefrontWebsiteCart) &&
+        (!storefrontWeightOnly || storefrontWebsiteCart) ? (
         <button
           className="mt-2 w-full"
           onClick={(e) => {
@@ -466,7 +476,7 @@ export default function ProductCard({
   )
 
   const weightOnlyQtyFooter =
-    cartLine && weightOnlyCart ? (
+    cartLine && storefrontWebsiteCart ? (
       <div className="kc-product-card-body border-t border-[var(--color-slate-700,#e8e4df)]/40 pt-2">
         <WeightOnlyQtyControls
           qty={cartLine.qty}
@@ -502,7 +512,7 @@ export default function ProductCard({
     )
   }
 
-  if (cartLine && weightOnlyCart) {
+  if (cartLine && storefrontWebsiteCart) {
     return (
       <div className={cardShellClass} data-product-id={barcode}>
         <Link

@@ -2055,6 +2055,14 @@ function registerResellerErpLedgerRoutes(app, deps) {
                 ],
             );
             if (!rows.length) return res.status(404).json({ error: 'Entry not found' });
+            if (rows[0].pv_id && entryDate) {
+                await query(
+                    `UPDATE reseller_erp_purchase_vouchers
+                     SET entry_date = $1::date, updated_at = NOW()
+                     WHERE id = $2 AND reseller_user_id = $3`,
+                    [entryDate, rows[0].pv_id, req.user.id],
+                );
+            }
             if (rows[0].pv_id && nextMetal != null && Math.abs(nextMetal) >= 0.0005) {
                 await syncPurchaseVoucherWeightFromLedger(
                     query,

@@ -14,7 +14,7 @@ import SharedCatalogSignInModal, {
 } from '@/components/shared-catalog/SharedCatalogSignInModal'
 import { useAuth } from '@/hooks/useAuth'
 import { useResellerBranding } from '@/context/ResellerBrandingContext'
-import { isWeightOnlyStorefrontCart } from '@/lib/storefront-weight-cart'
+import { isStorefrontWebsiteCart } from '@/lib/storefront-weight-cart'
 import { normalizeStoredMobile } from '@/lib/international-mobile'
 import { invalidateAuthCache } from '@/hooks/useAuth'
 
@@ -57,8 +57,12 @@ function readStoredCustomer(): SharedCatalogCustomerIdentity | null {
 
 export function StorefrontCustomerProvider({ children }: { children: ReactNode }) {
   const auth = useAuth()
-  const { customDomainHost, hidePrices, sharedCatalogOtpEnabled } = useResellerBranding()
-  const enabled = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices })
+  const { customDomainHost, storefrontWebsiteEnabled, sharedCatalogOtpEnabled } =
+    useResellerBranding()
+  const enabled = isStorefrontWebsiteCart({
+    customDomainHost,
+    storefrontWebsiteEnabled,
+  })
   const [customer, setCustomerState] = useState<SharedCatalogCustomerIdentity | null>(null)
   const [signInOpen, setSignInOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)

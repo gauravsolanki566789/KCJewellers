@@ -22,14 +22,8 @@ export default function WeightOnlyQtyControls({
     <div
       className="mt-2 space-y-2"
       data-no-card-nav
-      onClick={(e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      }}
-      onMouseDown={(e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      }}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
     >
       {inStockCap > 0 ? (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 py-1.5">
@@ -82,6 +76,8 @@ export default function WeightOnlyQtyControls({
               value={makeOnOrderQty > 0 ? makeOnOrderQty : ''}
               placeholder="Qty"
               onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onFocus={(e) => e.stopPropagation()}
               onChange={(e) => {
                 const raw = e.target.value
                 if (raw === '') {

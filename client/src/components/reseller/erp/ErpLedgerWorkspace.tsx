@@ -36,6 +36,7 @@ import { useErpOperator } from '@/context/ErpOperatorContext'
 import {
   erpIndianFinancialYearStartIso,
   erpTodayIso,
+  erpDateFilterToIso,
   formatErpDateTime,
   formatErpDateDdMmYyyy,
 } from '@/lib/erp-date-format'
@@ -1965,7 +1966,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     setBusy(true)
     try {
       await axios.put(`/api/reseller/erp/ledger/entries/${editingId}`, {
-        entry_date: editDraft.entry_date,
+        entry_date: erpDateFilterToIso(String(editDraft.entry_date || '')) || editDraft.entry_date,
         entry_type: editDraft.entry_type,
         amount_inr: Number.isFinite(amount) ? amount : 0,
         metal_gm: Math.abs(gm) >= 0.0005 ? gm : undefined,
@@ -2130,6 +2131,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         general_purchase?: boolean
       }>('/api/reseller/erp/purchase-vouchers', {
         ...pvForm,
+        entry_date: erpDateFilterToIso(pvForm.entry_date) || pvForm.entry_date,
         style_code: itemStockPv ? '' : pvForm.style_code,
         sku: itemStockPv ? '' : pvForm.sku,
         amount_inr: amountOptional ? amount > 0 ? amount : 0 : amount,

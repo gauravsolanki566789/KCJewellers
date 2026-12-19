@@ -4,11 +4,25 @@ import { isMakeToOrderOnlyProduct } from '@/lib/make-to-order-product'
 
 export const STOREFRONT_MAX_PIECE_QTY = 99
 
+/** Reseller vanity site with website + catalogue cart / inquiry checkout. */
+export function isStorefrontWebsiteCart(opts: {
+  customDomainHost: boolean
+  storefrontWebsiteEnabled: boolean
+}): boolean {
+  return !!(opts.customDomainHost && opts.storefrontWebsiteEnabled)
+}
+
+/** Weight-only inquiry (no ₹ on lines) — reseller hide-prices flag. */
 export function isWeightOnlyStorefrontCart(opts: {
   customDomainHost: boolean
   hidePrices: boolean
+  storefrontWebsiteEnabled?: boolean
 }): boolean {
-  return !!(opts.customDomainHost && opts.hidePrices)
+  const websiteOn =
+    opts.storefrontWebsiteEnabled !== undefined
+      ? opts.storefrontWebsiteEnabled
+      : opts.customDomainHost
+  return !!(opts.customDomainHost && websiteOn && opts.hidePrices)
 }
 
 export function storefrontInStockCap(

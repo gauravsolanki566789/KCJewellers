@@ -8841,27 +8841,33 @@ function storefrontDomainFromReq(req) {
     );
 }
 
-async function loadWeightOnlyStorefrontReseller(req) {
+async function loadStorefrontWebsiteReseller(req) {
     const domain = storefrontDomainFromReq(req);
     if (!domain) return { error: 'Storefront domain required', status: 400 };
     const reseller = await findResellerByDomain(domain);
     if (!reseller?.id) return { error: 'Storefront not found', status: 404 };
     const rows = await query(
-        `SELECT id, COALESCE(reseller_hide_prices, false) AS reseller_hide_prices
+        `SELECT id,
+                COALESCE(reseller_hide_prices, false) AS reseller_hide_prices,
+                COALESCE(reseller_storefront_website_enabled, false) AS storefront_website_enabled
          FROM users WHERE id = $1 LIMIT 1`,
         [reseller.id],
     );
     if (!rows.length) return { error: 'Storefront not found', status: 404 };
-    if (!rows[0].reseller_hide_prices) {
-        return { error: 'Website orders are available on weight-only catalogues', status: 403 };
+    if (!rows[0].storefront_website_enabled) {
+        return { error: 'Website orders are not enabled for this storefront', status: 403 };
     }
-    return { resellerId: reseller.id, domain };
+    return {
+        resellerId: reseller.id,
+        domain,
+        hidePrices: !!rows[0].reseller_hide_prices,
+    };
 }
 
 /** Weight-only reseller website: mobile-only sign-in when OTP is off. */
 app.post('/api/public/storefront/register-mobile', authLimiter, requireJson, async (req, res) => {
     try {
-        const loaded = await loadWeightOnlyStorefrontReseller(req);
+        const loaded = await loadStorefrontWebsiteReseller(req);
         if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
         await ensureResellerSmsColumns(pool);
         const otpMeta = await getSharedCatalogOtpForCreator(
@@ -8900,7 +8906,7 @@ app.post('/api/public/storefront/register-mobile', authLimiter, requireJson, asy
 /** Weight-only reseller website: send OTP with this reseller's SMS credentials. */
 app.post('/api/public/storefront/send-otp', authLimiter, requireJson, async (req, res) => {
     try {
-        const loaded = await loadWeightOnlyStorefrontReseller(req);
+        const loaded = await loadStorefrontWebsiteReseller(req);
         if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
         await ensureResellerSmsColumns(pool);
         const countryCode = req.body.country_code ?? req.body.countryCode ?? '91';
@@ -8942,16 +8948,22 @@ app.post('/api/public/storefront/send-otp', authLimiter, requireJson, async (req
     }
 });
 
-/** Weight-only reseller website checkout → catalogue inquiries. */
+/** Reseller vanity website checkout → catalogue inquiries (weight-only or priced). */
 app.post('/api/public/storefront/inquiry', globalLimiter, requireJson, async (req, res) => {
     try {
-        const loaded = await loadWeightOnlyStorefrontReseller(req);
+        const loaded = await loadStorefrontWebsiteReseller(req);
         if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
         await ensureSharedCatalogLimitColumns(pool);
         const body = req.body || {};
         const lineCount = parseInt(String(body.lineCount ?? body.line_count ?? 0), 10) || 0;
         const totalPieces = parseInt(String(body.totalPieces ?? body.total_pieces ?? 0), 10) || 0;
         const lines = Array.isArray(body.lines) ? body.lines.slice(0, 200) : [];
+        let totalInr = null;
+        if (!loaded.hidePrices) {
+            const rawTotal = body.totalInr ?? body.total_inr;
+            const n = rawTotal != null ? Number(String(rawTotal).replace(/[,₹\s]/g, '')) : NaN;
+            if (Number.isFinite(n) && n > 0) totalInr = Math.round(n);
+        }
         if (!lines.length) {
             return res.status(400).json({ error: 'Add at least one item before confirming the order' });
         }
@@ -8971,7 +8983,7 @@ app.post('/api/public/storefront/inquiry', globalLimiter, requireJson, async (re
             source: 'website',
             lineCount: lineCount || lines.length,
             totalPieces,
-            totalInr: null,
+            totalInr,
             lines,
             catalogUrl,
             customerUserId: customerIdentity.customerUserId,

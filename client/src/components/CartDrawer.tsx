@@ -9,7 +9,11 @@ import { useLoginModal } from '@/context/LoginModalContext'
 import { useCustomerTier } from '@/context/CustomerTierContext'
 import { useResellerBranding } from '@/context/ResellerBrandingContext'
 import { useStorefrontCustomer } from '@/context/StorefrontCustomerContext'
-import { cartLinePieces, isWeightOnlyStorefrontCart, storefrontInStockCap } from '@/lib/storefront-weight-cart'
+import {
+  cartLinePieces,
+  isStorefrontWebsiteCart,
+  storefrontInStockCap,
+} from '@/lib/storefront-weight-cart'
 import WeightOnlyQtyControls from '@/components/storefront/WeightOnlyQtyControls'
 import { X } from 'lucide-react'
 import {
@@ -75,9 +79,13 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
   const auth = useAuth()
   const { hasWholesaleAccess } = useCustomerTier()
   const { open: openLoginModal } = useLoginModal()
-  const { customDomainHost, hidePrices, showLiveStock } = useResellerBranding()
+  const { customDomainHost, hidePrices, showLiveStock, storefrontWebsiteEnabled } =
+    useResellerBranding()
   const storefrontCustomer = useStorefrontCustomer()
-  const weightOnlyCart = isWeightOnlyStorefrontCart({ customDomainHost, hidePrices })
+  const storefrontWebsiteCart = isStorefrontWebsiteCart({
+    customDomainHost,
+    storefrontWebsiteEnabled,
+  })
 
   const hasMetalItems = items.some((ci) => !isFixedPriceCatalogItem(ci.item))
   const canProceed = !hasMetalItems || ratesReady
@@ -89,7 +97,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
   const checkoutDisabled = !canProceed || hasZeroMetalCost
 
   const handleCheckout = () => {
-    if (weightOnlyCart) {
+    if (storefrontWebsiteCart) {
       if (items.length === 0) return
       const go = () => {
         onClose()
@@ -132,7 +140,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
         }`}
       >
         <div className="flex items-center justify-between p-4 border-b border-slate-800 safe-area-pt">
-          <h2 className="text-lg font-semibold text-slate-100">{weightOnlyCart ? 'Your order items' : 'Your Cart'}</h2>
+          <h2 className="text-lg font-semibold text-slate-100">{storefrontWebsiteCart ? 'Your order items' : 'Your Cart'}</h2>
           <button
             onClick={onClose}
             className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
@@ -143,7 +151,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
         </div>
 
         <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-4">
-          {weightOnlyCart ? (
+          {storefrontWebsiteCart ? (
             <p className="text-slate-500 text-xs mb-4">
               Add pieces up to live stock, then make on order if you need more.
             </p>
@@ -188,7 +196,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                               Weight: {weightLabel}
                             </div>
                           ) : null}
-                          {weightOnlyCart ? (
+                          {storefrontWebsiteCart ? (
                             <div className="text-sm font-medium mt-0.5 text-[var(--color-jewelry-black,#1a1814)]">
                               {cartLinePieces(ci)} pc
                               {(ci.makeOnOrderQty ?? 0) > 0 ? ` · ${ci.makeOnOrderQty} make on order` : ''}
@@ -222,7 +230,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                           </div>
                           )}
                         </div>
-                        {weightOnlyCart ? (
+                        {storefrontWebsiteCart ? (
                           <div className="space-y-2">
                             <WeightOnlyQtyControls
                               qty={ci.qty}
@@ -275,7 +283,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
 
         {items.length > 0 && (
           <div className="p-4 border-t border-slate-800 space-y-3 safe-area-pb">
-            {weightOnlyCart ? (
+            {storefrontWebsiteCart ? (
               <div className="flex justify-between gap-4 text-lg font-semibold text-[var(--color-jewelry-black,#1a1814)]">
                 <span>Total pieces</span>
                 <span className="tabular-nums">{items.reduce((sum, i) => sum + cartLinePieces(i), 0)}</span>
@@ -294,10 +302,10 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
             )}
             <button
               onClick={handleCheckout}
-              disabled={!weightOnlyCart && checkoutDisabled}
+              disabled={!storefrontWebsiteCart && checkoutDisabled}
               className="w-full min-h-[48px] py-3.5 md:py-3 gold-bg text-white font-semibold rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:opacity-50 active:opacity-95"
             >
-              {weightOnlyCart
+              {storefrontWebsiteCart
                 ? 'Confirm order'
                 : checkoutDisabled && hasMetalItems
                 ? 'Loading prices…'

@@ -18,7 +18,7 @@ export default function WeightOnlyCheckout() {
   const router = useRouter()
   const { items, clearAll } = useCart()
   const { customer, requireCustomer } = useStorefrontCustomer()
-  const { businessName } = useResellerBranding()
+  const { businessName, hidePrices } = useResellerBranding()
   const [name, setName] = useState(customer?.name && !/^Customer \d+$/.test(customer.name) ? customer.name : '')
   const [firm, setFirm] = useState('')
   const [email, setEmail] = useState('')
@@ -40,6 +40,13 @@ export default function WeightOnlyCheckout() {
     return Math.round(gm * 1000) / 1000
   }, [items])
 
+  const orderTotalInr = useMemo(() => {
+    if (hidePrices) return null
+    return Math.round(
+      items.reduce((sum, ci) => sum + Number(ci.price || 0) * cartLinePieces(ci), 0),
+    )
+  }, [items, hidePrices])
+
   const submit = async () => {
     if (!customer) {
       requireCustomer()
@@ -57,12 +64,16 @@ export default function WeightOnlyCheckout() {
         const weightLabel = getCustomerDisplayWeightLabel(ci.item)
         const sizeLabel = getCustomerDisplaySize(ci.item)
         const mto = ci.makeOnOrderQty ?? 0
+        const linePieces = piecesQty
+        const unit = hidePrices ? null : Math.round(Number(ci.price) || 0)
+        const lineTotal =
+          hidePrices || unit == null ? null : Math.round(unit * linePieces)
         return {
           name: inquiryLineNameFromItem(ci.item),
           code: String(ci.item.barcode || ci.item.sku || ci.id),
-          qty: piecesQty,
-          unitInr: null,
-          lineTotalInr: null,
+          qty: linePieces,
+          unitInr: unit,
+          lineTotalInr: lineTotal,
           sizeLabel,
           weightLabel,
           metalSpecSummary: [
@@ -79,7 +90,7 @@ export default function WeightOnlyCheckout() {
         source: 'website',
         lineCount: lines.length,
         totalPieces: pieces,
-        totalInr: null,
+        totalInr: orderTotalInr,
         lines,
         catalogUrl: typeof window !== 'undefined' ? window.location.origin + CATALOG_PATH : undefined,
         customerUserId: customer.userId,
@@ -131,9 +142,18 @@ export default function WeightOnlyCheckout() {
           Catalogue
         </button>
         <div className="mb-4 rounded-2xl border border-[var(--color-slate-700,#e8e4df)] bg-white p-4 text-center shadow-sm">
-          <p className="text-lg font-semibold">{weightTotal > 0 ? `${weightTotal} gm` : `${pieces} pcs`}</p>
+          <p className="text-lg font-semibold">
+            {hidePrices
+              ? weightTotal > 0
+                ? `${weightTotal} gm`
+                : `${pieces} pcs`
+              : orderTotalInr != null
+                ? `₹${orderTotalInr.toLocaleString('en-IN')}`
+                : `${pieces} pcs`}
+          </p>
           <p className="text-sm text-[var(--color-jewelry-black,#1a1814)]/60">
-            {items.length} item{items.length === 1 ? '' : 's'} · Review
+            {items.length} item{items.length === 1 ? '' : 's'}
+            {hidePrices ? ' · Review' : ' · incl. GST where shown'}
           </p>
         </div>
 
@@ -148,7 +168,14 @@ export default function WeightOnlyCheckout() {
                   {(ci.makeOnOrderQty ?? 0) > 0 ? ` · Make on order ${ci.makeOnOrderQty}` : ''}
                 </p>
               </div>
-              <p className="shrink-0 text-sm font-semibold tabular-nums">{cartLinePieces(ci)} pc</p>
+              <p className="shrink-0 text-right text-sm font-semibold tabular-nums">
+                {cartLinePieces(ci)} pc
+                {!hidePrices && ci.price > 0 ? (
+                  <span className="block text-xs font-medium text-[var(--color-jewelry-black,#1a1814)]/55">
+                    ₹{Math.round(ci.price * cartLinePieces(ci)).toLocaleString('en-IN')}
+                  </span>
+                ) : null}
+              </p>
             </div>
           ))}
           <textarea
