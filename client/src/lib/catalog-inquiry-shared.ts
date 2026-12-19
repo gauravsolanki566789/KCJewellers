@@ -5,6 +5,7 @@ import {
   normalizeStoredMobile,
   whatsAppDigitsFromStored,
 } from '@/lib/international-mobile'
+import { resolvedInquiryLineName } from '@/lib/inquiry-line-display'
 
 export type CatalogInquiryStatus = 'pending' | 'completed' | 'no_sale'
 
@@ -221,7 +222,7 @@ export function buildInquiryQuotationPdfFilename(params: {
 
 export function inquiryLineToWhatsAppLine(line: CatalogInquiryLine): SharedCatalogPickLineForWhatsApp {
   return {
-    name: line.name ?? 'Item',
+    name: resolvedInquiryLineName(line),
     skuOrBarcode: line.code ?? '—',
     priceInr: Number(line.unitInr ?? 0) || 0,
     compareAtInr: line.compareAtInr ?? undefined,
@@ -246,7 +247,7 @@ export function formatInquiryLinesCopyText(
   const weightOnly = !!opts?.weightOnly
   return lines
     .map((line) => {
-      const chunks: string[] = [line.name ?? 'Item', '']
+      const chunks: string[] = [resolvedInquiryLineName(line), '']
       if (line.code?.trim()) {
         chunks.push(`Ref: ${line.code.trim()}`, '')
       }

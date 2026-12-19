@@ -117,6 +117,16 @@ export default function ProductDetailClient({
   initialIncludeBox?: boolean;
 }) {
   const router = useRouter();
+  useEffect(() => {
+    try {
+      router.prefetch(CATALOG_PATH);
+    } catch {
+      /* ignore */
+    }
+    void import("@/lib/search-catalog-cache").then((m) => {
+      void m.getCatalogForSearchIndex();
+    });
+  }, [router]);
   const [product, setProduct] = useState<Item | null>(initialProduct ?? null);
   const [sizeVariants, setSizeVariants] = useState<Item[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "not_found">(
@@ -407,7 +417,7 @@ export default function ProductDetailClient({
         const from = sessionStorage.getItem(CATALOG_FROM_PRODUCT_KEY);
         const hasStored = sessionStorage.getItem(CATALOG_STATE_KEY);
         if (from === "1" && hasStored) {
-          router.push(CATALOG_PATH);
+          router.back();
           return;
         }
       }

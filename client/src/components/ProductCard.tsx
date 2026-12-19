@@ -447,17 +447,8 @@ export default function ProductCard({
         <p className="mt-2 text-center text-[10px] font-medium text-slate-500">
           {builderSelected ? 'Tap to remove' : 'Tap to select'}
         </p>
-      ) : !storefrontWeightOnly || weightOnlyCart ? (
-        cartLine && weightOnlyCart ? (
-          <WeightOnlyQtyControls
-            qty={cartLine.qty}
-            makeOnOrderQty={cartLine.makeOnOrderQty ?? 0}
-            inStockCap={inStockCap}
-            showLiveStock={showLiveStock}
-            onQty={(q) => cart.setQty(cartLine.id, q)}
-            onMakeOnOrder={(q) => cart.setMakeOnOrderQty(cartLine.id, q)}
-          />
-        ) : (
+      ) : !(cartLine && weightOnlyCart) &&
+        (!storefrontWeightOnly || weightOnlyCart) ? (
         <button
           className="mt-2 w-full"
           onClick={(e) => {
@@ -470,10 +461,23 @@ export default function ProductCard({
             {showLiveStock && stockQty <= 0 ? 'Make on order' : 'Add to Cart'}
           </span>
         </button>
-        )
       ) : null}
     </div>
   )
+
+  const weightOnlyQtyFooter =
+    cartLine && weightOnlyCart ? (
+      <div className="kc-product-card-body border-t border-[var(--color-slate-700,#e8e4df)]/40 pt-2">
+        <WeightOnlyQtyControls
+          qty={cartLine.qty}
+          makeOnOrderQty={cartLine.makeOnOrderQty ?? 0}
+          inStockCap={inStockCap}
+          showLiveStock={showLiveStock}
+          onQty={(q) => cart.setQty(cartLine.id, q)}
+          onMakeOnOrder={(q) => cart.setMakeOnOrderQty(cartLine.id, q)}
+        />
+      </div>
+    ) : null
 
   if (catalogBuilderActive) {
     return (
@@ -495,6 +499,22 @@ export default function ProductCard({
         {imageBlock}
         {detailsBlock}
       </article>
+    )
+  }
+
+  if (cartLine && weightOnlyCart) {
+    return (
+      <div className={cardShellClass} data-product-id={barcode}>
+        <Link
+          href={productHref}
+          onClick={() => onBeforeNavigate?.(barcode)}
+          className="block min-w-0"
+        >
+          {imageBlock}
+          {detailsBlock}
+        </Link>
+        {weightOnlyQtyFooter}
+      </div>
     )
   }
 

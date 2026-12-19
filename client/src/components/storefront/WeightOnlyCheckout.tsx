@@ -12,6 +12,7 @@ import { CATALOG_PATH } from '@/lib/routes'
 import { cartLinePieces } from '@/lib/storefront-weight-cart'
 import { getCustomerDisplaySize, getCustomerDisplayWeightLabel } from '@/lib/pricing'
 import { formatStoredMobileDisplay } from '@/lib/international-mobile'
+import { inquiryLineNameFromItem } from '@/lib/inquiry-line-display'
 
 export default function WeightOnlyCheckout() {
   const router = useRouter()
@@ -57,7 +58,7 @@ export default function WeightOnlyCheckout() {
         const sizeLabel = getCustomerDisplaySize(ci.item)
         const mto = ci.makeOnOrderQty ?? 0
         return {
-          name: ci.item.item_name || ci.item.short_name || 'Item',
+          name: inquiryLineNameFromItem(ci.item),
           code: String(ci.item.barcode || ci.item.sku || ci.id),
           qty: piecesQty,
           unitInr: null,

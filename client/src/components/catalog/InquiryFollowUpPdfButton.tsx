@@ -27,6 +27,8 @@ import {
 } from '@/lib/pdf-share'
 import PdfShareSheet from '@/components/shared-catalog/PdfShareSheet'
 import { normalizeKcThemeId } from '@/lib/kc-theme-ids'
+import { variantDisplayTitle } from '@/lib/product-variants'
+import { isGenericInquiryLineName, resolvedInquiryLineName } from '@/lib/inquiry-line-display'
 
 type PdfContextResponse = {
   brandName: string
@@ -76,10 +78,15 @@ function inquiryLinesToPdfItems(
           name: line.name,
         } as ItemWithPdfImage)
 
+    const productTitle = product ? variantDisplayTitle(base) : ''
+    const lineTitle = isGenericInquiryLineName(line.name)
+      ? productTitle || resolvedInquiryLineName(line)
+      : String(line.name).trim()
+
     return {
       ...base,
       shareCatalogQty: line.qty ?? 1,
-      shareCatalogDisplayTitle: line.name ?? base.item_name ?? 'Item',
+      shareCatalogDisplayTitle: lineTitle || base.item_name || 'Item',
       shareCatalogSize: line.sizeLabel ?? null,
       shareCatalogWeightLabel: line.weightLabel ?? null,
       shareCatalogMetalSpecSummary: line.metalSpecSummary ?? null,

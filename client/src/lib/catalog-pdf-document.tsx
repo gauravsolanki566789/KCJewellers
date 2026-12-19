@@ -160,7 +160,7 @@ function buildCatalogPdfStyles(p: KcPdfPalette) {
     },
     thumbWrap: {
       width: "100%",
-      height: 96,
+      height: 110,
       backgroundColor: p.thumbBg,
       borderRadius: 6,
       marginBottom: 6,
@@ -170,8 +170,8 @@ function buildCatalogPdfStyles(p: KcPdfPalette) {
     },
     thumb: {
       width: "100%",
-      height: 96,
-      objectFit: "cover",
+      height: 110,
+      objectFit: "contain",
       borderRadius: 6,
     },
     thumbPlaceholder: {
@@ -256,7 +256,8 @@ function buildCatalogPdfStyles(p: KcPdfPalette) {
 
 function displayName(p: Item) {
   const custom = (p as { shareCatalogDisplayTitle?: string }).shareCatalogDisplayTitle;
-  if (custom && String(custom).trim()) return String(custom).trim();
+  const customTrim = custom ? String(custom).trim() : "";
+  if (customTrim && customTrim.toLowerCase() !== "item") return customTrim;
   return (
     (p as { name?: string }).name ||
     p.item_name ||

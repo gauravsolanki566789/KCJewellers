@@ -29,6 +29,7 @@ import {
   type CatalogInquiryRow,
   type CatalogInquiryStatus,
 } from '@/lib/catalog-inquiry-shared'
+import { resolvedInquiryLineName } from '@/lib/inquiry-line-display'
 
 type Props = {
   inquiry: CatalogInquiryRow
@@ -282,7 +283,7 @@ export default function CatalogInquiryCard({
                             : 'text-[var(--color-jewelry-black,#1a1814)]',
                         )}
                       >
-                        {line.name ?? 'Item'}
+                        {resolvedInquiryLineName(line)}
                       </p>
                       {line.code ? (
                         <p className="text-xs text-slate-500">Ref: {line.code}</p>

@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type MouseEvent,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -462,6 +469,7 @@ export default function StorefrontHomeView({
   preview?: boolean;
 }) {
   const router = useRouter();
+  const [, startTransition] = useTransition();
   const brandName = branding?.businessName?.trim() || "Jewellery";
   const shopAllLabel = (site.shopAllLabel || "Shop all").trim() || "Shop all";
   const shopAllHref = normalizeStorefrontHref(site.shopAllHref || CATALOG_PATH);
@@ -517,7 +525,9 @@ export default function StorefrontHomeView({
     } catch {
       /* ignore */
     }
-    router.push(next);
+    startTransition(() => {
+      router.push(next);
+    });
   };
 
   useEffect(() => {

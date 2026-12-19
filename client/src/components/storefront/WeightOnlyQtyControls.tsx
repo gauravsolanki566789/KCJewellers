@@ -19,7 +19,18 @@ export default function WeightOnlyQtyControls({
   onMakeOnOrder: (qty: number) => void
 }) {
   return (
-    <div className="mt-2 space-y-2" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="mt-2 space-y-2"
+      data-no-card-nav
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }}
+      onMouseDown={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }}
+    >
       {inStockCap > 0 ? (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 py-1.5">
           <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/60">

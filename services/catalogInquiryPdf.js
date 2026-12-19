@@ -211,6 +211,33 @@ async function getCatalogInquiryPdfContext(query, inquiryId, opts = {}) {
     const hidePrices = catalogSnap ? !!catalogSnap.hide_prices : inquiry.total_inr == null;
 
     let enrichedLines = enrichInquiryLinesWithMc(lines, catalogSnap, productByCode);
+    enrichedLines = enrichedLines.map((line) => {
+        const next = { ...line };
+        const stored = String(next?.name ?? '').trim();
+        const generic =
+            !stored || stored.toLowerCase() === 'item' || stored.toLowerCase() === 'items';
+        if (!generic) return next;
+        const code = String(next?.code ?? '').trim();
+        const product = code ? productByCode.get(code) : null;
+        if (product) {
+            const dg = String(product.design_group || '').trim();
+            const pn = String(product.name || product.style_name || '').trim();
+            if (dg) next.name = dg;
+            else if (pn) next.name = pn;
+        }
+        if (generic && code && (!next.name || String(next.name).toLowerCase() === 'item')) {
+            const parts = code.split(/[-_/]+/).filter(Boolean);
+            if (parts.length === 1 && /^[a-z]/i.test(parts[0]) && parts[0].length >= 2) {
+                next.name = parts[0].toUpperCase();
+            } else if (
+                parts.length > 1 &&
+                parts.every((p) => p.toLowerCase() === parts[0].toLowerCase())
+            ) {
+                next.name = parts[0].toUpperCase();
+            }
+        }
+        return next;
+    });
     if (hidePrices) {
         enrichedLines = enrichedLines.map(stripPricesFromInquiryLine);
     }

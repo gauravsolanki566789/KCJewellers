@@ -98,13 +98,18 @@ export default function Navbar() {
   const storefrontInvestAvailable = isStorefrontInvestAvailable(customDomainHost, investEnabled)
   const vanityWebsiteHome = customDomainHost && storefrontWebsiteEnabled
   const homeHref = vanityWebsiteHome ? '/' : CATALOG_PATH
-  const navItems = useMemo(() => {
-    const items = BOTTOM_NAV.map((item) =>
+  const baseNavItems = useMemo(() => {
+    return BOTTOM_NAV.map((item) =>
       item.href === CATALOG_PATH ? { ...item, href: homeHref } : item,
     ).filter((item) => {
       if (item.href === SIP_PATH && !storefrontInvestAvailable) return false
       return true
     })
+  }, [homeHref, storefrontInvestAvailable])
+
+  /** Mobile dock only — desktop keeps a single Shop link below this list. */
+  const mobileNavItems = useMemo(() => {
+    const items = [...baseNavItems]
     if (vanityWebsiteHome) {
       const shop = {
         href: CATALOG_PATH,
@@ -117,7 +122,7 @@ export default function Navbar() {
       else items.push(shop)
     }
     return items
-  }, [homeHref, storefrontInvestAvailable, vanityWebsiteHome])
+  }, [baseNavItems, vanityWebsiteHome])
 
   useEffect(() => {
     const hrefs = new Set<string>([homeHref, CATALOG_PATH, RATES_PATH, PROFILE_PATH])
@@ -340,7 +345,7 @@ export default function Navbar() {
             aria-label="Primary navigation"
           >
             <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
-              {navItems.map(({ href, label }) => {
+              {baseNavItems.map(({ href, label }) => {
                 const active = navIsActive(pathname, href)
                 return (
                   <Link
@@ -408,12 +413,12 @@ export default function Navbar() {
         aria-label="Mobile navigation"
       >
         <div className="flex min-h-[48px] items-stretch justify-around px-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1">
-          {navItems.map(({ href, icon: Icon, label, shortLabel }) => {
+          {mobileNavItems.map(({ href, icon: Icon, label, shortLabel }) => {
             const active = navIsActive(pathname, href)
             const profileDot = href === PROFILE_PATH && profileAttention
             return (
               <Link
-                key={href}
+                key={`${href}-${label}`}
                 href={href}
                 prefetch
                 scroll={false}
