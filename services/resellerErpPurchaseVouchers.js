@@ -171,6 +171,11 @@ function parseBoolFlag(v) {
     return v === true || v === 'true' || v === 1 || v === '1' || v === 'on';
 }
 
+function pvCategoryUsesSkuLines(cat) {
+    const s = String(cat || '').toLowerCase();
+    return s === 'item' || s === 'repair' || s === 'return';
+}
+
 function parsePvItemLines(body) {
     const out = [];
     const push = (sku, weightGm, styleCode, grossGm, metalPct) => {
@@ -660,12 +665,14 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 const customerIdRaw = parseInt(String(req.body.customer_id || ''), 10);
                 const customerId =
                     Number.isFinite(customerIdRaw) && customerIdRaw > 0 ? customerIdRaw : null;
+                let generalCustomerName = null;
                 if (customerId) {
                     const cust = await query(
-                        `SELECT id FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
+                        `SELECT id, name FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
                         [customerId, req.user.id],
                     );
                     if (!cust.length) return res.status(400).json({ error: 'Customer not found' });
+                    generalCustomerName = trimStr(cust[0].name, 255);
                 }
                 const ref = vendorBillRef || trimStr(req.body.reference_no, 120);
                 const receiptNo = trimStr(req.body.receipt_no, 120);
@@ -675,10 +682,11 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                     req.body.pv_category || req.body.category,
                 );
                 const purchasedAsJobWork = parseBoolFlag(req.body.purchased_as_job_work);
+                const partyName = generalCustomerName || vendorName || null;
                 const ledgerNarration =
                     narrationRaw ||
-                    (vendorName
-                        ? `Purchase from ${vendorName}${ref ? ` · ${ref}` : ''}`
+                    (partyName
+                        ? `Purchase from ${partyName}${ref ? ` · ${ref}` : ''}`
                         : ref
                           ? `Purchase · ${ref}`
                           : 'Purchase');
@@ -695,7 +703,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                         amount,
                         paymentMode,
                         ref || receiptNo,
-                        vendorName,
+                        partyName,
                         ledgerNarration,
                         customerId,
                         generalCat,
@@ -753,7 +761,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
             let styleCode = trimStr(req.body.style_code || req.body.style, 128).toUpperCase();
             let skuCode = trimStr(req.body.sku, 128).toUpperCase();
             let pvLinesJson = [];
-            if (pvCategory !== 'item') {
+            if (!pvCategoryUsesSkuLines(pvCategory)) {
                 styleCode = '';
                 skuCode = '';
             } else if (metalLedgerOn) {
@@ -770,7 +778,9 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                             ]
                           : [];
                 if (!lines.length) {
-                    return res.status(400).json({ error: 'Choose at least one SKU and weight for Item purchases' });
+                    return res.status(400).json({
+                        error: `Choose at least one SKU and weight for ${pvCategoryDisplayLabel(pvCategory) || 'this'} purchases`,
+                    });
                 }
                 for (const line of lines) {
                     if (!line.sku) {
@@ -798,19 +808,22 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 skuCode = lines.length === 1 ? lines[0].sku : '';
             } else if (!styleCode || !skuCode) {
                 return res.status(400).json({
-                    error: 'Choose a style and SKU from design master when category is Item',
+                    error: `Choose a style and SKU from design master when category is ${pvCategoryDisplayLabel(pvCategory) || 'Item'}`,
                 });
             }
             const customerIdRaw = parseInt(String(req.body.customer_id || ''), 10);
             const customerId =
                 Number.isFinite(customerIdRaw) && customerIdRaw > 0 ? customerIdRaw : null;
+            let customerName = null;
             if (customerId) {
                 const cust = await query(
-                    `SELECT id FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
+                    `SELECT id, name FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
                     [customerId, req.user.id],
                 );
                 if (!cust.length) return res.status(400).json({ error: 'Customer not found' });
+                customerName = trimStr(cust[0].name, 255);
             }
+            if (customerName && !vendorName) vendorName = customerName;
 
             const purchasedAsJobWork = parseBoolFlag(req.body.purchased_as_job_work);
             const metalRatePerGm = computePvMetalRatePerGm(amount, weightGm);
@@ -870,6 +883,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 metalLedgerOn && weightGm > 0 ? roundMetalGm(weightGm) : null;
             const jewelleryMetal = normalizeJewelleryMetal(metalType) || 'silver';
             const catBit = pvCategory ? `${pvCategoryDisplayLabel(pvCategory)} · ` : '';
+            const counterpartyName = customerName || vendorName || null;
             const ledgerNarration =
                 narration ||
                 `${catBit}${jewelleryMetal === 'gold' ? 'Gold ' : ''}Stock purchase ${pvNumber} · ${weightGm.toFixed(3)} g`;
@@ -893,7 +907,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                     ledgerAmount,
                     paymentMode,
                     pvNumber,
-                    vendorName,
+                    counterpartyName,
                     ledgerNarration,
                     pv.id,
                     weightKg,

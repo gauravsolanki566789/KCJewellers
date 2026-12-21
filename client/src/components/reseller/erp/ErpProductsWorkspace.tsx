@@ -51,6 +51,7 @@ type ActivePv = {
   style_code?: string | null
   sku?: string | null
   vendor_name?: string | null
+  customer_name?: string | null
   pv_lines?: PvLine[] | null
 }
 
@@ -811,6 +812,8 @@ export function ErpProductsWorkspace() {
                     {formatPvDisplaySummary(
                       {
                         pv_number: activePv.pv_number,
+                        customer_name: activePv.customer_name,
+                        vendor_name: activePv.vendor_name,
                         metal_type: activePv.metal_type,
                         pv_category: activePv.pv_category,
                         style_code: activePv.style_code,
@@ -818,9 +821,10 @@ export function ErpProductsWorkspace() {
                         status: activePv.status,
                         weight_gm: activePv.weight_gm,
                         weight_kg: activePv.weight_kg,
+                        pending_weight_gm: activePv.pending_weight_gm,
                         pv_lines: activePv.pv_lines,
                       },
-                      { includeVendor: false, includePending: false },
+                      { includeVendor: false, includePending: true },
                     )}
                   </p>
                   <PvWeightTally pv={activePv} />

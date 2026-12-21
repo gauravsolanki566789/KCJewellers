@@ -40,7 +40,7 @@ import {
   formatErpDateTime,
   formatErpDateDdMmYyyy,
 } from '@/lib/erp-date-format'
-import { PV_CATEGORY_OPTIONS } from '@/lib/erp-pv-category'
+import { PV_CATEGORY_OPTIONS, pvCategoryUsesSkuLines } from '@/lib/erp-pv-category'
 import { formatPvDisplaySummary } from '@/lib/erp-pv-label'
 import { type LedgerCategoryRow } from '@/components/reseller/erp/ErpLedgerCategoriesSection'
 import { formatLedgerTransactionKind } from '@/lib/erp-ledger-labels'
@@ -715,9 +715,9 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
   const [pvCustomerResults, setPvCustomerResults] = useState<ErpCustomer[]>([])
   const [pvCustomerPickIdx, setPvCustomerPickIdx] = useState(-1)
   const [pvCustomerLabel, setPvCustomerLabel] = useState('')
-  const pvItemCategory =
+  const pvSkuLineCategory =
     metalLedgerShop &&
-    String(pvForm.pv_category || '').toLowerCase() === 'item' &&
+    pvCategoryUsesSkuLines(pvForm.pv_category) &&
     pvForm.metal_type !== 'GENERAL' &&
     pvForm.metal_type !== 'OTHER'
   const pvStylesForMetal = useMemo(
@@ -826,7 +826,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       const pure = isGold ? pvLinePureGm(weight_gm, gross_wt_gm, metal_pct) : net
       lines.push({ gross, net, pure })
     }
-    if (pvItemCategory) {
+    if (pvSkuLineCategory) {
       pushLine(pvForm.weight_gm, pvForm.gross_wt_gm, pvForm.metal_pct, !!pvForm.sku.trim())
       for (const l of pvExtraLines) {
         pushLine(l.weight_gm, l.gross_wt_gm, l.metal_pct, !!l.sku.trim())
@@ -845,7 +845,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       totalPureGm,
       show: lines.length > 0,
     }
-  }, [pvForm, pvExtraLines, pvItemCategory])
+  }, [pvForm, pvExtraLines, pvSkuLineCategory])
   const payMetalDraftTotals = useMemo(() => {
     if (form.currency !== 'metal') {
       return { lineCount: 0, totalGrossGm: 0, totalNetGm: 0, totalPureGm: null as number | null, show: false }
@@ -2054,9 +2054,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       return
     }
   const itemStockPv =
-      metalLedgerShop &&
-      String(pvForm.pv_category || '').toLowerCase() === 'item' &&
-      !generalPurchase
+      metalLedgerShop && pvCategoryUsesSkuLines(pvForm.pv_category) && !generalPurchase
     let pv_lines: {
       sku: string
       weight_gm: number
@@ -2087,7 +2085,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         pv_lines.push(row)
       }
       if (!pv_lines.length) {
-        alert('Choose at least one SKU and weight for Item purchases')
+        alert('Choose at least one SKU and weight for this category')
         return
       }
     } else if (!generalPurchase && (!Number.isFinite(weightGm) || weightGm <= 0)) {
@@ -2114,12 +2112,12 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
         }
       }
     } else if (
-      metalLedgerShop &&
-      String(pvForm.pv_category).toLowerCase() === 'item' &&
+      !metalLedgerShop &&
+      pvCategoryUsesSkuLines(pvForm.pv_category) &&
       !generalPurchase
     ) {
       if (!pvForm.style_code.trim() || !pvForm.sku.trim()) {
-        alert('Choose a style and SKU from design master for Item purchases')
+        alert('Choose a style and SKU from design master for this category')
         return
       }
     }
@@ -3791,9 +3789,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     setPvForm({
                       ...pvForm,
                       pv_category,
-                      style_code: pv_category === 'item' ? pvForm.style_code : '',
-                      sku: pv_category === 'item' ? pvForm.sku : '',
+                      style_code: pvCategoryUsesSkuLines(pv_category) ? pvForm.style_code : '',
+                      sku: pvCategoryUsesSkuLines(pv_category) ? pvForm.sku : '',
                     })
+                    if (!pvCategoryUsesSkuLines(pv_category)) setPvExtraLines([])
                   }}
                 >
                   <option value="">Select category…</option>
@@ -3805,7 +3804,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                 </select>
               </label>
             ) : null}
-            {pvItemCategory ? (
+            {pvSkuLineCategory ? (
               <>
                 <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
                   SKU
@@ -4136,7 +4135,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55">
                         {formatPvDisplaySummary(
                           {
-                            vendor_name: pv.vendor_name || 'Vendor',
+                            customer_name: pv.customer_name,
+                            vendor_name: pv.vendor_name,
                             metal_type: pv.metal_type,
                             pv_category: pv.pv_category,
                             style_code: pv.style_code,
@@ -4151,11 +4151,11 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                         {' · '}
                         {formatErpDateDdMmYyyy(pv.entry_date)}
                       </p>
-                      {pv.customer_name ? (
+                      {pv.customer_mobile || pv.customer_gstin ? (
                         <p className="text-[10px] text-emerald-800">
-                          {pv.customer_name}
-                          {pv.customer_mobile ? ` · ${pv.customer_mobile}` : ''}
-                          {pv.customer_gstin ? ` · GSTIN ${pv.customer_gstin}` : ''}
+                          {pv.customer_mobile ? pv.customer_mobile : ''}
+                          {pv.customer_mobile && pv.customer_gstin ? ' · ' : ''}
+                          {pv.customer_gstin ? `GSTIN ${pv.customer_gstin}` : ''}
                         </p>
                       ) : null}
                     </div>

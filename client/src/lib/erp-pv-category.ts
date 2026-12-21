@@ -18,3 +18,11 @@ export function formatPvCategoryLabel(raw?: string | null): string {
   if (s === 'nonmetal') return 'Non metal'
   return s ? s.replace(/_/g, ' ') : ''
 }
+
+/** Item, repair, and return PVs use design-master SKU lines (same stock upload rules). */
+export function pvCategoryUsesSkuLines(raw?: string | null): boolean {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase()
+  return s === 'item' || s === 'repair' || s === 'return'
+}

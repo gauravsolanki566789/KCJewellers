@@ -580,7 +580,7 @@ async function buildGstPurchaseRegisterReport(query, userId, opts = {}) {
             source: 'pv',
             doc_number: row.pv_number,
             doc_date: normDateIso(row.entry_date) || row.entry_date,
-            party_name: row.vendor_name || row.customer_name || 'Supplier',
+            party_name: row.customer_name || row.vendor_name || 'Supplier',
             reference: row.vendor_bill_ref || row.receipt_no || '',
             metal_type: row.metal_type || null,
             purchased_as_job_work: !!row.purchased_as_job_work,

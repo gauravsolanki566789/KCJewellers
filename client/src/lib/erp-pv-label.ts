@@ -11,6 +11,7 @@ export type PvLineLike = {
 export type PvLabelSource = {
   pv_number?: string | null
   vendor_name?: string | null
+  customer_name?: string | null
   metal_type?: string | null
   pv_metal_type?: string | null
   pv_category?: string | null
@@ -98,14 +99,23 @@ function lineSkuWeightParts(lines: PvLineLike[], isGoldPv: boolean): string[] {
     .filter(Boolean)
 }
 
+export function pvPartyDisplayName(pv: PvLabelSource): string {
+  const customer = String(pv.customer_name || '').trim()
+  const vendor = String(pv.vendor_name || '').trim()
+  return customer || vendor
+}
+
 /** Compact PV summary for lists / stock upload header (metal ledger shops). */
 export function formatPvDisplaySummary(
   pv: PvLabelSource,
   opts?: { includeVendor?: boolean; includePending?: boolean; includeDate?: boolean },
 ): string {
   const parts: string[] = []
-  if (opts?.includeVendor !== false && pv.vendor_name) parts.push(String(pv.vendor_name))
-  else if (pv.pv_number) parts.push(String(pv.pv_number))
+  const party = pvPartyDisplayName(pv)
+  if (opts?.includeVendor !== false) {
+    if (party) parts.push(party)
+    else if (pv.pv_number) parts.push(String(pv.pv_number))
+  } else if (pv.pv_number) parts.push(String(pv.pv_number))
 
   const cat = formatPvCategoryLabel(pv.pv_category)
   if (cat) parts.push(cat)
