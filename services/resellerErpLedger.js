@@ -2644,15 +2644,51 @@ function registerResellerErpLedgerRoutes(app, deps) {
             const csv = customerBalancesReportToCsv(report);
             const fname = `customer-balances-${new Date().toISOString().slice(0, 10)}.csv`;
             if (format === 'html') {
+                const anyGold = (report.rows || []).some((r) => r.has_gold_metal);
+                const anySilver = (report.rows || []).some((r) => r.has_silver_metal);
+                const anyMetal = (report.rows || []).some(
+                    (r) => Math.abs(Number(r.metal_balance_gm) || 0) >= 0.0005,
+                );
+                const head = [
+                    '<th>Customer</th>',
+                    '<th>Mobile</th>',
+                    '<th>GSTIN</th>',
+                    '<th style="text-align:right">Balance ₹</th>',
+                    ...(anyMetal ? ['<th style="text-align:right">Metal (g)</th>'] : []),
+                    ...(anyGold ? ['<th style="text-align:right">Gold (g)</th>'] : []),
+                    ...(anySilver ? ['<th style="text-align:right">Silver (g)</th>'] : []),
+                    '<th>Bills</th>',
+                ].join('');
                 const bodyRows = (report.rows || [])
-                    .map(
-                        (r) =>
-                            `<tr><td>${r.name}</td><td>${r.mobile || ''}</td><td>${r.gstin || ''}</td><td style="text-align:right">${Number(r.balance_due_inr).toFixed(2)}</td><td>${(r.bill_numbers || []).join(', ')}</td></tr>`,
-                    )
+                    .map((r) => {
+                        const cells = [
+                            `<td>${r.name}</td>`,
+                            `<td>${r.mobile || ''}</td>`,
+                            `<td>${r.gstin || ''}</td>`,
+                            `<td style="text-align:right">${Number(r.balance_due_inr).toFixed(2)}</td>`,
+                        ];
+                        if (anyMetal) {
+                            cells.push(
+                                `<td style="text-align:right">${Math.abs(Number(r.metal_balance_gm) || 0) >= 0.0005 ? Number(r.metal_balance_gm).toFixed(3) : ''}</td>`,
+                            );
+                        }
+                        if (anyGold) {
+                            cells.push(
+                                `<td style="text-align:right">${r.has_gold_metal ? Number(r.gold_metal_balance_gm || 0).toFixed(3) : ''}</td>`,
+                            );
+                        }
+                        if (anySilver) {
+                            cells.push(
+                                `<td style="text-align:right">${r.has_silver_metal ? Number(r.silver_metal_balance_gm || 0).toFixed(3) : ''}</td>`,
+                            );
+                        }
+                        cells.push(`<td>${(r.bill_numbers || []).join(', ')}</td>`);
+                        return `<tr>${cells.join('')}</tr>`;
+                    })
                     .join('');
                 res.setHeader('Content-Type', 'text/html; charset=utf-8');
                 return res.send(
-                    `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Customer balances</title></head><body><h1>Customer balances</h1><p>Receivable: ₹${report.summary.total_receivable_inr} · Payable: ₹${report.summary.total_payable_inr}</p><table border="1" cellpadding="4"><tr><th>Customer</th><th>Mobile</th><th>GSTIN</th><th>Balance ₹</th><th>Bills</th></tr>${bodyRows}</table></body></html>`,
+                    `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Customer balances</title></head><body><h1>Customer balances</h1><p>Receivable: ₹${report.summary.total_receivable_inr} · Payable: ₹${report.summary.total_payable_inr}</p><table border="1" cellpadding="4"><tr>${head}</tr>${bodyRows}</table></body></html>`,
                 );
             }
             res.setHeader('Content-Type', 'text/csv; charset=utf-8');

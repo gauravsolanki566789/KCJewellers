@@ -88,6 +88,10 @@ type BalanceRow = {
   total_paid_inr: number
   balance_due_inr: number
   metal_balance_gm: number
+  gold_metal_balance_gm?: number
+  silver_metal_balance_gm?: number
+  has_gold_metal?: boolean
+  has_silver_metal?: boolean
   bill_numbers: string[]
   transaction_count: number
 }
@@ -712,6 +716,18 @@ export function ErpLedgerReportsPanel({
               <th className="px-3 py-2.5">Mobile</th>
               <th className="px-3 py-2.5 hidden md:table-cell">GSTIN</th>
               <th className="px-3 py-2.5 text-right">Balance due</th>
+              {metalLedgerOn &&
+              data?.rows?.some((r) => r.has_gold_metal || Math.abs(r.gold_metal_balance_gm || 0) >= 0.0005) ? (
+                <th className="px-3 py-2.5 text-right hidden sm:table-cell">Gold bal.</th>
+              ) : null}
+              {metalLedgerOn &&
+              data?.rows?.some((r) => r.has_silver_metal || Math.abs(r.silver_metal_balance_gm || 0) >= 0.0005) ? (
+                <th className="px-3 py-2.5 text-right hidden sm:table-cell">Silver bal.</th>
+              ) : null}
+              {metalLedgerOn &&
+              data?.rows?.some((r) => Math.abs(r.metal_balance_gm || 0) >= 0.0005) ? (
+                <th className="px-3 py-2.5 text-right hidden md:table-cell">Metal bal.</th>
+              ) : null}
               <th className="px-3 py-2.5 hidden sm:table-cell">Bills</th>
               <th className="px-3 py-2.5 w-24" />
             </tr>
@@ -719,13 +735,24 @@ export function ErpLedgerReportsPanel({
           <tbody>
             {!data?.rows?.length && !busy ? (
               <tr>
-                <td colSpan={6} className="px-3 py-10 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
+                <td colSpan={9} className="px-3 py-10 text-center text-[var(--color-jewelry-black,#1a1814)]/45">
                   Run the report to see customers with outstanding balances.
                 </td>
               </tr>
             ) : (
               data?.rows.map((row) => {
                 const open = expandedId === row.customer_id
+                const showGoldCol =
+                  metalLedgerOn &&
+                  (data?.rows?.some((r) => r.has_gold_metal || Math.abs(r.gold_metal_balance_gm || 0) >= 0.0005) ??
+                    false)
+                const showSilverCol =
+                  metalLedgerOn &&
+                  (data?.rows?.some((r) => r.has_silver_metal || Math.abs(r.silver_metal_balance_gm || 0) >= 0.0005) ??
+                    false)
+                const showMetalCol =
+                  metalLedgerOn &&
+                  (data?.rows?.some((r) => Math.abs(r.metal_balance_gm || 0) >= 0.0005) ?? false)
                 return (
                   <Fragment key={row.customer_id}>
                     <tr
@@ -739,6 +766,23 @@ export function ErpLedgerReportsPanel({
                       <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
                         {formatErpInr(row.balance_due_inr)}
                       </td>
+                      {showGoldCol ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">
+                          {row.has_gold_metal ? formatMetalGm(row.gold_metal_balance_gm) : '—'}
+                        </td>
+                      ) : null}
+                      {showSilverCol ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">
+                          {row.has_silver_metal ? formatMetalGm(row.silver_metal_balance_gm) : '—'}
+                        </td>
+                      ) : null}
+                      {showMetalCol ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums hidden md:table-cell">
+                          {Math.abs(row.metal_balance_gm || 0) >= 0.0005
+                            ? formatMetalGm(row.metal_balance_gm)
+                            : '—'}
+                        </td>
+                      ) : null}
                       <td className="px-3 py-2.5 hidden max-w-[140px] truncate sm:table-cell">
                         {(row.bill_numbers || []).slice(0, 3).join(', ') || '—'}
                       </td>
@@ -754,7 +798,7 @@ export function ErpLedgerReportsPanel({
                     </tr>
                     {open ? (
                       <tr key={`${row.customer_id}-detail`} className="bg-[var(--color-slate-900,#f7f4ef)]/40">
-                        <td colSpan={6} className="px-3 py-3">
+                        <td colSpan={9} className="px-3 py-3">
                           {detailBusy ? (
                             <p className="flex items-center gap-2 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
                               <Loader2 className="size-4 animate-spin" /> Loading transactions…

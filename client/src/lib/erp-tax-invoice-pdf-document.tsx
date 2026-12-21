@@ -16,6 +16,7 @@ import {
   JOB_WORK_CGST_PCT,
   JOB_WORK_SGST_PCT,
   metalBillJobWorkFromSession,
+  metalBillPhysicalWeightGm,
 } from '@/lib/erp-metal-bill'
 import type { ErpRateSlab } from '@/lib/erp-billing-pricing'
 
@@ -405,7 +406,10 @@ function InvoiceCopyPage({
                 taxable: metalMc,
                 name: jobWork.name,
                 hsn: jobWork.hsn,
-                netGm: Math.round(lines.reduce((s, l) => s + exactLineWeightGm(l, metalSlab), 0) * 1000) / 1000,
+                netGm:
+                  Math.round(
+                    lines.reduce((s, l) => s + metalBillPhysicalWeightGm(l, metalSlab), 0) * 1000,
+                  ) / 1000,
               },
             ]
           : lines.map((line, i) => ({

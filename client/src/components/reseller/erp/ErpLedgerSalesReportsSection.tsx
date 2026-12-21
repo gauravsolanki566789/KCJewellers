@@ -50,7 +50,7 @@ function SalesBillsTable({
   showGstColumns: boolean
   gstTotals?: GstSalesRegisterGstTotals
 }) {
-  const colSpan = showGstColumns ? 11 : 6
+  const colSpan = showGstColumns ? 12 : 7
   return (
     <div className="overflow-x-auto rounded-xl bg-white">
       <table
@@ -63,6 +63,7 @@ function SalesBillsTable({
             <th className={cellBorder}>Customer</th>
             <th className={cellBorder}>Staff</th>
             <th className={`${cellBorder} text-right`}>Items</th>
+            <th className={cellBorder}>Metal</th>
             {showGstColumns ? (
               <>
                 <th className={`${cellBorder} text-right`}>Taxable</th>
@@ -97,6 +98,9 @@ function SalesBillsTable({
                     '—'}
                 </td>
                 <td className={`${cellBorder} text-right tabular-nums`}>{b.item_count}</td>
+                <td className={`${cellBorder} break-words`}>
+                  {(b as { metal_type?: string }).metal_type || '—'}
+                </td>
                 {showGstColumns ? (
                   <>
                     <td className={`${cellBorder} text-right tabular-nums`}>
@@ -116,7 +120,7 @@ function SalesBillsTable({
           )}
           {showGstColumns && bills.length > 0 && gstTotals ? (
             <tr className="bg-[var(--color-slate-900,#f7f4ef)] font-bold text-[var(--color-jewelry-black,#1a1814)]">
-              <td className={cellBorder} colSpan={5}>
+              <td className={cellBorder} colSpan={6}>
                 Totals
               </td>
               <td className={`${cellBorder} text-right tabular-nums`}>{formatErpInr(gstTotals.taxable_inr)}</td>

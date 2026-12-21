@@ -17,6 +17,9 @@ export type GstSalesRegisterBillRow = {
   sgst_inr?: number
   igst_inr?: number
   gst_total_inr?: number
+  metal_type?: string
+  gold_weight_gm?: number
+  silver_weight_gm?: number
   staff_name?: string | null
   created_by_name?: string | null
 }
@@ -96,6 +99,7 @@ const styles = StyleSheet.create({
   cDate: { width: 50, flexShrink: 0 },
   cCust: { flex: 1, minWidth: 72 },
   cItems: { width: 30, flexShrink: 0 },
+  cMetal: { width: 36, flexShrink: 0 },
   cTax: { width: 52, flexShrink: 0 },
   cGst: { width: 46, flexShrink: 0 },
   cNet: { width: 54, flexShrink: 0 },
@@ -204,6 +208,7 @@ function GstSalesRegisterDocument({ report }: { report: GstSalesRegisterPdfRepor
             <Text style={[styles.th, styles.cDate]}>Date</Text>
             <Text style={[styles.th, styles.cCust]}>Customer</Text>
             <Text style={[styles.th, styles.cItems, styles.tdRight]}>Items</Text>
+            <Text style={[styles.th, styles.cMetal]}>Metal</Text>
             {showGst ? (
               <>
                 <Text style={[styles.th, styles.cTax, styles.tdRight]}>Taxable</Text>
@@ -230,6 +235,7 @@ function GstSalesRegisterDocument({ report }: { report: GstSalesRegisterPdfRepor
               <Text style={[styles.td, styles.cDate]}>{formatErpDateDdMmYyyy(b.bill_date)}</Text>
               <Text style={[styles.td, styles.cCust]}>{sanitizePdfText(b.customer_name || '—')}</Text>
               <Text style={[styles.td, styles.cItems, styles.tdRight]}>{String(b.item_count)}</Text>
+              <Text style={[styles.td, styles.cMetal]}>{sanitizePdfText(b.metal_type || '—')}</Text>
               {showGst ? (
                 <>
                   <Text style={[styles.td, styles.cTax, styles.tdRight, styles.cellNum]}>{fmtInr(b.taxable_inr)}</Text>

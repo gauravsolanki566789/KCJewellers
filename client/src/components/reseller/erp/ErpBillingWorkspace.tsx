@@ -2298,7 +2298,7 @@ export function ErpBillingWorkspace() {
         return recalcLine(next)
       }),
     )
-  }, [customerSlabs, customerId, rateSlab, metalLedgerOn, designDefaultsMap, recalcLine])
+  }, [customerSlabs, customerId, rateSlab, metalLedgerOn, designDefaultsMap, recalcLine, designLookupKeys])
 
   const remergeLinePricing = useCallback(
     (line: ErpBillLine): ErpBillLine => {

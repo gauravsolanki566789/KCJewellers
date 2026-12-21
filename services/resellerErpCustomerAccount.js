@@ -1041,6 +1041,9 @@ function ledgerEntryCashflows(entryType, amountInr) {
     else if (entryType === 'adjustment') {
         if (amt >= 0) received = amt;
         else paid = Math.abs(amt);
+    } else if (entryType === 'opening' || entryType === 'opening_balance') {
+        if (amt >= 0) received = amt;
+        else paid = Math.abs(amt);
     }
     return { received_inr: received, paid_out_inr: paid };
 }
@@ -1637,7 +1640,6 @@ async function buildCustomerBalancesReport(query, resellerUserId, opts = {}) {
     const on = parseDateOrNull(opts.on);
     const includeShadow = !!opts.includeShadow;
     const nonZeroOnly = opts.nonZeroOnly !== false;
-    const bounds = dateBounds(opts);
 
     await relinkAllOrphanedCustomerRecords(query, resellerUserId);
 
@@ -1649,119 +1651,44 @@ async function buildCustomerBalancesReport(query, resellerUserId, opts = {}) {
          ORDER BY name ASC`,
         [resellerUserId],
     );
-    const byId = new Map();
-    const byCompact = new Map();
-    for (const c of customers) {
-        byId.set(c.id, emptyBalanceBucket());
-        const compact = compactCustomerName(c.name);
-        if (compact && !byCompact.has(compact)) byCompact.set(compact, c.id);
-    }
-
-    const billParams = [resellerUserId];
-    let billSql = `SELECT customer_id, customer_name, bill_number, bill_type, total_inr, session_json, lines_json
-                   FROM reseller_erp_bills
-                   WHERE reseller_user_id = $1
-                     AND bill_type IN ('sale', 'credit', 'debit', 'sales_return')
-                     AND LOWER(status) IN ('completed', 'paid', 'final', 'issued')`;
-    if (!includeShadow) {
-        billSql += ` AND COALESCE(session_json->>'ledgerScope', 'official') <> 'lane'`;
-    }
-    billSql = applyDateParams(billSql, billParams, 'bill_date', bounds.from, bounds.to);
-    const bills = await query(billSql, billParams);
-    for (const b of bills) {
-        const cid = resolveCustomerIdFromMaps(b, byId, byCompact);
-        if (!cid) continue;
-        const bucket = byId.get(cid);
-        const kind = String(b.bill_type || 'sale').toLowerCase();
-        const session = parseJsonObject(b.session_json);
-        const metalBill = isOfficialMetalBillSession(session);
-        const mb = metalBill ? officialMetalBillLedger(session, b.lines_json, b.total_inr) : null;
-        const amt = mb ? mb.amountInr : Number(b.total_inr) || 0;
-        const isCredit = kind === 'credit' || kind === 'sales_return';
-        if (isCredit) bucket.credit += amt;
-        else {
-            bucket.debit += amt;
-            if (kind === 'sale' || kind === 'debit') bucket.billed += amt;
-        }
-        if (mb && mb.weightGm > 0) {
-            bucket.metal += isCredit ? -mb.weightGm : mb.weightGm;
-        }
-        bucket.tx += 1;
-        if (kind === 'sale' && b.bill_number) bucket.bills.push(String(b.bill_number).trim());
-    }
-
-    if (includeShadow) {
-        const shParams = [resellerUserId];
-        let shSql = `SELECT id, customer_id, customer_name, bill_number, total_inr, session_json, lines_json, lane
-                     FROM reseller_erp_shadow_bills
-                     WHERE reseller_user_id = $1`;
-        shSql = applyDateParams(shSql, shParams, 'bill_date', bounds.from, bounds.to);
-        let shadowBills = [];
-        try {
-            shadowBills = await query(shSql, shParams);
-        } catch {
-            shadowBills = [];
-        }
-        for (const s of shadowBills) {
-            const cid = resolveCustomerIdFromMaps(s, byId, byCompact);
-            if (!cid) continue;
-            const bucket = byId.get(cid);
-            const tmp = [];
-            pushShadowSaleRows(tmp, s);
-            const row = tmp[0];
-            if (!row) continue;
-            bucket.debit += Number(row.debit) || 0;
-            bucket.billed += Number(row.debit) || 0;
-            bucket.metal += Number(row.debit_metal_gm) || 0;
-            bucket.tx += 1;
-            if (row.ref) bucket.bills.push(String(row.ref).trim());
-        }
-    }
-
-    const payParams = [resellerUserId];
-    let paySql = `SELECT customer_id, counterparty_name, entry_type, amount_inr, metal_gm, weight_kg, metal_cleared_gm, narration, bill_id
-                  FROM reseller_erp_ledger_entries
-                  WHERE reseller_user_id = $1 AND is_suspense = false`;
-    if (includeShadow) {
-        paySql += ` AND (
-            ledger_scope = 'lane'
-            OR entry_type = 'purchase'
-            OR (ledger_scope = 'official' AND LOWER(COALESCE(payment_mode, '')) = 'cash')
-            OR ledger_scope = 'official'
-        )`;
-    } else {
-        paySql += ` AND ledger_scope = 'official'`;
-    }
-    paySql = applyDateParams(paySql, payParams, 'entry_date', bounds.from, bounds.to);
-    const payments = await query(paySql, payParams);
-    const payKinds = new Set(['payment_in', 'bill_advance', 'suspense_in']);
-    for (const p of payments) {
-        const cid = resolveCustomerIdFromMaps(
-            { customer_id: p.customer_id, customer_name: p.counterparty_name },
-            byId,
-            byCompact,
-        );
-        if (!cid) continue;
-        const bucket = byId.get(cid);
-        const flows = ledgerEntryCashflows(p.entry_type, p.amount_inr);
-        bucket.credit += flows.received_inr;
-        bucket.debit += flows.paid_out_inr;
-        if (payKinds.has(p.entry_type)) bucket.paid += flows.received_inr;
-        const metalDc = metalDebitCreditFromLedgerEntry(
-            p.entry_type,
-            metalGmForRunningBalance(p),
-            p.narration,
-        );
-        bucket.metal += (Number(metalDc.debit_metal_gm) || 0) - (Number(metalDc.credit_metal_gm) || 0);
-        bucket.tx += 1;
-    }
 
     const rows = [];
     for (const c of customers) {
-        const bucket = byId.get(c.id) || emptyBalanceBucket();
-        const balanceDue = Math.round((bucket.debit - bucket.credit) * 100) / 100;
-        const metalBal = roundMetalGm(bucket.metal);
-        if (nonZeroOnly && Math.abs(balanceDue) < 0.005 && Math.abs(metalBal) < 0.0005) continue;
+        let account;
+        try {
+            account = await buildCustomerAccount(query, resellerUserId, {
+                customerId: c.id,
+                from,
+                to,
+                on,
+                includeShadow,
+            });
+        } catch {
+            continue;
+        }
+        const s = account.summary || {};
+        const balanceDue = Math.round((Number(s.balance_due_inr) || 0) * 100) / 100;
+        const metalBal = roundMetalGm(s.metal_balance_gm);
+        const goldBal = roundMetalGm(s.gold_metal_balance_gm);
+        const silverBal = roundMetalGm(s.silver_metal_balance_gm);
+        const hasGold = !!s.has_gold_metal && Math.abs(goldBal) >= 0.0005;
+        const hasSilver = !!s.has_silver_metal && Math.abs(silverBal) >= 0.0005;
+        if (
+            nonZeroOnly &&
+            Math.abs(balanceDue) < 0.005 &&
+            Math.abs(metalBal) < 0.0005 &&
+            !hasGold &&
+            !hasSilver
+        ) {
+            continue;
+        }
+        const billNumbers = [
+            ...new Set(
+                (account.transactions || [])
+                    .filter((t) => t.kind === 'sale' && t.ref)
+                    .map((t) => String(t.ref).trim()),
+            ),
+        ];
         rows.push({
             customer_id: c.id,
             name: c.name,
@@ -1770,16 +1697,24 @@ async function buildCustomerBalancesReport(query, resellerUserId, opts = {}) {
             gstin: c.gstin || '',
             pan: c.pan || '',
             address: c.address || '',
-            total_billed_inr: Math.round(bucket.billed * 100) / 100,
-            total_paid_inr: Math.round(bucket.paid * 100) / 100,
+            total_billed_inr: Math.round((Number(s.total_billed_inr) || 0) * 100) / 100,
+            total_paid_inr: Math.round((Number(s.total_paid_inr) || 0) * 100) / 100,
             balance_due_inr: balanceDue,
             metal_balance_gm: metalBal,
-            bill_numbers: [...new Set(bucket.bills.filter(Boolean))],
-            transaction_count: bucket.tx,
+            gold_metal_balance_gm: goldBal,
+            silver_metal_balance_gm: silverBal,
+            has_gold_metal: hasGold,
+            has_silver_metal: hasSilver,
+            bill_numbers: billNumbers,
+            transaction_count: Number(s.transaction_count) || 0,
         });
     }
 
-    rows.sort((a, b) => Math.abs(b.balance_due_inr) - Math.abs(a.balance_due_inr));
+    rows.sort(
+        (a, b) =>
+            Math.max(Math.abs(b.balance_due_inr), Math.abs(b.metal_balance_gm)) -
+            Math.max(Math.abs(a.balance_due_inr), Math.abs(a.metal_balance_gm)),
+    );
 
     return {
         report: 'customer_balances',
@@ -1811,6 +1746,8 @@ function customerBalancesReportToCsv(report) {
     if (report.to) push(['To', report.to]);
     if (report.on) push(['On', report.on]);
     lines.push('');
+    const anyGold = (report.rows || []).some((r) => r.has_gold_metal);
+    const anySilver = (report.rows || []).some((r) => r.has_silver_metal);
     push([
         'Customer',
         'Mobile',
@@ -1820,6 +1757,8 @@ function customerBalancesReportToCsv(report) {
         'Total paid ₹',
         'Balance due ₹',
         'Metal balance (g)',
+        ...(anyGold ? ['Gold balance (g)'] : []),
+        ...(anySilver ? ['Silver balance (g)'] : []),
         'Sales bills',
         'Transactions',
     ]);
@@ -1833,6 +1772,12 @@ function customerBalancesReportToCsv(report) {
             Number(r.total_paid_inr || 0).toFixed(2),
             Number(r.balance_due_inr || 0).toFixed(2),
             Number(r.metal_balance_gm || 0).toFixed(3),
+            ...(anyGold
+                ? [r.has_gold_metal ? Number(r.gold_metal_balance_gm || 0).toFixed(3) : '']
+                : []),
+            ...(anySilver
+                ? [r.has_silver_metal ? Number(r.silver_metal_balance_gm || 0).toFixed(3) : '']
+                : []),
             (r.bill_numbers || []).join('; '),
             String(r.transaction_count || 0),
         ]);

@@ -8,6 +8,11 @@ export type CustomerBalancesPdfRow = {
   mobile: string
   gstin: string
   balance_due_inr: number
+  metal_balance_gm?: number
+  gold_metal_balance_gm?: number
+  silver_metal_balance_gm?: number
+  has_gold_metal?: boolean
+  has_silver_metal?: boolean
   bill_numbers: string[]
 }
 
@@ -43,12 +48,16 @@ const styles = StyleSheet.create({
   cName: { width: '28%' },
   cMobile: { width: '14%' },
   cGst: { width: '16%' },
-  cBal: { width: '14%', textAlign: 'right' },
-  cBills: { width: '28%', fontSize: 8 },
+  cBal: { width: '12%', textAlign: 'right' },
+  cMetal: { width: '10%', textAlign: 'right', fontSize: 8 },
+  cBills: { width: '22%', fontSize: 8 },
 })
 
 function CustomerBalancesDocument({ report }: { report: CustomerBalancesPdfReport }) {
   const shop = report.shopName?.trim() || 'Customer balances'
+  const showGold = report.rows.some((r) => r.has_gold_metal)
+  const showSilver = report.rows.some((r) => r.has_silver_metal)
+  const showMetal = report.rows.some((r) => Math.abs(r.metal_balance_gm || 0) >= 0.0005)
   return (
     <Document>
       <Page size="A4" style={styles.page}>
@@ -74,6 +83,9 @@ function CustomerBalancesDocument({ report }: { report: CustomerBalancesPdfRepor
           <Text style={styles.cMobile}>Mobile</Text>
           <Text style={styles.cGst}>GSTIN</Text>
           <Text style={styles.cBal}>Balance due</Text>
+          {showGold ? <Text style={styles.cMetal}>Gold (g)</Text> : null}
+          {showSilver ? <Text style={styles.cMetal}>Silver (g)</Text> : null}
+          {showMetal ? <Text style={styles.cMetal}>Metal (g)</Text> : null}
           <Text style={styles.cBills}>Bills</Text>
         </View>
         {report.rows.map((r, i) => (
@@ -82,6 +94,23 @@ function CustomerBalancesDocument({ report }: { report: CustomerBalancesPdfRepor
             <Text style={styles.cMobile}>{r.mobile || '—'}</Text>
             <Text style={styles.cGst}>{r.gstin || '—'}</Text>
             <Text style={styles.cBal}>{formatPdfInr(r.balance_due_inr)}</Text>
+            {showGold ? (
+              <Text style={styles.cMetal}>
+                {r.has_gold_metal ? Number(r.gold_metal_balance_gm || 0).toFixed(3) : '—'}
+              </Text>
+            ) : null}
+            {showSilver ? (
+              <Text style={styles.cMetal}>
+                {r.has_silver_metal ? Number(r.silver_metal_balance_gm || 0).toFixed(3) : '—'}
+              </Text>
+            ) : null}
+            {showMetal ? (
+              <Text style={styles.cMetal}>
+                {Math.abs(r.metal_balance_gm || 0) >= 0.0005
+                  ? Number(r.metal_balance_gm || 0).toFixed(3)
+                  : '—'}
+              </Text>
+            ) : null}
             <Text style={styles.cBills}>{(r.bill_numbers || []).join(', ') || '—'}</Text>
           </View>
         ))}

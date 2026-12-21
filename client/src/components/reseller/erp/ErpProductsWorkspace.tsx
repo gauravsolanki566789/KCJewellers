@@ -450,7 +450,6 @@ export function ErpProductsWorkspace() {
       await uploadRowsToServer(rows, file.name, appendToBatchId)
     } catch (e) {
       setMsgTone('err')
-      setMsg(erpErr(e))
       appAlert(erpErr(e), 'error')
       const targetBatchId = appendToBatchId || activeBatchId
       if (targetBatchId) {
@@ -517,7 +516,6 @@ export function ErpProductsWorkspace() {
       appAlert(`Stock uploaded for this PV.${skipNote}`, 'success')
     } catch (e) {
       setMsgTone('err')
-      setMsg(erpErr(e))
       appAlert(erpErr(e), 'error')
     } finally {
       setPreviewBusy(false)

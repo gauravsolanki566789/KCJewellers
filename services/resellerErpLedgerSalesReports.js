@@ -198,6 +198,31 @@ function isGoldLine(line) {
     return String(line?.metal_type || line?.metalType || '').toLowerCase().includes('gold');
 }
 
+function isSilverLine(line) {
+    const m = String(line?.metal_type || line?.metalType || '').toLowerCase();
+    return m.includes('silver');
+}
+
+function billMetalLabelFromLines(lines) {
+    let goldGm = 0;
+    let silverGm = 0;
+    for (const line of lines || []) {
+        const wt = linePhysicalNetWeightGm(line);
+        if (wt <= 0) continue;
+        if (isGoldLine(line)) goldGm += wt;
+        else if (isSilverLine(line)) silverGm += wt;
+        else silverGm += wt;
+    }
+    const labels = [];
+    if (goldGm > 0.0005) labels.push('Gold');
+    if (silverGm > 0.0005) labels.push('Silver');
+    return {
+        metal_type: labels.length ? labels.join(' / ') : '',
+        gold_weight_gm: Math.round(goldGm * 1000) / 1000,
+        silver_weight_gm: Math.round(silverGm * 1000) / 1000,
+    };
+}
+
 function lineValueInr(line) {
     const direct = Number(line?.lineTotalInr ?? line?.line_total_inr);
     if (Number.isFinite(direct) && direct > 0) return direct;
@@ -277,6 +302,7 @@ async function buildGstSalesRegisterReport(query, userId, opts = {}) {
     const mapped = rows.map(mapOfficialBillRow);
     const bills = mapped.map((b) => {
         const gst = computeGstBreakdownForBill(b, sellerGstin);
+        const metal = billMetalLabelFromLines(b.lines);
         return {
             bill_number: b.bill_number,
             bill_date: b.bill_date,
@@ -290,6 +316,9 @@ async function buildGstSalesRegisterReport(query, userId, opts = {}) {
             sgst_inr: gst.sgst_inr,
             igst_inr: gst.igst_inr,
             gst_total_inr: gst.gst_total_inr,
+            metal_type: metal.metal_type,
+            gold_weight_gm: metal.gold_weight_gm,
+            silver_weight_gm: metal.silver_weight_gm,
         };
     });
     const gst_totals = bills.reduce(
@@ -384,6 +413,9 @@ function gstSalesRegisterToCsv(report) {
         'Date',
         'Customer',
         'Items',
+        'Metal',
+        'Gold weight (g)',
+        'Silver weight (g)',
         'Taxable value',
         'CGST',
         'SGST',
@@ -398,6 +430,9 @@ function gstSalesRegisterToCsv(report) {
             b.bill_date,
             `"${String(b.customer_name || '').replace(/"/g, '""')}"`,
             b.item_count,
+            `"${String(b.metal_type || '').replace(/"/g, '""')}"`,
+            Number(b.gold_weight_gm || 0).toFixed(3),
+            Number(b.silver_weight_gm || 0).toFixed(3),
             Number(b.taxable_inr || 0).toFixed(2),
             Number(b.cgst_inr || 0).toFixed(2),
             Number(b.sgst_inr || 0).toFixed(2),
@@ -411,6 +446,9 @@ function gstSalesRegisterToCsv(report) {
     lines.push(
         [
             'TOTAL',
+            '',
+            '',
+            '',
             '',
             '',
             '',

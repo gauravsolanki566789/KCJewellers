@@ -2515,14 +2515,20 @@ function registerStockPieceRoutes(app, deps) {
                         continue;
                     }
                 }
-                const pieceWt = roundStockGm(Number(p.avg_weight) || 0);
-                if (!pieceWt || pieceWt <= 0) {
+                const pvStrict = allowedSkus.size > 0 || skuWeightLimits.size > 0;
+                let pieceWt = roundStockGm(Number(p.avg_weight) || 0);
+                if (pvStrict && (!pieceWt || pieceWt <= 0)) {
                     rejectedRows.push({
                         sku: p.sku,
                         weight_gm: p.avg_weight,
                         reason: 'Invalid or missing weight',
                     });
                     continue;
+                }
+                if (!pieceWt || pieceWt <= 0) {
+                    p.avg_weight = null;
+                    p.gross_weight = null;
+                    pieceWt = 0;
                 }
                 const piecePurityBeforePv = parsePiecePurityPct(p);
                 const purityReject = validatePieceAgainstPvPurity(pvDesign, skuKey, piecePurityBeforePv);
