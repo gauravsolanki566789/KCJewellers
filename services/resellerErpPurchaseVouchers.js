@@ -739,7 +739,7 @@ function registerResellerErpPurchaseVoucherRoutes(app, deps) {
                 trimStr(req.body.pv_number, 32).toUpperCase() ||
                 (await nextPvNumber(query, req.user.id));
             const entryDate = await coercePvEntryDate(req, query, req.body.entry_date);
-            const vendorName = trimStr(req.body.vendor_name, 255);
+            let vendorName = trimStr(req.body.vendor_name, 255);
             const vendorBillRef = trimStr(req.body.vendor_bill_ref, 120);
             const receiptNo = trimStr(req.body.receipt_no, 120);
             const metalType = trimStr(req.body.metal_type, 32);
