@@ -1,4 +1,5 @@
 import type { ErpBillLine } from '@/components/reseller/erp/erp-ui'
+import { collapseSlabStyleCode } from '@/lib/customer-slabs-excel-import'
 import { normalizeMcTypeInput } from '@/lib/erp-mc-type-field'
 
 export type CustomerSlabRow = {
