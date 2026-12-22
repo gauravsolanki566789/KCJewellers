@@ -3,6 +3,7 @@
  */
 
 const { normalizeCustomerCapsField, normalizeCustomerAddressCaps } = require('./erpCustomerCaps');
+const { loadSlabSettings, resolveCustomerRateSlab } = require('./resellerErpSlabSettings');
 
 function trimStr(v, max = 255) {
     const s = v == null ? '' : String(v).trim();
@@ -141,6 +142,7 @@ async function resolveOrCreateErpCustomer(query, resellerUserId, body) {
     }
 
     const billingAddress = normalizeCustomerAddressCaps(resolveAddressFromBody(body));
+    const slabSettings = await loadSlabSettings(query, resellerUserId);
     const rows = await query(
         `INSERT INTO reseller_erp_customers (
             reseller_user_id, name, mobile, email, gstin, pan, address, state,
@@ -160,7 +162,7 @@ async function resolveOrCreateErpCustomer(query, resellerUserId, body) {
             parseDateOrNull(body.birthdate),
             parseDateOrNull(body.anniversary_date),
             trimStr(body.notes, 2000),
-            normalizeCustomerRateSlab(body.rate_slab || body.slab),
+            resolveCustomerRateSlab(body.rate_slab || body.slab, slabSettings),
             false,
             null,
         ],

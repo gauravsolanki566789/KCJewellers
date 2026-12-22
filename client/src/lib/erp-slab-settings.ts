@@ -61,6 +61,47 @@ export function billingSlabOptions(settings?: ErpSlabSettings | null): { value: 
   }))
 }
 
+function normalizeSlabToken(raw?: string | null): ErpRateSlab | null {
+  const s = String(raw || '').trim().toUpperCase().replace(/^SLAB\s*/, '')
+  if (s === 'Q' || s === 'RQUOTE' || s === 'RQ') return 'Q'
+  if (s === 'R1') return 'R1'
+  if (s === 'W' || s === 'WHOLESALE') return 'W'
+  if (s === 'F') return 'F'
+  if (s === 'R') return 'R'
+  return null
+}
+
+/** CRM / Excel slab cell → internal key (honours shop rename e.g. SPOT → R1). */
+export function resolveCustomerSlabFromInput(
+  raw: string | null | undefined,
+  settings?: ErpSlabSettings | null,
+): ErpRateSlab {
+  const enabled = settings?.enabled_keys?.length ? settings.enabled_keys : ERP_SLAB_KEYS
+  const key = normalizeSlabToken(raw)
+  if (key && enabled.includes(key)) return key
+  if (key && !enabled.includes(key)) return enabled[0] ?? 'R'
+  const token = String(raw || '').trim()
+  if (!token) return enabled[0] ?? 'R'
+  const upper = token.toUpperCase()
+  const labels = settings?.labels ?? DEFAULT_ERP_SLAB_LABELS
+  for (const k of enabled) {
+    const lab = String(labels[k] || DEFAULT_ERP_SLAB_LABELS[k])
+      .trim()
+      .toUpperCase()
+    if (lab && lab === upper) return k
+  }
+  return enabled[0] ?? 'R'
+}
+
+export function customerSlabExcelLabel(code: string | null | undefined, settings?: ErpSlabSettings | null): string {
+  const key = normalizeSlabToken(code) ?? (enabledFirst(settings)[0] || 'R')
+  return slabLabel(key, settings?.labels)
+}
+
+function enabledFirst(settings?: ErpSlabSettings | null): ErpRateSlab[] {
+  return settings?.enabled_keys?.length ? settings.enabled_keys : [...ERP_SLAB_KEYS]
+}
+
 const MC_FIELD_TO_SLAB: Record<string, ErpRateSlab> = {
   mc_rate_slab_r: 'R',
   mc_rate_slab_r1: 'R1',

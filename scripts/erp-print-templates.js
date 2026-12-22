@@ -2729,11 +2729,11 @@ function roughVAddnPercent(line, rateSlab, printFormats) {
 function erpGoldBillableWeightGmJs(netWt, purityPct, wastagePct) {
     const net = Number(netWt) || 0;
     if (net <= 0) return 0;
-    const p = Math.max(0, Number(purityPct) || 0) / 100;
-    const w = Math.max(0, Number(wastagePct) || 0) / 100;
-    const fine = net * p;
-    if (fine <= 0) return 0;
-    const billable = fine * (1 + w);
+    const p = Math.max(0, Number(purityPct) || 0);
+    const w = Math.max(0, Number(wastagePct) || 0);
+    const combinedPct = p + w;
+    if (combinedPct <= 0) return Math.floor(net * 1000 + 1e-9) / 1000;
+    const billable = net * (combinedPct / 100);
     return Math.floor(billable * 1000 + 1e-9) / 1000;
 }
 

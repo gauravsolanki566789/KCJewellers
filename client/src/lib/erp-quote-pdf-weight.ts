@@ -7,21 +7,15 @@ import {
   isShippingChargeLine,
   shouldUseWeightSilverNotMrp,
 } from '@/lib/erp-billing-pricing'
+import { erpGoldBillableWeightGm } from '@/lib/pricing'
 
-/** Gold footer/PDF wt: fine (net×purity%) + wastage%; 4 dp for display totals. */
+/** Gold footer/PDF wt: net × (purity% + wastage%); 4 dp for display totals. */
 export function erpGoldFooterDisplayWeightGm(
   netWt: number,
   purityPct: number,
   wastagePct: number,
 ): number {
-  const net = Number(netWt) || 0
-  if (net <= 0) return 0
-  const p = Math.max(0, Number(purityPct) || 0) / 100
-  const w = Math.max(0, Number(wastagePct) || 0) / 100
-  const fine = net * p
-  if (fine <= 0 && w <= 0) return net
-  const billable = fine > 0 ? fine * (1 + w) : net
-  return Math.round(billable * 10000) / 10000
+  return Math.round(erpGoldBillableWeightGm(netWt, purityPct, wastagePct) * 10000) / 10000
 }
 
 /** Per-line total weight for billing footer & estimate PDF (gold uses purity + wastage). */

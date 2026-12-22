@@ -40,6 +40,23 @@ function mapSettings(row) {
     };
 }
 
+/** Map CRM / Excel slab cell (R1, SPOT, ADV, …) to internal slab key for this shop. */
+function resolveCustomerRateSlab(raw, settings) {
+    const mapped = settings && typeof settings === 'object' ? mapSettings(settings) : mapSettings({});
+    const key = normalizeKey(raw);
+    if (key) return key;
+    const token = String(raw || '').trim();
+    if (!token) return mapped.enabled_keys[0] || 'R';
+    const upper = token.toUpperCase();
+    for (const k of mapped.enabled_keys) {
+        const lab = String(mapped.labels[k] || DEFAULT_LABELS[k])
+            .trim()
+            .toUpperCase();
+        if (lab && lab === upper) return k;
+    }
+    return mapped.enabled_keys[0] || 'R';
+}
+
 function numOrNull(v) {
     if (v == null || v === '') return null;
     const n = Number(v);
@@ -833,6 +850,7 @@ module.exports = {
     SLAB_KEYS,
     DEFAULT_LABELS,
     loadSlabSettings,
+    resolveCustomerRateSlab,
     importCustomerSlabsFromRows,
     registerResellerErpSlabSettingsRoutes,
 };

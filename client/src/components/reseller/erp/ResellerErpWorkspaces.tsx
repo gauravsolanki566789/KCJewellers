@@ -26,6 +26,8 @@ import { customerWhatsAppHref } from '@/lib/catalog-inquiry-shared'
 import { ErpDateInput } from '@/components/reseller/erp/ErpDateInput'
 import { ErpWhatsAppCloudPanel } from '@/components/reseller/erp/ErpWhatsAppCloudPanel'
 import { useErpOperator } from '@/context/ErpOperatorContext'
+import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
+import { billingSlabOptions, customerSlabExcelLabel } from '@/lib/erp-slab-settings'
 import {
   erpBtnGhost,
   erpBtnPrimary,
@@ -149,6 +151,8 @@ export function CustomersWorkspace() {
   const [directoryCustomers, setDirectoryCustomers] = useState<ErpCustomer[]>([])
   const [directoryBusy, setDirectoryBusy] = useState(false)
   const [directorySelected, setDirectorySelected] = useState<Set<number>>(new Set())
+  const { settings: shopSlabSettings } = useErpSlabSettings()
+  const slabSelectOptions = useMemo(() => billingSlabOptions(shopSlabSettings), [shopSlabSettings])
 
   /** Persist search only — restoring draft form caused stale one-line addresses to overwrite edits. */
   const sessionRestore = useErpModuleSession('customers', () => ({ q }), [q])
@@ -216,6 +220,15 @@ export function CustomersWorkspace() {
   useEffect(() => {
     void load().catch(() => setUpcomingEvents([]))
   }, [load])
+
+  useEffect(() => {
+    if (!slabSelectOptions.length) return
+    const allowed = new Set(slabSelectOptions.map((o) => o.value))
+    setForm((f) => {
+      if (allowed.has(f.rate_slab)) return f
+      return { ...f, rate_slab: slabSelectOptions[0].value }
+    })
+  }, [slabSelectOptions])
 
   const loadDirectory = useCallback(async () => {
     if (!canDeleteRecords) {
@@ -389,7 +402,7 @@ export function CustomersWorkspace() {
         Birthday: c.birthdate ? formatErpDateDdMmYyyy(String(c.birthdate)) : '',
         Anniversary: c.anniversary_date ? formatErpDateDdMmYyyy(String(c.anniversary_date)) : '',
         Notes: c.notes ?? '',
-        Slab: normalizeErpCustomerSlab(String(c.rate_slab ?? '')),
+        Slab: customerSlabExcelLabel(String(c.rate_slab ?? ''), shopSlabSettings),
       }))
       const XLSX = await import('xlsx')
       const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Name: '' }])
@@ -417,7 +430,7 @@ export function CustomersWorkspace() {
         Birthday: '15/01/1990',
         Anniversary: '20/06/2015',
         Notes: 'Optional notes',
-        Slab: 'R',
+        Slab: slabSelectOptions[0]?.label ?? 'R',
       },
       {
         Name: 'Split address columns (e.g. ACCOUNTS export)',
@@ -432,7 +445,7 @@ export function CustomersWorkspace() {
         Birthday: '',
         Anniversary: '',
         Notes: '',
-        Slab: 'R1',
+        Slab: slabSelectOptions[1]?.label ?? slabSelectOptions[0]?.label ?? 'R1',
       },
     ]
     const ws = XLSX.utils.json_to_sheet(sample)
@@ -667,11 +680,11 @@ export function CustomersWorkspace() {
               value={form.rate_slab}
               onChange={(e) => setForm({ ...form, rate_slab: e.target.value as ErpRateSlabCode })}
             >
-              <option value="R">Slab R (Retail)</option>
-              <option value="R1">Slab R1 (Wholesale metal)</option>
-              <option value="W">Slab W (Wholesale)</option>
-              <option value="F">Slab F</option>
-              <option value="Q">Slab RQUOTE (full retail)</option>
+              {slabSelectOptions.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
             </select>
           </label>
           <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">

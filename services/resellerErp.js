@@ -48,7 +48,11 @@ const {
     parseSession: parseCounterSession,
     parseLines: parseCounterLines,
 } = require('./resellerErpCounterReport');
-const { registerResellerErpSlabSettingsRoutes } = require('./resellerErpSlabSettings');
+const {
+    registerResellerErpSlabSettingsRoutes,
+    loadSlabSettings,
+    resolveCustomerRateSlab,
+} = require('./resellerErpSlabSettings');
 const {
     ensureCashBookCustomers,
     isInternalErpCustomerRow,
@@ -1345,6 +1349,7 @@ function registerResellerErpRoutes(app, deps) {
             if (!name) return res.status(400).json({ error: 'Customer name is required' });
             const shipping = parseCustomerShippingFields(req.body);
             const billingAddress = normalizeCustomerAddressCaps(resolveAddressFromBody(req.body));
+            const slabSettings = await loadSlabSettings(query, req.user.id);
             const rows = await query(
                 `INSERT INTO reseller_erp_customers (
                     reseller_user_id, name, mobile, email, gstin, pan, address, state,
@@ -1364,7 +1369,7 @@ function registerResellerErpRoutes(app, deps) {
                     parseDateOrNull(req.body.birthdate),
                     parseDateOrNull(req.body.anniversary_date),
                     trimStr(req.body.notes, 2000),
-                    normalizeCustomerRateSlab(req.body.rate_slab || req.body.slab),
+                    resolveCustomerRateSlab(req.body.rate_slab || req.body.slab, slabSettings),
                     shipping.has_shipping_address,
                     normalizeCustomerAddressCaps(shipping.shipping_address),
                 ],
@@ -1406,6 +1411,7 @@ function registerResellerErpRoutes(app, deps) {
             if (!name) return res.status(400).json({ error: 'Customer name is required' });
             const shipping = parseCustomerShippingFields(req.body);
             const billingAddress = normalizeCustomerAddressCaps(resolveAddressFromBody(req.body));
+            const slabSettings = await loadSlabSettings(query, req.user.id);
             const rows = await query(
                 `UPDATE reseller_erp_customers SET
                     name = $1, mobile = $2, email = $3, gstin = $4, pan = $5, address = $6, state = $7,
@@ -1424,7 +1430,7 @@ function registerResellerErpRoutes(app, deps) {
                     parseDateOrNull(req.body.birthdate),
                     parseDateOrNull(req.body.anniversary_date),
                     trimStr(req.body.notes, 2000),
-                    normalizeCustomerRateSlab(req.body.rate_slab || req.body.slab),
+                    resolveCustomerRateSlab(req.body.rate_slab || req.body.slab, slabSettings),
                     shipping.has_shipping_address,
                     normalizeCustomerAddressCaps(shipping.shipping_address),
                     id,
@@ -1522,6 +1528,7 @@ function registerResellerErpRoutes(app, deps) {
             if (!rawRows.length) return res.status(400).json({ error: 'rows required' });
             if (rawRows.length > 5000) return res.status(400).json({ error: 'Max 5000 rows' });
 
+            const slabSettings = await loadSlabSettings(query, req.user.id);
             let inserted = 0;
             let skipped = 0;
             const insertedIds = [];
@@ -1548,8 +1555,9 @@ function registerResellerErpRoutes(app, deps) {
                         parseDateOrNull(row.birthdate || row.Birthday),
                         parseDateOrNull(row.anniversary_date || row.Anniversary),
                         trimStr(row.notes || row.Notes, 2000),
-                        normalizeCustomerRateSlab(
+                        resolveCustomerRateSlab(
                             row.rate_slab || row.slab || row.Slab || row.SLAB,
+                            slabSettings,
                         ),
                     ],
                 );
