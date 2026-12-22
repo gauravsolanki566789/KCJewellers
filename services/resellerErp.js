@@ -31,6 +31,7 @@ const { normalizeCustomerCapsField, normalizeCustomerAddressCaps } = require('./
 const {
     attachResolvedCustomerToBillBody,
     resolveOrCreateErpCustomer,
+    resolveCustomerForBulkUpsert,
     mapCustomerRow,
 } = require('./erpCustomerResolve');
 const {
@@ -1530,11 +1531,64 @@ function registerResellerErpRoutes(app, deps) {
 
             const slabSettings = await loadSlabSettings(query, req.user.id);
             let inserted = 0;
+            let updated = 0;
             let skipped = 0;
             const insertedIds = [];
             for (const row of rawRows) {
-                const name = trimStr(row.name || row.Name, 255);
+                const name = normalizeCustomerCapsField(trimStr(row.name || row.Name, 255), 255);
                 if (!name) {
+                    skipped++;
+                    continue;
+                }
+                const slab = resolveCustomerRateSlab(
+                    row.rate_slab || row.slab || row.Slab || row.SLAB,
+                    slabSettings,
+                );
+                const payload = {
+                    mobile: trimStr(row.mobile || row.Mobile, 32),
+                    email: trimStr(row.email || row.Email, 255),
+                    gstin: normalizeGstin(row.gstin || row.GSTIN),
+                    pan: normalizePan(row.pan || row.PAN),
+                    address: normalizeCustomerAddressCaps(trimStr(row.address || row.Address, 2000)),
+                    birthdate: parseDateOrNull(row.birthdate || row.Birthday),
+                    anniversary_date: parseDateOrNull(row.anniversary_date || row.Anniversary),
+                    notes: trimStr(row.notes || row.Notes, 2000),
+                    rate_slab: slab,
+                };
+                const resolved = await resolveCustomerForBulkUpsert(query, req.user.id, row);
+                if (resolved.action === 'update' && resolved.existing?.id) {
+                    await query(
+                        `UPDATE reseller_erp_customers SET
+                            name = $1, mobile = COALESCE(NULLIF($2,''), mobile),
+                            email = COALESCE(NULLIF($3,''), email),
+                            gstin = COALESCE(NULLIF($4,''), gstin),
+                            pan = COALESCE(NULLIF($5,''), pan),
+                            address = COALESCE(NULLIF($6,''), address),
+                            birthdate = COALESCE($7, birthdate),
+                            anniversary_date = COALESCE($8, anniversary_date),
+                            notes = COALESCE(NULLIF($9,''), notes),
+                            rate_slab = $10,
+                            updated_at = NOW()
+                         WHERE id = $11 AND reseller_user_id = $12`,
+                        [
+                            name,
+                            payload.mobile,
+                            payload.email,
+                            payload.gstin,
+                            payload.pan,
+                            payload.address,
+                            payload.birthdate,
+                            payload.anniversary_date,
+                            payload.notes,
+                            payload.rate_slab,
+                            resolved.existing.id,
+                            req.user.id,
+                        ],
+                    );
+                    updated++;
+                    continue;
+                }
+                if (resolved.action === 'skip') {
                     skipped++;
                     continue;
                 }
@@ -1547,18 +1601,15 @@ function registerResellerErpRoutes(app, deps) {
                     [
                         req.user.id,
                         name,
-                        trimStr(row.mobile || row.Mobile, 32),
-                        trimStr(row.email || row.Email, 255),
-                        normalizeGstin(row.gstin || row.GSTIN),
-                        normalizePan(row.pan || row.PAN),
-                        trimStr(row.address || row.Address, 2000),
-                        parseDateOrNull(row.birthdate || row.Birthday),
-                        parseDateOrNull(row.anniversary_date || row.Anniversary),
-                        trimStr(row.notes || row.Notes, 2000),
-                        resolveCustomerRateSlab(
-                            row.rate_slab || row.slab || row.Slab || row.SLAB,
-                            slabSettings,
-                        ),
+                        payload.mobile,
+                        payload.email,
+                        payload.gstin,
+                        payload.pan,
+                        payload.address,
+                        payload.birthdate,
+                        payload.anniversary_date,
+                        payload.notes,
+                        payload.rate_slab,
                     ],
                 );
                 if (ins[0]?.id) insertedIds.push(ins[0].id);
@@ -1573,7 +1624,7 @@ function registerResellerErpRoutes(app, deps) {
                     },
                 });
             }
-            res.json({ success: true, inserted, skipped, trackedIds: insertedIds.length });
+            res.json({ success: true, inserted, updated, skipped, trackedIds: insertedIds.length });
         } catch (e) {
             console.error('erp customers bulk:', e);
             res.status(500).json({ error: e.message || 'Bulk upload failed' });

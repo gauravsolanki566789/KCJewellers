@@ -85,6 +85,42 @@ function mapCustomerRow(row) {
     };
 }
 
+async function findErpCustomerByName(query, resellerUserId, name) {
+    const key = normalizeCustomerNameKey(name);
+    if (!key) return null;
+    const rows = await query(
+        `SELECT * FROM reseller_erp_customers WHERE reseller_user_id = $1 ORDER BY id`,
+        [resellerUserId],
+    );
+    return rows.find((r) => customerNamesMatch(r.name, name)) || null;
+}
+
+async function findErpCustomerByGstin(query, resellerUserId, gstin) {
+    const g = normalizeGstin(gstin);
+    if (!g || g.length < 15) return null;
+    const rows = await query(
+        `SELECT * FROM reseller_erp_customers
+         WHERE reseller_user_id = $1 AND upper(trim(coalesce(gstin,''))) = $2
+         LIMIT 1`,
+        [resellerUserId, g],
+    );
+    return rows[0] || null;
+}
+
+/** Bulk CRM Excel: match existing row before insert (GSTIN → name+mobile → name). */
+async function resolveCustomerForBulkUpsert(query, resellerUserId, row) {
+    const name = normalizeCustomerCapsField(trimStr(row.name || row.Name, 255), 255);
+    if (!name) return { action: 'skip' };
+    const byGst = await findErpCustomerByGstin(query, resellerUserId, row.gstin || row.GSTIN);
+    if (byGst) return { action: 'update', existing: byGst };
+    const mobileRaw = row.mobile ?? row.Mobile ?? '';
+    const found = await findErpCustomerByNameAndMobile(query, resellerUserId, name, mobileRaw);
+    if (found) return { action: 'update', existing: found };
+    const byName = await findErpCustomerByName(query, resellerUserId, name);
+    if (byName) return { action: 'update', existing: byName };
+    return { action: 'insert' };
+}
+
 async function findErpCustomerByNameAndMobile(query, resellerUserId, name, mobile) {
     const mob = normalizeCustomerMobileDigits(mobile);
     const nameKey = normalizeCustomerNameKey(name);
@@ -203,6 +239,9 @@ async function attachResolvedCustomerToBillBody(query, resellerUserId, body) {
 module.exports = {
     normalizeCustomerMobileDigits,
     customerNamesMatch,
+    findErpCustomerByName,
+    findErpCustomerByGstin,
+    resolveCustomerForBulkUpsert,
     findErpCustomerByNameAndMobile,
     resolveOrCreateErpCustomer,
     attachResolvedCustomerToBillBody,

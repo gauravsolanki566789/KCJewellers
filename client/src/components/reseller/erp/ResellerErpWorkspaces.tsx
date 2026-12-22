@@ -474,8 +474,14 @@ export function CustomersWorkspace() {
           }
           return out
         })
-      const res = await axios.post<{ inserted: number; skipped: number }>('/api/reseller/erp/customers/bulk', { rows })
-      setMsg(`Bulk upload: ${res.data.inserted} added, ${res.data.skipped} skipped.`)
+      const res = await axios.post<{ inserted: number; updated?: number; skipped: number }>(
+        '/api/reseller/erp/customers/bulk',
+        { rows },
+      )
+      const upd = res.data.updated ?? 0
+      setMsg(
+        `Bulk upload: ${res.data.inserted} added, ${upd} updated, ${res.data.skipped} skipped.`,
+      )
       await load()
     } catch (e) {
       alert(erpErr(e))

@@ -31,6 +31,10 @@ function norm(v: unknown): string {
   return String(v || '').trim().toUpperCase()
 }
 
+function normStyle(v: unknown): string {
+  return collapseSlabStyleCode(String(v || '')).toUpperCase()
+}
+
 /** Stock labels sometimes truncate SKU (e.g. STONE HALF S vs STONE HALF SET). */
 function skuMatches(stockSku: string, slabSku: string): boolean {
   const a = norm(stockSku)
@@ -58,20 +62,27 @@ export function matchCustomerSlab(
   rows: CustomerSlabRow[] | null | undefined,
 ): CustomerSlabRow | null {
   if (!rows?.length) return null
-  const style = norm(line.style_code)
+  const style = normStyle(line.style_code)
   const sku = norm(line.sku)
-  if (!style || !sku) return null
+  if (!style) return null
   const metal = metalKey(line.metal_type)
   const linePurity =
     line.purity != null && Number.isFinite(Number(line.purity)) && Number(line.purity) > 0
       ? Number(line.purity)
       : null
-  const candidates = rows.filter(
-    (r) =>
-      norm(r.style_code) === style &&
-      skuMatches(sku, r.sku) &&
-      (!r.metal_type || metalKey(r.metal_type) === metal || metalKey(r.metal_type) === ''),
-  )
+  const styleMetalOk = (r: CustomerSlabRow) =>
+    normStyle(r.style_code) === style &&
+    (!r.metal_type || metalKey(r.metal_type) === metal || metalKey(r.metal_type) === '')
+  const skuOk = (r: CustomerSlabRow) => {
+    const slabSku = norm(r.sku)
+    if (!slabSku) return true
+    if (!sku) return false
+    return skuMatches(sku, r.sku)
+  }
+  let candidates = rows.filter((r) => styleMetalOk(r) && skuOk(r))
+  const skuSpecific = candidates.filter((r) => norm(r.sku) && sku && skuMatches(sku, r.sku))
+  if (skuSpecific.length) candidates = skuSpecific
+  else candidates = candidates.filter((r) => !norm(r.sku))
   if (!candidates.length) return null
 
   const withPurity = candidates.filter((r) => r.purity != null && Number.isFinite(Number(r.purity)))
