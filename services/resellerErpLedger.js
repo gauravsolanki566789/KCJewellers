@@ -55,6 +55,7 @@ const { getCustomerBalancesBeforeLedgerEntry, loadShopDaybookOpening } = require
 const {
     createMetalIssueFromLedgerEntry,
     deleteLinkedMetalIssueBill,
+    assertMetalIssueNarrationIfRequired,
 } = require('./resellerErpMetalIssue');
 
 const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSettings');
@@ -1281,6 +1282,15 @@ function registerResellerErpLedgerRoutes(app, deps) {
                         Math.round((Math.abs(resolvedMetalGm) / grossWtGm) * 100 * 10000) / 10000;
                 }
             }
+            if (metalKind === 'issued' && !fixedAssetMetal) {
+                const narrErr = await assertMetalIssueNarrationIfRequired(
+                    query,
+                    req.user.id,
+                    metalKind,
+                    req.body.metal_issue_narration,
+                );
+                if (narrErr) return res.status(400).json({ error: narrErr });
+            }
             if (metalKind === 'issued' && !fixedAssetMetal && customerId) {
                 const pools = await listMetalPurityPools(query, req.user.id, {
                     jewelleryMetal,
@@ -1542,6 +1552,8 @@ function registerResellerErpLedgerRoutes(app, deps) {
                         entry_date: entryDate,
                         metal_issue_item_name: trimStr(req.body.metal_issue_item_name, 255),
                         metal_issue_hsn: trimStr(req.body.metal_issue_hsn, 20),
+                        metal_issue_narration: trimStr(req.body.metal_issue_narration, 255),
+                        reference_no: referenceNo,
                     });
                 } catch (me) {
                     console.warn('metal issue SIV create:', me.message);

@@ -125,13 +125,7 @@ export function ErpGstInvoiceItemsPanel() {
 
   return (
     <div className={`${erpCardCls} space-y-3`}>
-      <div>
-        <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">Invoice item categories</p>
-        <p className="mt-1 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-          Define item names and HSN codes for tax invoices. Assign each Style + SKU in Design master — billing groups
-          lines by item name automatically.
-        </p>
-      </div>
+      <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">Invoice item categories</p>
       <div className="overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)]">
         <table className="min-w-full text-sm">
           <thead>
@@ -188,9 +182,6 @@ export function ErpGstInvoiceItemsPanel() {
       <div className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)]/50 p-3">
         <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
           Metal issue (SIV) — default line
-        </p>
-        <p className="mt-1 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-          Used on new SIV bills from Ledger → Metal issued. You can override per entry on the payment form.
         </p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">

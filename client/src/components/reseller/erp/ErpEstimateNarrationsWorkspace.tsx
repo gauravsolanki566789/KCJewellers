@@ -38,15 +38,22 @@ export function ErpEstimateNarrationsWorkspace() {
   const [debitEditId, setDebitEditId] = useState<number | null>(null)
   const [debitEditLabel, setDebitEditLabel] = useState('')
   const [debitToggleBusy, setDebitToggleBusy] = useState(false)
+  const [metalIssueEnabled, setMetalIssueEnabled] = useState(false)
+  const [metalIssueOptions, setMetalIssueOptions] = useState<NarrationRow[]>([])
+  const [metalIssueNew, setMetalIssueNew] = useState('')
+  const [metalIssueEditId, setMetalIssueEditId] = useState<number | null>(null)
+  const [metalIssueEditLabel, setMetalIssueEditLabel] = useState('')
+  const [metalIssueToggleBusy, setMetalIssueToggleBusy] = useState(false)
 
   const load = useCallback(async () => {
     setBusy(true)
     try {
-      const [est, appr, credit, debit] = await Promise.all([
+      const [est, appr, credit, debit, metalIssue] = await Promise.all([
         axios.get<{ enabled: boolean; options: NarrationRow[] }>('/api/reseller/erp/estimate-narrations'),
         axios.get<{ options: NarrationRow[] }>('/api/reseller/erp/approval-narrations'),
         axios.get<{ enabled: boolean; options: NarrationRow[] }>('/api/reseller/erp/credit-note-narrations'),
         axios.get<{ enabled: boolean; options: NarrationRow[] }>('/api/reseller/erp/debit-note-narrations'),
+        axios.get<{ enabled: boolean; options: NarrationRow[] }>('/api/reseller/erp/metal-issue-narrations'),
       ])
       setEnabled(est.data.enabled !== false)
       setOptions(est.data.options || [])
@@ -55,6 +62,8 @@ export function ErpEstimateNarrationsWorkspace() {
       setCreditOptions(credit.data.options || [])
       setDebitEnabled(debit.data.enabled === true)
       setDebitOptions(debit.data.options || [])
+      setMetalIssueEnabled(metalIssue.data.enabled === true)
+      setMetalIssueOptions(metalIssue.data.options || [])
     } catch (e) {
       console.error(e)
     } finally {
@@ -139,6 +148,60 @@ export function ErpEstimateNarrationsWorkspace() {
       await load()
     } catch (e) {
       alert(erpErr(e))
+    }
+  }
+
+  const addMetalIssue = async () => {
+    const label = metalIssueNew.trim()
+    if (!label || !isAdmin) return
+    try {
+      await axios.post('/api/reseller/erp/metal-issue-narrations', { label })
+      setMetalIssueNew('')
+      await load()
+    } catch (e) {
+      alert(erpErr(e))
+    }
+  }
+
+  const saveMetalIssueEdit = async () => {
+    if (metalIssueEditId == null || !isAdmin) return
+    const label = metalIssueEditLabel.trim()
+    if (!label) return
+    try {
+      await axios.put(`/api/reseller/erp/metal-issue-narrations/${metalIssueEditId}`, { label })
+      setMetalIssueEditId(null)
+      setMetalIssueEditLabel('')
+      await load()
+    } catch (e) {
+      alert(erpErr(e))
+    }
+  }
+
+  const removeMetalIssue = async (row: NarrationRow) => {
+    if (!shadowUnlocked || !isAdmin) return
+    const ok = await appConfirm(`Delete metal issue narration “${row.label}”?`)
+    if (!ok) return
+    try {
+      await axios.delete(`/api/reseller/erp/metal-issue-narrations/${row.id}`)
+      await load()
+    } catch (e) {
+      alert(erpErr(e))
+    }
+  }
+
+  const toggleMetalIssueEnabled = async () => {
+    if (!shadowUnlocked || !isAdmin) return
+    setMetalIssueToggleBusy(true)
+    try {
+      const res = await axios.put<{ enabled: boolean }>(
+        '/api/reseller/erp/metal-issue-narrations/settings/enabled',
+        { enabled: !metalIssueEnabled },
+      )
+      setMetalIssueEnabled(res.data.enabled === true)
+    } catch (e) {
+      alert(erpErr(e))
+    } finally {
+      setMetalIssueToggleBusy(false)
     }
   }
 
@@ -369,6 +432,126 @@ export function ErpEstimateNarrationsWorkspace() {
             ))}
           </ul>
         )}
+      </div>
+
+      <div className={`${erpCardCls} space-y-4`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">
+              Metal issue (SIV) narrations
+            </p>
+            <p className="mt-0.5 text-sm text-[var(--color-jewelry-black,#1a1814)]">
+              {metalIssueEnabled
+                ? 'On — staff must pick a narration when issuing metal (Ledger → Metal issued).'
+                : 'Off — no narration on issue voucher (default).'}
+            </p>
+          </div>
+          {shadowUnlocked ? (
+            <button
+              type="button"
+              className={erpBtnGhost}
+              disabled={metalIssueToggleBusy}
+              onClick={() => void toggleMetalIssueEnabled()}
+            >
+              {metalIssueToggleBusy ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : metalIssueEnabled ? (
+                'Turn off'
+              ) : (
+                'Turn on'
+              )}
+            </button>
+          ) : null}
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <label className="min-w-0 flex-1 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+            New metal issue narration
+            <input
+              className={`${erpInputCls} mt-1`}
+              value={metalIssueNew}
+              onChange={(e) => setMetalIssueNew(e.target.value)}
+              placeholder="e.g. ITEM SEND FOR JOBWORK NOT FOR SALE"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void addMetalIssue()
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className={erpBtnPrimary}
+            onClick={() => void addMetalIssue()}
+            disabled={!metalIssueNew.trim()}
+          >
+            <Plus className="size-4" aria-hidden />
+            Add
+          </button>
+        </div>
+        {metalIssueOptions.length === 0 ? (
+          <p className="py-4 text-center text-sm text-[var(--color-jewelry-black,#1a1814)]/45">
+            No metal issue narrations yet.
+          </p>
+        ) : (
+          <ul className="divide-y divide-[var(--color-slate-700,#e8e4df)] rounded-xl border border-[var(--color-slate-700,#e8e4df)]">
+            {metalIssueOptions.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+                {metalIssueEditId === row.id ? (
+                  <>
+                    <input
+                      className={`${erpInputCls} min-w-[12rem] flex-1`}
+                      value={metalIssueEditLabel}
+                      onChange={(e) => setMetalIssueEditLabel(e.target.value)}
+                      autoFocus
+                    />
+                    <button type="button" className={erpBtnPrimary} onClick={() => void saveMetalIssueEdit()}>
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      className={erpBtnGhost}
+                      onClick={() => {
+                        setMetalIssueEditId(null)
+                        setMetalIssueEditLabel('')
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="min-w-0 flex-1 text-sm font-medium text-[var(--color-jewelry-black,#1a1814)]">
+                      {row.label}
+                    </span>
+                    <button
+                      type="button"
+                      className={erpBtnGhost}
+                      onClick={() => {
+                        setMetalIssueEditId(row.id)
+                        setMetalIssueEditLabel(row.label)
+                      }}
+                    >
+                      Edit
+                    </button>
+                    {shadowUnlocked ? (
+                      <button
+                        type="button"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 text-sm font-semibold text-red-800"
+                        onClick={() => void removeMetalIssue(row)}
+                      >
+                        <Trash2 className="size-4" aria-hidden />
+                        Delete
+                      </button>
+                    ) : null}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {shadowUnlocked ? (
+          <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/45">
+            Delete is available only in Jainav mode.
+          </p>
+        ) : null}
       </div>
 
       <ErpLedgerCategoriesSection />

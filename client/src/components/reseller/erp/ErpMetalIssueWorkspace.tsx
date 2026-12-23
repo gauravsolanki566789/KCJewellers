@@ -27,6 +27,7 @@ import {
 import { sortErpBillsDesc } from '@/lib/erp-bill-sort'
 import { billWeightGm } from '@/lib/erp-bill-metal-totals'
 import { previewMetalIssuePdf } from '@/lib/erp-metal-issue-pdf'
+import { loadErpSettingsBundle } from '@/lib/erp-invoice-settings'
 import { downloadSalesBillsListExcel } from '@/lib/erp-bill-excel-export'
 import { Eye, FileSpreadsheet, FileText, Loader2, Scale, Trash2 } from 'lucide-react'
 import Link from 'next/link'
@@ -125,8 +126,15 @@ export function ErpMetalIssueWorkspace() {
   const downloadPdf = async (id: number) => {
     setBusy(true)
     try {
-      const res = await axios.get<{ bill: ErpBill }>(`/api/reseller/erp/bills/${id}`)
-      await previewMetalIssuePdf({ bill: res.data.bill, shopName: brandLabel })
+      const [res, settings] = await Promise.all([
+        axios.get<{ bill: ErpBill }>(`/api/reseller/erp/bills/${id}`),
+        loadErpSettingsBundle(),
+      ])
+      await previewMetalIssuePdf({
+        bill: res.data.bill,
+        shopName: brandLabel,
+        gst: settings.gst,
+      })
     } catch (e) {
       alert(erpErr(e))
     } finally {

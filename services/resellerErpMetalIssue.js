@@ -111,18 +111,18 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
             : entry.customer_id != null
               ? Number(entry.customer_id)
               : null;
-    if ((!customerName || !customerName.trim()) && customerId) {
-        const crow = await query(
-            `SELECT name FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
-            [customerId, resellerUserId],
-        );
-        customerName = crow[0]?.name || 'Customer';
+    const customerRow =
+        customerId != null ? await loadCustomerSnapshot(query, resellerUserId, customerId) : null;
+    if ((!customerName || !customerName.trim()) && customerRow?.name) {
+        customerName = String(customerRow.name).trim();
     }
     if (!customerName) customerName = 'Customer';
 
     const billNumber = await nextSivNumber(query, resellerUserId);
     const billDate = normDateIso(opts.entry_date || entry.entry_date) || new Date().toISOString().slice(0, 10);
     const issueLine = await resolveMetalIssueLine(query, resellerUserId, opts);
+    const metalIssueNarration = trimStr(opts.metal_issue_narration || opts.metalIssueNarration, 255);
+    const ledgerRef = trimStr(opts.reference_no || entry.reference_no, 120);
     const line = {
         name: issueLine.name,
         hsn: issueLine.hsn,
@@ -158,9 +158,17 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
         sgst_inr: half,
         igst_inr: 0,
         gst_total_inr: gstAmt,
-        estimateNarration: trimStr(opts.narration || entry.narration, 2000) || undefined,
+        estimateNarration: metalIssueNarration || undefined,
+        metalIssueNarration: metalIssueNarration || undefined,
+        metal_issue_narration: metalIssueNarration || undefined,
         metal_issue_item_name: issueLine.name,
         metal_issue_hsn: issueLine.hsn,
+        customerAddress: customerRow?.address ? String(customerRow.address).trim() : undefined,
+        customerMobile: customerRow?.mobile ? String(customerRow.mobile).trim() : undefined,
+        customerGst: customerRow?.gstin ? String(customerRow.gstin).trim() : undefined,
+        pan: customerRow?.pan ? String(customerRow.pan).trim() : undefined,
+        customerPan: customerRow?.pan ? String(customerRow.pan).trim() : undefined,
+        ledger_reference_no: ledgerRef || undefined,
     };
 
     const rows = await query(
@@ -217,8 +225,25 @@ async function deleteLinkedMetalIssueBill(query, resellerUserId, ledgerEntryId, 
     return deletedNumber;
 }
 
+const {
+    registerMetalIssueNarrationRoutes,
+    assertMetalIssueNarrationIfRequired,
+} = require('./resellerErpMetalIssueNarrations');
+
+async function loadCustomerSnapshot(query, resellerUserId, customerId) {
+    const id = Number(customerId);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    const rows = await query(
+        `SELECT name, address, mobile, gstin, pan FROM reseller_erp_customers
+         WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
+        [id, resellerUserId],
+    );
+    return rows[0] || null;
+}
+
 function registerMetalIssueRoutes(app, deps) {
-    const { query, checkAuth, erpGate } = deps;
+    const { query, pool, checkAuth, requireJson, erpGate } = deps;
+    registerMetalIssueNarrationRoutes(app, { query, pool, checkAuth, requireJson, erpGate });
 
     app.get('/api/reseller/erp/metal-issues/summary', checkAuth, erpGate, async (req, res) => {
         try {
@@ -259,4 +284,5 @@ module.exports = {
     createMetalIssueFromLedgerEntry,
     deleteLinkedMetalIssueBill,
     registerMetalIssueRoutes,
+    assertMetalIssueNarrationIfRequired,
 };

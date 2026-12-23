@@ -3,46 +3,99 @@ import { presentPdfBlob } from '@/lib/pdf-share'
 import { formatPdfInr } from '@/lib/erp-ledger-labels'
 import { formatErpDateDdMmYyyy } from '@/lib/erp-date-format'
 import { sanitizePdfText } from '@/lib/pdf-text-utils'
+import { formatPdfAddressLines } from '@/lib/erp-customer-address-format'
 import type { ErpBill, ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import type { ErpBillSession } from '@/lib/erp-bill-session'
+import type { ErpGstSettings } from '@/lib/erp-tax-invoice-pdf-document'
 
 const BORDER = '#1a1814'
 
 const styles = StyleSheet.create({
-  page: { padding: 32, fontSize: 9, fontFamily: 'Helvetica', color: '#1a1814' },
-  shop: { fontSize: 14, fontWeight: 'bold', textAlign: 'center', marginBottom: 4 },
-  title: { fontSize: 12, fontWeight: 'bold', textAlign: 'center', marginBottom: 2 },
-  sub: { fontSize: 9, textAlign: 'center', color: '#444', marginBottom: 12 },
-  row: { flexDirection: 'row', marginBottom: 3 },
-  label: { width: '28%', color: '#555' },
-  value: { width: '72%', fontWeight: 'bold' },
-  table: { borderWidth: 1, borderColor: BORDER, marginTop: 14 },
+  page: {
+    paddingHorizontal: 28,
+    paddingTop: 22,
+    paddingBottom: 32,
+    fontSize: 8,
+    fontFamily: 'Helvetica',
+    color: '#1a1814',
+  },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 },
+  shopName: { fontSize: 11, fontFamily: 'Helvetica-Bold', fontWeight: 'bold', marginBottom: 3 },
+  shopLine: { fontSize: 7.5, lineHeight: 1.35, marginBottom: 1 },
+  vchBox: {
+    borderWidth: 1,
+    borderColor: BORDER,
+    minWidth: 150,
+    padding: 6,
+  },
+  vchTitle: {
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    fontWeight: 'bold',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  vchRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2 },
+  vchLabel: { fontSize: 7, color: '#444' },
+  vchVal: { fontSize: 7, fontFamily: 'Helvetica-Bold', fontWeight: 'bold' },
+  toWrap: { marginTop: 14, borderWidth: 0.75, borderColor: BORDER, padding: 8 },
+  toTitle: { fontSize: 8, fontFamily: 'Helvetica-Bold', fontWeight: 'bold', marginBottom: 4 },
+  table: { borderWidth: 0.75, borderColor: BORDER, marginTop: 12 },
   thr: { flexDirection: 'row', backgroundColor: '#f7f4ef' },
   tr: { flexDirection: 'row' },
   th: {
     borderRightWidth: 0.75,
     borderBottomWidth: 0.75,
     borderColor: BORDER,
-    padding: 4,
-    fontSize: 7,
+    padding: 3,
+    fontSize: 6.5,
+    fontFamily: 'Helvetica-Bold',
     fontWeight: 'bold',
+    textAlign: 'center',
   },
   td: {
     borderRightWidth: 0.75,
     borderBottomWidth: 0.75,
     borderColor: BORDER,
-    padding: 4,
-    fontSize: 8,
+    padding: 3,
+    fontSize: 7,
+    textAlign: 'center',
   },
+  tdLeft: { textAlign: 'left' },
   last: { borderRightWidth: 0 },
-  right: { textAlign: 'right' },
-  totals: { marginTop: 10, alignItems: 'flex-end' },
-  totLine: { flexDirection: 'row', width: 220, justifyContent: 'space-between', marginBottom: 2 },
+  narration: {
+    marginTop: 10,
+    fontSize: 8,
+    fontFamily: 'Helvetica-Bold',
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+  valueRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  valueText: { fontSize: 9, fontFamily: 'Helvetica-Bold', fontWeight: 'bold' },
+  signGap: { minHeight: 72, marginTop: 8 },
+  signRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
+  signBlock: { width: '42%', minHeight: 48, justifyContent: 'flex-end' },
+  signLabel: { fontSize: 8, fontFamily: 'Helvetica-Bold', fontWeight: 'bold' },
+  signLine: { borderTopWidth: 0.75, borderColor: BORDER, marginTop: 36, paddingTop: 4 },
 })
+
+function metalIssueNarrationText(session: Record<string, unknown>): string {
+  const raw =
+    session.metalIssueNarration ??
+    session.metal_issue_narration ??
+    session.estimateNarration ??
+    ''
+  return String(raw || '').trim()
+}
 
 export async function previewMetalIssuePdf(opts: {
   bill: ErpBill
   shopName?: string
+  gst?: ErpGstSettings | null
 }): Promise<void> {
   const bill = opts.bill
   const session = (bill.session || {}) as ErpBillSession & Record<string, unknown>
@@ -51,83 +104,124 @@ export async function previewMetalIssuePdf(opts: {
   const net = Number(line?.weightGm ?? session.metal_gm) || 0
   const purity = Number(line?.purity ?? session.metal_pct) || 100
   const rate = Number(line?.ratePerGram ?? session.metal_rate_per_g) || 0
-  const taxable = Number(session.taxable_inr) || (rate > 0 ? Math.round(net * rate * 100) / 100 : 0)
-  const cgst = Number(session.cgst_inr) || Math.round((taxable * 0.015) * 100) / 100
-  const sgst = Number(session.sgst_inr) || Math.round((taxable * 0.015) * 100) / 100
-  const gst = Number(session.gst_total_inr) || cgst + sgst
-  const total = Number(bill.total_inr) || taxable + gst
+  const total = Number(bill.total_inr) || 0
+  const particulars = `${String(line?.name || 'Metal').trim()}, Pcs: 1`
+  const hsn = String(
+    line?.hsn_code ?? line?.hsn ?? session.metal_issue_hsn ?? '711299',
+  )
+  const narration = metalIssueNarrationText(session).toUpperCase()
+
+  const gst = opts.gst || {}
+  const shopName = sanitizePdfText(
+    gst.legalName?.trim() || opts.shopName?.trim() || 'Shop',
+  )
+  const shopAddress = formatPdfAddressLines(gst.address || '')
+  const shopPhone = String(gst.phone || '').trim()
+  const shopGstin = String(gst.gstin || '').trim()
+  const billDate = formatErpDateDdMmYyyy(bill.bill_date || bill.created_at)
+  const refNo = String(session.ledger_reference_no || bill.notes || '—').trim() || '—'
+
+  const customerName = sanitizePdfText(bill.customer_name || 'Customer')
+  const custAddress = formatPdfAddressLines(
+    String(session.customerAddress || session.address || ''),
+  )
+  const custMobile = String(session.customerMobile || session.mobile || '').trim()
+  const custPan = String(session.customerPan || session.pan || '').trim()
+  const custGst = String(session.customerGst || '').trim()
 
   const doc = (
     <Document>
       <Page size="A4" style={styles.page}>
-        <Text style={styles.shop}>{sanitizePdfText(opts.shopName || 'Metal Issue')}</Text>
-        <Text style={styles.title}>Metal Issue Bill</Text>
-        <Text style={styles.sub}>
-          {sanitizePdfText(bill.bill_number)} · {formatErpDateDdMmYyyy(bill.bill_date || bill.created_at)}
-        </Text>
-        <View style={styles.row}>
-          <Text style={styles.label}>Customer</Text>
-          <Text style={styles.value}>{sanitizePdfText(bill.customer_name || '—')}</Text>
-        </View>
-        {session.estimateNarration ? (
-          <View style={styles.row}>
-            <Text style={styles.label}>Narration</Text>
-            <Text style={styles.value}>{sanitizePdfText(String(session.estimateNarration))}</Text>
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={styles.shopName}>{shopName}</Text>
+            {shopAddress.map((ln, i) => (
+              <Text key={`sa-${i}`} style={styles.shopLine}>
+                {sanitizePdfText(ln)}
+              </Text>
+            ))}
+            {shopPhone ? (
+              <Text style={styles.shopLine}>PHONE: {sanitizePdfText(shopPhone)}</Text>
+            ) : null}
+            {shopGstin ? (
+              <Text style={styles.shopLine}>GSTIN: {sanitizePdfText(shopGstin)}</Text>
+            ) : null}
           </View>
-        ) : null}
+          <View style={styles.vchBox}>
+            <Text style={styles.vchTitle}>ISSUE VOUCHER</Text>
+            <View style={styles.vchRow}>
+              <Text style={styles.vchLabel}>Voucher No</Text>
+              <Text style={styles.vchVal}>{sanitizePdfText(bill.bill_number || '—')}</Text>
+            </View>
+            <View style={styles.vchRow}>
+              <Text style={styles.vchLabel}>Date</Text>
+              <Text style={styles.vchVal}>{billDate}</Text>
+            </View>
+            <View style={styles.vchRow}>
+              <Text style={styles.vchLabel}>Ref No</Text>
+              <Text style={styles.vchVal}>{sanitizePdfText(refNo)}</Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.toWrap}>
+          <Text style={styles.toTitle}>TO</Text>
+          <Text style={{ fontFamily: 'Helvetica-Bold', fontWeight: 'bold', fontSize: 8 }}>
+            {customerName}
+          </Text>
+          {custAddress.map((ln, i) => (
+            <Text key={`ca-${i}`} style={{ marginTop: i === 0 ? 3 : 1, fontSize: 7.5 }}>
+              {sanitizePdfText(ln)}
+            </Text>
+          ))}
+          {custMobile ? <Text style={{ marginTop: 2, fontSize: 7.5 }}>MOB: {sanitizePdfText(custMobile)}</Text> : null}
+          {custPan ? <Text style={{ marginTop: 2, fontSize: 7.5 }}>PAN NO: {sanitizePdfText(custPan)}</Text> : null}
+          {custGst ? <Text style={{ marginTop: 2, fontSize: 7.5 }}>GST NO: {sanitizePdfText(custGst)}</Text> : null}
+        </View>
+
         <View style={styles.table}>
           <View style={styles.thr}>
-            <Text style={[styles.th, { width: '8%' }]}>SI</Text>
-            <Text style={[styles.th, { width: '28%' }]}>Description of Goods</Text>
-            <Text style={[styles.th, { width: '10%' }]}>HSN</Text>
-            <Text style={[styles.th, { width: '7%' }, styles.right]}>Qty</Text>
-            <Text style={[styles.th, { width: '12%' }, styles.right]}>Gross Wt (g)</Text>
-            <Text style={[styles.th, { width: '12%' }, styles.right]}>Net Wt (g)</Text>
-            <Text style={[styles.th, { width: '8%' }, styles.right]}>Purity</Text>
-            <Text style={[styles.th, { width: '7%' }, styles.right]}>Rate</Text>
-            <Text style={[styles.th, { width: '8%' }, styles.right, styles.last]}>Amount</Text>
+            <Text style={[styles.th, { width: '6%' }]}>Sl No</Text>
+            <Text style={[styles.th, { width: '26%' }]}>Particulars</Text>
+            <Text style={[styles.th, { width: '9%' }]}>HSN</Text>
+            <Text style={[styles.th, { width: '8%' }]}>Purity</Text>
+            <Text style={[styles.th, { width: '14%' }]}>Gross WT</Text>
+            <Text style={[styles.th, { width: '14%' }]}>Net wt</Text>
+            <Text style={[styles.th, { width: '11%' }]}>Rate</Text>
+            <Text style={[styles.th, { width: '12%' }, styles.last]}>Total Wt</Text>
           </View>
           <View style={styles.tr}>
-            <Text style={[styles.td, { width: '8%' }]}>1</Text>
-            <Text style={[styles.td, { width: '28%' }]}>
-              {sanitizePdfText(line?.name || 'Waste and Scrap of precious metals')}
-            </Text>
-            <Text style={[styles.td, { width: '10%' }]}>
-              {sanitizePdfText(
-                String(
-                  line?.hsn_code ??
-                    line?.hsn ??
-                    (session as { metal_issue_hsn?: string }).metal_issue_hsn ??
-                    '711299',
-                ),
-              )}
-            </Text>
-            <Text style={[styles.td, { width: '7%' }, styles.right]}>1</Text>
-            <Text style={[styles.td, { width: '12%' }, styles.right]}>{gross.toFixed(3)}</Text>
-            <Text style={[styles.td, { width: '12%' }, styles.right]}>{net.toFixed(3)}</Text>
-            <Text style={[styles.td, { width: '8%' }, styles.right]}>{purity.toFixed(1)}</Text>
-            <Text style={[styles.td, { width: '7%' }, styles.right]}>{rate > 0 ? rate.toFixed(2) : '—'}</Text>
-            <Text style={[styles.td, { width: '8%' }, styles.right, styles.last]}>
-              {formatPdfInr(taxable)}
-            </Text>
+            <Text style={[styles.td, { width: '6%' }]}>1.</Text>
+            <Text style={[styles.td, styles.tdLeft, { width: '26%' }]}>{sanitizePdfText(particulars)}</Text>
+            <Text style={[styles.td, { width: '9%' }]}>{sanitizePdfText(hsn)}</Text>
+            <Text style={[styles.td, { width: '8%' }]}>{purity.toFixed(1)}</Text>
+            <Text style={[styles.td, { width: '14%' }]}>{gross.toFixed(3)}</Text>
+            <Text style={[styles.td, { width: '14%' }]}>{net.toFixed(3)}</Text>
+            <Text style={[styles.td, { width: '11%' }]}>{rate > 0 ? rate.toFixed(2) : '—'}</Text>
+            <Text style={[styles.td, { width: '12%' }, styles.last]}>{net.toFixed(3)}</Text>
           </View>
         </View>
-        <View style={styles.totals}>
-          <View style={styles.totLine}>
-            <Text>Taxable</Text>
-            <Text>{formatPdfInr(taxable)}</Text>
+
+        {narration ? <Text style={styles.narration}>{sanitizePdfText(narration)}</Text> : null}
+
+        <View style={styles.valueRow}>
+          <Text style={styles.valueText}>
+            Value of Goods Rs: {formatPdfInr(total)}
+          </Text>
+        </View>
+
+        <View style={styles.signGap} />
+
+        <View style={styles.signRow}>
+          <View style={styles.signBlock}>
+            <View style={styles.signLine}>
+              <Text style={styles.signLabel}>For Karigar</Text>
+            </View>
           </View>
-          <View style={styles.totLine}>
-            <Text>CGST 1.5%</Text>
-            <Text>{formatPdfInr(cgst)}</Text>
-          </View>
-          <View style={styles.totLine}>
-            <Text>SGST 1.5%</Text>
-            <Text>{formatPdfInr(sgst)}</Text>
-          </View>
-          <View style={styles.totLine}>
-            <Text style={{ fontWeight: 'bold' }}>Total</Text>
-            <Text style={{ fontWeight: 'bold' }}>{formatPdfInr(total)}</Text>
+          <View style={styles.signBlock}>
+            <View style={styles.signLine}>
+              <Text style={styles.signLabel}>For {shopName}</Text>
+            </View>
           </View>
         </View>
       </Page>

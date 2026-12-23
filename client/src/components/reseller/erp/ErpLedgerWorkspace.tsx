@@ -40,14 +40,6 @@ import {
   formatErpDateTime,
   formatErpDateDdMmYyyy,
 } from '@/lib/erp-date-format'
-import {
-  fetchGstInvoiceItems,
-  type GstInvoiceItem,
-} from '@/components/reseller/erp/ErpGstInvoiceItemsPanel'
-import {
-  DEFAULT_METAL_ISSUE_LINE,
-  fetchMetalIssueLineDefaults,
-} from '@/lib/erp-metal-issue-defaults'
 import { PV_CATEGORY_OPTIONS, pvCategoryUsesSkuLines } from '@/lib/erp-pv-category'
 import { formatPvDisplaySummary } from '@/lib/erp-pv-label'
 import { type LedgerCategoryRow } from '@/components/reseller/erp/ErpLedgerCategoriesSection'
@@ -469,20 +461,9 @@ function emptyPaymentForm(metalLedger = false) {
     ledger_category: '',
     source_metal_entry_id: '',
     issue_pool_pct: '',
-    metal_issue_item_name: '',
-    metal_issue_hsn: '',
+    metal_issue_narration: '',
     style_code: '',
     sku: '',
-  }
-}
-
-function applyMetalIssueDefaultsToPaymentForm<
-  T extends { metal_issue_item_name?: string; metal_issue_hsn?: string },
->(base: T, defs: { name: string; hsn: string }): T {
-  return {
-    ...base,
-    metal_issue_item_name: String(base.metal_issue_item_name || '').trim() || defs.name,
-    metal_issue_hsn: String(base.metal_issue_hsn || '').trim() || defs.hsn,
   }
 }
 
@@ -671,8 +652,8 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
   const [metalPools, setMetalPools] = useState<MetalPurityPool[]>([])
   const [metalPoolsLoading, setMetalPoolsLoading] = useState(false)
   const [issueMaxGrossG, setIssueMaxGrossG] = useState(0)
-  const [metalIssueDefaults, setMetalIssueDefaults] = useState(() => ({ ...DEFAULT_METAL_ISSUE_LINE }))
-  const [gstInvoiceItemsForMi, setGstInvoiceItemsForMi] = useState<GstInvoiceItem[]>([])
+  const [metalIssueNarrationRequired, setMetalIssueNarrationRequired] = useState(false)
+  const [metalIssueNarrationOptions, setMetalIssueNarrationOptions] = useState<string[]>([])
 
   const [resolveCustomerId, setResolveCustomerId] = useState<Record<number, string>>({})
   const [importFiles, setImportFiles] = useState<ImportDraftFile[]>([])
@@ -1120,20 +1101,17 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
   }, [tab, loadDaybook, loadEntries, loadSummary])
 
   useEffect(() => {
-    void (async () => {
-      const [defs, items] = await Promise.all([fetchMetalIssueLineDefaults(), fetchGstInvoiceItems()])
-      setMetalIssueDefaults(defs)
-      setGstInvoiceItemsForMi(items)
-    })()
+    void axios
+      .get<{ enabled: boolean; options: { label: string }[] }>('/api/reseller/erp/metal-issue-narrations')
+      .then((res) => {
+        setMetalIssueNarrationRequired(res.data.enabled === true)
+        setMetalIssueNarrationOptions((res.data.options || []).map((o) => o.label))
+      })
+      .catch(() => {
+        setMetalIssueNarrationRequired(false)
+        setMetalIssueNarrationOptions([])
+      })
   }, [])
-
-  useEffect(() => {
-    setForm((prev) =>
-      prev.metal_kind === 'issued'
-        ? applyMetalIssueDefaultsToPaymentForm(prev, metalIssueDefaults)
-        : prev,
-    )
-  }, [metalIssueDefaults])
 
   const refreshWorkspace = useCallback(async () => {
     try {
@@ -1378,6 +1356,12 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
       alert('Select a category')
       return
     }
+    if (isMetal && form.metal_kind === 'issued' && metalIssueNarrationRequired) {
+      if (!form.metal_issue_narration.trim()) {
+        alert('Select a metal issue narration (Settings → Narrations).')
+        return
+      }
+    }
     if (
       isMetal &&
       form.metal_kind === 'issued' &&
@@ -1491,11 +1475,10 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
           gross_wt_gm: isMetal && line.gross_wt_gm ? line.gross_wt_gm : undefined,
           metal_pct: isMetal && line.metal_pct ? line.metal_pct : undefined,
           ...(i === 0 &&
-          form.metal_kind === 'issued' && {
-            metal_issue_item_name:
-              form.metal_issue_item_name.trim() || metalIssueDefaults.name,
-            metal_issue_hsn: form.metal_issue_hsn.trim() || metalIssueDefaults.hsn,
-          }),
+            form.metal_kind === 'issued' &&
+            form.metal_issue_narration.trim() && {
+              metal_issue_narration: form.metal_issue_narration.trim(),
+            }),
         })
         if (saveRes.data?.metal_issue?.bill_number) {
           lastSivNo = saveRes.data.metal_issue.bill_number
@@ -1511,9 +1494,7 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
             .map((l) => ({ name: l.name, grams: Number(l.grams), direction })),
         })
       }
-      setForm(
-        applyMetalIssueDefaultsToPaymentForm(emptyPaymentForm(metalLedgerShop), metalIssueDefaults),
-      )
+      setForm(emptyPaymentForm(metalLedgerShop))
       setPayExtraLines([])
       setPayNonMetalLines([])
       setMetalPools([])
@@ -2959,28 +2940,14 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                       if (metal_kind !== 'received' && metal_kind !== 'fixed_asset_receive') {
                         setPayExtraLines([])
                       }
-                      setForm((prev) => {
-                        if (metal_kind !== 'issued') {
-                          return {
-                            ...prev,
-                            metal_kind,
-                            issue_pool_pct: '',
-                            gross_wt_gm: '',
-                            metal_pct: '',
-                            metal_gm: '',
-                          }
-                        }
-                        return applyMetalIssueDefaultsToPaymentForm(
-                          {
-                            ...prev,
-                            metal_kind,
-                            issue_pool_pct: '',
-                            gross_wt_gm: '',
-                            metal_pct: '',
-                            metal_gm: '',
-                          },
-                          metalIssueDefaults,
-                        )
+                      setForm({
+                        ...form,
+                        metal_kind,
+                        issue_pool_pct: '',
+                        gross_wt_gm: '',
+                        metal_pct: '',
+                        metal_gm: '',
+                        metal_issue_narration: metal_kind === 'issued' ? form.metal_issue_narration : '',
                       })
                     }}
                   >
@@ -3121,65 +3088,21 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                     ) : null}
                   </label>
                 ) : null}
-                {form.metal_kind === 'issued' ? (
-                  <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
-                    <p className="text-xs font-medium text-[var(--color-jewelry-black,#1a1814)] sm:col-span-2">
-                      SIV line on bill (description &amp; HSN)
-                    </p>
-                    <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
-                      Description of goods
-                      <input
-                        className={`${erpInputCls} mt-1`}
-                        value={form.metal_issue_item_name}
-                        onChange={(e) => setForm({ ...form, metal_issue_item_name: e.target.value })}
-                        placeholder={metalIssueDefaults.name}
+                {form.metal_kind === 'issued' && metalIssueNarrationRequired ? (
+                  <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
+                    Metal issue narration <span className="text-[var(--kc-accent,#c41e3a)]">*</span>
+                    <div className="mt-1">
+                      <ErpBillingSuggestField
+                        value={form.metal_issue_narration}
+                        placeholder="Search narration…"
+                        options={metalIssueNarrationOptions}
+                        emptyText="No narrations — add in Settings → Narrations"
+                        inputClassName={erpInputCls}
+                        onChange={(v) => setForm({ ...form, metal_issue_narration: v })}
+                        onCommit={(v) => setForm({ ...form, metal_issue_narration: v })}
                       />
-                    </label>
-                    <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-                      HSN
-                      <input
-                        className={`${erpInputCls} mt-1`}
-                        inputMode="numeric"
-                        value={form.metal_issue_hsn}
-                        onChange={(e) =>
-                          setForm({ ...form, metal_issue_hsn: e.target.value.replace(/\s/g, '') })
-                        }
-                        placeholder={metalIssueDefaults.hsn}
-                      />
-                    </label>
-                    {gstInvoiceItemsForMi.length > 0 ? (
-                      <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
-                        Copy from GST category
-                        <select
-                          className={`${erpInputCls} mt-1`}
-                          value=""
-                          onChange={(e) => {
-                            const id = e.target.value
-                            if (!id) return
-                            const hit = gstInvoiceItemsForMi.find((it) => it.id === id)
-                            if (hit) {
-                              setForm({
-                                ...form,
-                                metal_issue_item_name: hit.name,
-                                metal_issue_hsn: hit.hsn,
-                              })
-                            }
-                          }}
-                        >
-                          <option value="">Pick invoice item…</option>
-                          {gstInvoiceItemsForMi.map((it) => (
-                            <option key={it.id} value={it.id}>
-                              {it.name} · {it.hsn}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : null}
-                    <p className="text-[11px] text-[var(--color-jewelry-black,#1a1814)]/55 sm:col-span-2">
-                      Shop default: ERP → GST → Metal issue (SIV). Change here anytime for this
-                      entry only.
-                    </p>
-                  </div>
+                    </div>
+                  </label>
                 ) : null}
                 {form.metal_kind === 'mc_adjust' ? (
                   <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
@@ -3663,12 +3586,14 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               value={form.counterparty_name}
               onChange={(e) => setForm({ ...form, counterparty_name: e.target.value })}
             />
-            <textarea
-              className={`${erpInputCls} min-h-[80px] py-2.5 sm:col-span-2`}
-              placeholder="Narration / notes"
-              value={form.narration}
-              onChange={(e) => setForm({ ...form, narration: e.target.value })}
-            />
+            {form.currency === 'metal' && form.metal_kind === 'issued' ? null : (
+              <textarea
+                className={`${erpInputCls} min-h-[80px] py-2.5 sm:col-span-2`}
+                placeholder="Narration / notes"
+                value={form.narration}
+                onChange={(e) => setForm({ ...form, narration: e.target.value })}
+              />
+            )}
           </div>
           <label className="flex items-center gap-2 text-sm text-[var(--color-jewelry-black,#1a1814)]">
             <input
