@@ -86,7 +86,7 @@ const {
     assertNoteNarrationIfRequired,
 } = require('./resellerErpNoteNarrations');
 const { registerApprovalIssueRoutes } = require('./resellerErpApproval');
-const { registerMetalIssueRoutes } = require('./resellerErpMetalIssue');
+const { registerMetalIssueRoutes, enrichMetalIssueBillForClient } = require('./resellerErpMetalIssue');
 const {
     registerShadowRoutes,
     createShadowBillFromBillingPayload,
@@ -1862,7 +1862,9 @@ function registerResellerErpRoutes(app, deps) {
             if (String(rows[0].bill_type || '').toLowerCase() === 'approval') {
                 if (denyUnlessApprovalModule(req, res)) return;
             }
-            res.json({ bill: mapBill(rows[0]) });
+            let bill = mapBill(rows[0]);
+            bill = await enrichMetalIssueBillForClient(query, req.user.id, bill);
+            res.json({ bill });
         } catch (e) {
             console.error('erp bill get:', e);
             res.status(500).json({ error: e.message || 'Failed to load bill' });

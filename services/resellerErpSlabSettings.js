@@ -449,6 +449,32 @@ async function loadSlabSettings(query, resellerUserId) {
     return mapSettings(rows[0]);
 }
 
+/** CRM / import slab cell → internal key (honours shop labels e.g. SPOT → R1). */
+function resolveCustomerRateSlab(raw, slabSettings) {
+    const settings =
+        slabSettings && typeof slabSettings === 'object'
+            ? {
+                  enabled_keys: parseEnabled(slabSettings.enabled_keys),
+                  labels: parseLabels(slabSettings.labels),
+              }
+            : mapSettings(null);
+    const enabled = settings.enabled_keys?.length ? settings.enabled_keys : [...SLAB_KEYS];
+    const key = normalizeKey(raw);
+    if (key && enabled.includes(key)) return key;
+    if (key && !enabled.includes(key)) return enabled[0] || 'R';
+    const token = String(raw || '').trim();
+    if (!token) return enabled[0] || 'R';
+    const upper = token.toUpperCase();
+    const labels = settings.labels || DEFAULT_LABELS;
+    for (const k of enabled) {
+        const lab = String(labels[k] || DEFAULT_LABELS[k] || '')
+            .trim()
+            .toUpperCase();
+        if (lab && lab === upper) return k;
+    }
+    return enabled[0] || 'R';
+}
+
 function registerResellerErpSlabSettingsRoutes(app, { query, pool, checkAuth, requireJson, erpGate }) {
     ensureSlabSettingsSchema(pool).catch((e) => console.warn('slab settings schema:', e.message));
 
@@ -646,6 +672,7 @@ module.exports = {
     SLAB_KEYS,
     DEFAULT_LABELS,
     loadSlabSettings,
+    resolveCustomerRateSlab,
     importCustomerSlabsFromRows,
     registerResellerErpSlabSettingsRoutes,
 };

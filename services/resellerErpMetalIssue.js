@@ -167,7 +167,14 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
         customerMobile: customerRow?.mobile ? String(customerRow.mobile).trim() : undefined,
         customerGst: customerRow?.gstin ? String(customerRow.gstin).trim() : undefined,
         pan: customerRow?.pan ? String(customerRow.pan).trim() : undefined,
-        customerPan: customerRow?.pan ? String(customerRow.pan).trim() : undefined,
+        customerPan:
+            (customerRow?.pan ? String(customerRow.pan).trim() : '') ||
+            panFromGstin(customerRow?.gstin) ||
+            undefined,
+        pan:
+            (customerRow?.pan ? String(customerRow.pan).trim() : '') ||
+            panFromGstin(customerRow?.gstin) ||
+            undefined,
         ledger_reference_no: ledgerRef || undefined,
     };
 
@@ -230,6 +237,14 @@ const {
     assertMetalIssueNarrationIfRequired,
 } = require('./resellerErpMetalIssueNarrations');
 
+function panFromGstin(gstin) {
+    const g = String(gstin || '')
+        .trim()
+        .toUpperCase();
+    if (g.length !== 15) return '';
+    return g.slice(2, 12);
+}
+
 async function loadCustomerSnapshot(query, resellerUserId, customerId) {
     const id = Number(customerId);
     if (!Number.isFinite(id) || id <= 0) return null;
@@ -239,6 +254,33 @@ async function loadCustomerSnapshot(query, resellerUserId, customerId) {
         [id, resellerUserId],
     );
     return rows[0] || null;
+}
+
+/** Fill TO-block fields on metal_issue bills from CRM when session snapshot is missing (older SIVs). */
+async function enrichMetalIssueBillForClient(query, resellerUserId, bill) {
+    if (!bill || String(bill.bill_type || '').toLowerCase() !== 'metal_issue') return bill;
+    const session =
+        bill.session && typeof bill.session === 'object' ? { ...bill.session } : {};
+    const hasAddress = trimStr(session.customerAddress, 4000);
+    const hasGst = trimStr(session.customerGst, 20);
+    const hasMobile = trimStr(session.customerMobile, 32);
+    const hasPan = trimStr(session.customerPan || session.pan, 20);
+    if (hasAddress && hasGst && hasMobile && hasPan) {
+        return bill;
+    }
+    const customerId = bill.customer_id != null ? Number(bill.customer_id) : null;
+    if (!Number.isFinite(customerId) || customerId <= 0) return bill;
+    const row = await loadCustomerSnapshot(query, resellerUserId, customerId);
+    if (!row) return bill;
+    if (!hasAddress && row.address) session.customerAddress = String(row.address).trim();
+    if (!hasMobile && row.mobile) session.customerMobile = String(row.mobile).trim();
+    if (!hasGst && row.gstin) session.customerGst = String(row.gstin).trim();
+    const pan = trimStr(row.pan, 20) || panFromGstin(row.gstin);
+    if (!hasPan && pan) {
+        session.customerPan = pan;
+        session.pan = pan;
+    }
+    return { ...bill, session };
 }
 
 function registerMetalIssueRoutes(app, deps) {
@@ -285,4 +327,5 @@ module.exports = {
     deleteLinkedMetalIssueBill,
     registerMetalIssueRoutes,
     assertMetalIssueNarrationIfRequired,
+    enrichMetalIssueBillForClient,
 };

@@ -7,6 +7,42 @@ import { formatPdfAddressLines } from '@/lib/erp-customer-address-format'
 import type { ErpBill, ErpBillLine } from '@/components/reseller/erp/erp-ui'
 import type { ErpBillSession } from '@/lib/erp-bill-session'
 import type { ErpGstSettings } from '@/lib/erp-tax-invoice-pdf-document'
+import type { ErpCustomer } from '@/components/reseller/erp/erp-ui'
+
+function panFromGstin(gstin: string | null | undefined): string {
+  const g = String(gstin || '')
+    .trim()
+    .toUpperCase()
+  if (g.length !== 15) return ''
+  return g.slice(2, 12)
+}
+
+async function enrichMetalIssueBillFromCrm(bill: ErpBill): Promise<ErpBill> {
+  const session = { ...((bill.session || {}) as Record<string, unknown>) }
+  const hasAddress = String(session.customerAddress || '').trim()
+  const hasGst = String(session.customerGst || '').trim()
+  if (hasAddress && hasGst) return bill
+  if (!bill.customer_id) return bill
+  try {
+    const axios = (await import('@/lib/axios')).default
+    const res = await axios.get<{ customers: ErpCustomer[] }>('/api/reseller/erp/customers', {
+      params: { id: bill.customer_id, limit: 1 },
+    })
+    const c = res.data.customers?.[0]
+    if (!c) return bill
+    if (!hasAddress && c.address) session.customerAddress = c.address
+    if (!String(session.customerMobile || '').trim() && c.mobile) session.customerMobile = c.mobile
+    if (!hasGst && c.gstin) session.customerGst = c.gstin
+    const pan = String(c.pan || '').trim() || panFromGstin(c.gstin)
+    if (!String(session.customerPan || session.pan || '').trim() && pan) {
+      session.customerPan = pan
+      session.pan = pan
+    }
+    return { ...bill, session }
+  } catch {
+    return bill
+  }
+}
 
 const BORDER = '#1a1814'
 
@@ -97,7 +133,7 @@ export async function previewMetalIssuePdf(opts: {
   shopName?: string
   gst?: ErpGstSettings | null
 }): Promise<void> {
-  const bill = opts.bill
+  const bill = await enrichMetalIssueBillFromCrm(opts.bill)
   const session = (bill.session || {}) as ErpBillSession & Record<string, unknown>
   const line = (bill.lines || [])[0] as ErpBillLine | undefined
   const gross = Number(line?.originalWeightGm ?? line?.gross_weight ?? session.gross_wt_gm) || 0
@@ -119,14 +155,15 @@ export async function previewMetalIssuePdf(opts: {
   const shopPhone = String(gst.phone || '').trim()
   const shopGstin = String(gst.gstin || '').trim()
   const billDate = formatErpDateDdMmYyyy(bill.bill_date || bill.created_at)
-  const refNo = String(session.ledger_reference_no || bill.notes || '—').trim() || '—'
+  const refNo = String(session.ledger_reference_no || '').trim() || '—'
 
   const customerName = sanitizePdfText(bill.customer_name || 'Customer')
   const custAddress = formatPdfAddressLines(
     String(session.customerAddress || session.address || ''),
   )
   const custMobile = String(session.customerMobile || session.mobile || '').trim()
-  const custPan = String(session.customerPan || session.pan || '').trim()
+  const custPan =
+    String(session.customerPan || session.pan || '').trim() || panFromGstin(session.customerGst)
   const custGst = String(session.customerGst || '').trim()
 
   const doc = (
@@ -176,7 +213,11 @@ export async function previewMetalIssuePdf(opts: {
           ))}
           {custMobile ? <Text style={{ marginTop: 2, fontSize: 7.5 }}>MOB: {sanitizePdfText(custMobile)}</Text> : null}
           {custPan ? <Text style={{ marginTop: 2, fontSize: 7.5 }}>PAN NO: {sanitizePdfText(custPan)}</Text> : null}
-          {custGst ? <Text style={{ marginTop: 2, fontSize: 7.5 }}>GST NO: {sanitizePdfText(custGst)}</Text> : null}
+          {custGst ? (
+            <Text style={{ marginTop: 2, fontSize: 7.5 }}>
+              Party GSTIN: {sanitizePdfText(custGst)}
+            </Text>
+          ) : null}
         </View>
 
         <View style={styles.table}>
