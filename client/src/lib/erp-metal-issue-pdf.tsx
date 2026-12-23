@@ -104,7 +104,7 @@ const styles = StyleSheet.create({
     fontSize: 8,
     fontFamily: 'Helvetica-Bold',
     fontWeight: 'bold',
-    textAlign: 'center',
+    textAlign: 'left',
   },
   valueRow: {
     marginTop: 8,
@@ -136,12 +136,11 @@ export async function previewMetalIssuePdf(opts: {
   const bill = await enrichMetalIssueBillFromCrm(opts.bill)
   const session = (bill.session || {}) as ErpBillSession & Record<string, unknown>
   const line = (bill.lines || [])[0] as ErpBillLine | undefined
-  const gross = Number(line?.originalWeightGm ?? line?.gross_weight ?? session.gross_wt_gm) || 0
   const net = Number(line?.weightGm ?? session.metal_gm) || 0
   const purity = Number(line?.purity ?? session.metal_pct) || 100
   const rate = Number(line?.ratePerGram ?? session.metal_rate_per_g) || 0
   const total = Number(bill.total_inr) || 0
-  const particulars = `${String(line?.name || 'Metal').trim()}, Pcs: 1`
+  const particulars = String(line?.name || line?.invoice_item_name || 'Metal').trim()
   const hsn = String(
     line?.hsn_code ?? line?.hsn ?? session.metal_issue_hsn ?? '711299',
   )
@@ -222,24 +221,22 @@ export async function previewMetalIssuePdf(opts: {
 
         <View style={styles.table}>
           <View style={styles.thr}>
-            <Text style={[styles.th, { width: '6%' }]}>Sl No</Text>
-            <Text style={[styles.th, { width: '26%' }]}>Particulars</Text>
-            <Text style={[styles.th, { width: '9%' }]}>HSN</Text>
-            <Text style={[styles.th, { width: '8%' }]}>Purity</Text>
-            <Text style={[styles.th, { width: '14%' }]}>Gross WT</Text>
+            <Text style={[styles.th, { width: '7%' }]}>Sl No</Text>
+            <Text style={[styles.th, { width: '32%' }]}>Particulars</Text>
+            <Text style={[styles.th, { width: '10%' }]}>HSN</Text>
+            <Text style={[styles.th, { width: '10%' }]}>Purity</Text>
             <Text style={[styles.th, { width: '14%' }]}>Net wt</Text>
-            <Text style={[styles.th, { width: '11%' }]}>Rate</Text>
-            <Text style={[styles.th, { width: '12%' }, styles.last]}>Total Wt</Text>
+            <Text style={[styles.th, { width: '12%' }]}>Rate</Text>
+            <Text style={[styles.th, { width: '15%' }, styles.last]}>Total Wt</Text>
           </View>
           <View style={styles.tr}>
-            <Text style={[styles.td, { width: '6%' }]}>1.</Text>
-            <Text style={[styles.td, styles.tdLeft, { width: '26%' }]}>{sanitizePdfText(particulars)}</Text>
-            <Text style={[styles.td, { width: '9%' }]}>{sanitizePdfText(hsn)}</Text>
-            <Text style={[styles.td, { width: '8%' }]}>{purity.toFixed(1)}</Text>
-            <Text style={[styles.td, { width: '14%' }]}>{gross.toFixed(3)}</Text>
+            <Text style={[styles.td, { width: '7%' }]}>1.</Text>
+            <Text style={[styles.td, styles.tdLeft, { width: '32%' }]}>{sanitizePdfText(particulars)}</Text>
+            <Text style={[styles.td, { width: '10%' }]}>{sanitizePdfText(hsn)}</Text>
+            <Text style={[styles.td, { width: '10%' }]}>{purity.toFixed(1)}</Text>
             <Text style={[styles.td, { width: '14%' }]}>{net.toFixed(3)}</Text>
-            <Text style={[styles.td, { width: '11%' }]}>{rate > 0 ? rate.toFixed(2) : '—'}</Text>
-            <Text style={[styles.td, { width: '12%' }, styles.last]}>{net.toFixed(3)}</Text>
+            <Text style={[styles.td, { width: '12%' }]}>{rate > 0 ? rate.toFixed(2) : '—'}</Text>
+            <Text style={[styles.td, { width: '15%' }, styles.last]}>{net.toFixed(3)}</Text>
           </View>
         </View>
 
