@@ -231,14 +231,20 @@ export function ErpSlabsWorkspace() {
   const isGoldMetal = wantMetalBucket(metalType) === 'gold'
 
   const purityOptions = useMemo(() => {
-    if (!isGoldMetal || !styleRow) return []
+    if (!styleRow) return []
+    const skuFilter =
+      selectedSkus.length > 0
+        ? new Set(selectedSkus.map((s) => String(s).trim().toUpperCase()))
+        : null
     const set = new Set<string>()
     for (const sk of styleRow.skus || []) {
       if (!metalMatch(sk.metal_type || styleRow.metal_type, metalType)) continue
+      const code = String(sk.sku || '').trim().toUpperCase()
+      if (skuFilter && code && !skuFilter.has(code)) continue
       if (sk.purity != null && Number.isFinite(Number(sk.purity))) set.add(String(sk.purity))
     }
     return [...set].sort((a, b) => Number(b) - Number(a))
-  }, [styleRow, metalType, isGoldMetal])
+  }, [styleRow, metalType, selectedSkus])
 
   useEffect(() => {
     if (!styleRow) {
@@ -257,6 +263,12 @@ export function ErpSlabsWorkspace() {
   useEffect(() => {
     setSlabPurity('')
   }, [styleCode, metalType])
+
+  useEffect(() => {
+    if (purityOptions.length === 1) {
+      setSlabPurity(purityOptions[0])
+    }
+  }, [purityOptions])
 
   const saveShopSlabs = async () => {
     const enabled_keys = ERP_SLAB_KEYS.filter((k) => enabled[k])
@@ -304,7 +316,7 @@ export function ErpSlabsWorkspace() {
         customer_id: selectedCustomer.id,
         metal_type: metalType,
         style_code: styleCode.trim(),
-        purity: isGoldMetal ? numOrUndef(slabPurity) : undefined,
+        purity: numOrUndef(slabPurity),
         mc_type: mcType.trim() || undefined,
         wastage_pct: numOrUndef(rates.wastage_pct),
         mc_rate: numOrUndef(rates.mc_rate),
@@ -624,17 +636,29 @@ export function ErpSlabsWorkspace() {
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {isGoldMetal ? (
+          {isGoldMetal || purityOptions.length > 0 ? (
             <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
               Purity %
+              {isGoldMetal ? (
+                <span className="ml-1 text-[var(--kc-accent,#c41e3a)]">*</span>
+              ) : (
+                <span className="font-normal text-[var(--color-jewelry-black,#1a1814)]/40">
+                  {' '}
+                  optional — blank matches all purities
+                </span>
+              )}
               <div className="mt-1">
                 <ErpBillingSuggestField
                   value={slabPurity}
-                  placeholder="91.7 / 75 / 37.5…"
-                  options={
-                    purityOptions.length ? purityOptions : ['91.7', '75', '37.5']
+                  placeholder={
+                    isGoldMetal ? '91.7 / 75 / 37.5…' : purityOptions.length === 1 ? purityOptions[0] : '92.5…'
                   }
-                  emptyText="Enter purity or pick from list"
+                  options={
+                    purityOptions.length ? purityOptions : isGoldMetal ? ['91.7', '75', '37.5'] : []
+                  }
+                  emptyText={
+                    isGoldMetal ? 'Enter purity or pick from list' : 'Leave blank for all purities on this SKU'
+                  }
                   inputClassName={erpInputCls}
                   onChange={setSlabPurity}
                   onCommit={(v) => setSlabPurity(v.replace(/[^\d.]/g, ''))}

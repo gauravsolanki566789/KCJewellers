@@ -92,7 +92,11 @@ export function matchCustomerSlab(
   if (linePurity != null) {
     const exact = withPurity.find((r) => purityNear(Number(r.purity), linePurity))
     if (exact) return exact
-    // Do not fall back to another karat (e.g. 37.5 when bill line is 75).
+    // Style-level slab with blank purity applies to all karats (typical silver 92.5 stock).
+    if (withoutPurity.length) return withoutPurity[0]
+    // Gold SKU has multiple karat rows — wait until purity matches a row.
+    if (metal === 'GOLD' && withPurity.length > 1) return null
+    if (withPurity.length === 1) return withPurity[0]
     return null
   }
 
