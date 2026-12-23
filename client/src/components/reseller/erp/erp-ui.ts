@@ -187,6 +187,8 @@ export type ErpBillLine = {
   invoiceMergedShippingInr?: number
   /** HSN code for tax invoice */
   hsn_code?: string | null
+  /** Alias stored on some bill types (e.g. metal issue SIV). */
+  hsn?: string | null
   /** Manual billing row (A/S/B/G shortcut — no barcode) */
   manualEntry?: boolean
   /** True while A/S/B/G stacked editor is open; collapses to the normal table row when done */

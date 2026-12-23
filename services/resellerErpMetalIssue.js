@@ -16,6 +16,50 @@ function trimStr(v, max) {
     return max ? s.slice(0, max) : s;
 }
 
+const DEFAULT_METAL_ISSUE_NAME = 'Waste and Scrap of precious metals';
+const DEFAULT_METAL_ISSUE_HSN = '711299';
+
+function parseSettingsGst(raw) {
+    let settings = raw;
+    if (typeof settings === 'string') {
+        try {
+            settings = JSON.parse(settings);
+        } catch {
+            settings = {};
+        }
+    }
+    if (!settings || typeof settings !== 'object') return {};
+    const gst = settings.gst;
+    return gst && typeof gst === 'object' ? gst : {};
+}
+
+async function resolveMetalIssueLine(query, resellerUserId, opts = {}) {
+    let name = trimStr(opts.metal_issue_item_name || opts.item_name, 255);
+    let hsn = trimStr(opts.metal_issue_hsn || opts.hsn, 20);
+    if (name && hsn) return { name, hsn };
+
+    const rows = await query(
+        `SELECT settings FROM reseller_erp_settings WHERE reseller_user_id = $1 LIMIT 1`,
+        [resellerUserId],
+    );
+    const gst = parseSettingsGst(rows[0]?.settings);
+    const saved = gst.metalIssue && typeof gst.metalIssue === 'object' ? gst.metalIssue : {};
+    name = trimStr(saved.name, 255);
+    hsn = trimStr(saved.hsn, 20);
+    if (name && hsn) return { name, hsn };
+
+    const items = Array.isArray(gst.invoiceItems) ? gst.invoiceItems : [];
+    for (const it of items) {
+        const label = String(it?.name || '').toLowerCase();
+        if (label.includes('waste') && label.includes('scrap')) {
+            const n = trimStr(it.name, 255);
+            const h = trimStr(it.hsn, 20);
+            if (n && h) return { name: n, hsn: h };
+        }
+    }
+    return { name: DEFAULT_METAL_ISSUE_NAME, hsn: DEFAULT_METAL_ISSUE_HSN };
+}
+
 async function nextSivNumber(query, userId) {
     const rows = await query(
         `SELECT bill_number FROM reseller_erp_bills
@@ -78,9 +122,12 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
 
     const billNumber = await nextSivNumber(query, resellerUserId);
     const billDate = normDateIso(opts.entry_date || entry.entry_date) || new Date().toISOString().slice(0, 10);
+    const issueLine = await resolveMetalIssueLine(query, resellerUserId, opts);
     const line = {
-        name: 'Waste and Scrap of precious metals',
-        hsn: '711299',
+        name: issueLine.name,
+        hsn: issueLine.hsn,
+        hsn_code: issueLine.hsn,
+        invoice_item_name: issueLine.name,
         qty: 1,
         weightGm: round3(metalGm),
         originalWeightGm: round3(grossGm),
@@ -112,6 +159,8 @@ async function createMetalIssueFromLedgerEntry(query, resellerUserId, opts = {})
         igst_inr: 0,
         gst_total_inr: gstAmt,
         estimateNarration: trimStr(opts.narration || entry.narration, 2000) || undefined,
+        metal_issue_item_name: issueLine.name,
+        metal_issue_hsn: issueLine.hsn,
     };
 
     const rows = await query(

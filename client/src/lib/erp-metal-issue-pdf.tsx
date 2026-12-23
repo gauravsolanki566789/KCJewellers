@@ -92,7 +92,16 @@ export async function previewMetalIssuePdf(opts: {
             <Text style={[styles.td, { width: '28%' }]}>
               {sanitizePdfText(line?.name || 'Waste and Scrap of precious metals')}
             </Text>
-            <Text style={[styles.td, { width: '10%' }]}>711299</Text>
+            <Text style={[styles.td, { width: '10%' }]}>
+              {sanitizePdfText(
+                String(
+                  line?.hsn_code ??
+                    line?.hsn ??
+                    (session as { metal_issue_hsn?: string }).metal_issue_hsn ??
+                    '711299',
+                ),
+              )}
+            </Text>
             <Text style={[styles.td, { width: '7%' }, styles.right]}>1</Text>
             <Text style={[styles.td, { width: '12%' }, styles.right]}>{gross.toFixed(3)}</Text>
             <Text style={[styles.td, { width: '12%' }, styles.right]}>{net.toFixed(3)}</Text>

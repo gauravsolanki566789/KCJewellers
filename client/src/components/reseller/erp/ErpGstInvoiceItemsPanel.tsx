@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import axios from '@/lib/axios'
+import {
+  DEFAULT_METAL_ISSUE_LINE,
+  resolveMetalIssueLineFromGstSettings,
+} from '@/lib/erp-metal-issue-defaults'
 import { erpBtnGhost, erpBtnPrimary, erpCardCls, erpErr, erpInputCls, useErpErrorFlash, useErpFlash } from '@/components/reseller/erp/erp-ui'
 import { Loader2, Plus, Save, Trash2 } from 'lucide-react'
 
@@ -28,6 +32,8 @@ function newId() {
 
 export function ErpGstInvoiceItemsPanel() {
   const [items, setItems] = useState<GstInvoiceItem[]>([])
+  const [metalIssueName, setMetalIssueName] = useState(DEFAULT_METAL_ISSUE_LINE.name)
+  const [metalIssueHsn, setMetalIssueHsn] = useState(DEFAULT_METAL_ISSUE_LINE.hsn)
   const [mounted, setMounted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -37,15 +43,16 @@ export function ErpGstInvoiceItemsPanel() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await axios.get<{ settings?: { gst?: { invoiceItems?: GstInvoiceItem[] } } }>(
-        '/api/reseller/erp/settings',
-      )
-      const saved = res.data.settings?.gst?.invoiceItems
-      if (Array.isArray(saved) && saved.length) {
-        setItems(saved.map((it) => ({ id: it.id || newId(), name: it.name || '', hsn: it.hsn || '', mrp: !!it.mrp })))
-      } else {
-        setItems(DEFAULT_ITEMS)
-      }
+      const res = await axios.get<{
+        settings?: { gst?: { invoiceItems?: GstInvoiceItem[]; metalIssue?: { name?: string; hsn?: string } } }
+      }>('/api/reseller/erp/settings')
+      const gst = res.data.settings?.gst
+      const saved = gst?.invoiceItems
+      const itemRows = Array.isArray(saved) && saved.length ? saved : DEFAULT_ITEMS
+      setItems(itemRows.map((it) => ({ id: it.id || newId(), name: it.name || '', hsn: it.hsn || '', mrp: !!it.mrp })))
+      const mi = resolveMetalIssueLineFromGstSettings(gst)
+      setMetalIssueName(mi.name)
+      setMetalIssueHsn(mi.hsn)
     } catch {
       /* keep defaults */
     } finally {
@@ -80,10 +87,14 @@ export function ErpGstInvoiceItemsPanel() {
               hsn: it.hsn.trim(),
               mrp: !!it.mrp,
             })),
+            metalIssue: {
+              name: metalIssueName.trim() || DEFAULT_METAL_ISSUE_LINE.name,
+              hsn: metalIssueHsn.trim() || DEFAULT_METAL_ISSUE_LINE.hsn,
+            },
           },
         },
       })
-      setMsg('Invoice item categories saved.')
+      setMsg('Invoice item categories and metal issue (SIV) defaults saved.')
     } catch (e) {
       setErr(erpErr(e))
     } finally {
@@ -173,6 +184,59 @@ export function ErpGstInvoiceItemsPanel() {
             ))}
           </tbody>
         </table>
+      </div>
+      <div className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#faf8f4)]/50 p-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
+          Metal issue (SIV) — default line
+        </p>
+        <p className="mt-1 text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+          Used on new SIV bills from Ledger → Metal issued. You can override per entry on the payment form.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+            Description of goods
+            <input
+              className={`${erpInputCls} mt-1`}
+              value={metalIssueName}
+              onChange={(e) => setMetalIssueName(e.target.value)}
+              placeholder={DEFAULT_METAL_ISSUE_LINE.name}
+            />
+          </label>
+          <label className="text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+            HSN
+            <input
+              className={`${erpInputCls} mt-1`}
+              value={metalIssueHsn}
+              onChange={(e) => setMetalIssueHsn(e.target.value.replace(/\s/g, ''))}
+              placeholder="711299"
+            />
+          </label>
+        </div>
+        {items.length > 0 ? (
+          <label className="mt-3 block text-xs text-[var(--color-jewelry-black,#1a1814)]/55">
+            Copy from category
+            <select
+              className={`${erpInputCls} mt-1`}
+              value=""
+              onChange={(e) => {
+                const id = e.target.value
+                if (!id) return
+                const hit = items.find((it) => it.id === id)
+                if (hit) {
+                  setMetalIssueName(hit.name)
+                  setMetalIssueHsn(hit.hsn)
+                }
+              }}
+            >
+              <option value="">Pick invoice item…</option>
+              {items.map((it) => (
+                <option key={it.id} value={it.id}>
+                  {it.name} · {it.hsn}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={erpBtnGhost} onClick={addRow}>

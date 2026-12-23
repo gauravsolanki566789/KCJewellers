@@ -1540,6 +1540,8 @@ function registerResellerErpLedgerRoutes(app, deps) {
                         customer_id: customerId,
                         narration,
                         entry_date: entryDate,
+                        metal_issue_item_name: trimStr(req.body.metal_issue_item_name, 255),
+                        metal_issue_hsn: trimStr(req.body.metal_issue_hsn, 20),
                     });
                 } catch (me) {
                     console.warn('metal issue SIV create:', me.message);
