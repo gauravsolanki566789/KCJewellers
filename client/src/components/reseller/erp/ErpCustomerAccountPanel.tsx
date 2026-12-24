@@ -42,6 +42,7 @@ export type CustomerAccountTx = {
   bill_id?: number
   ledger_entry_id?: number
   metal_ledger_mode?: boolean
+  payment_mode?: string | null
   virtual_metal_inr?: boolean
   virtual_metal_show_inr_credit?: boolean
   staff_name?: string | null
@@ -66,16 +67,22 @@ export type CustomerAccountData = {
   transactions: CustomerAccountTx[]
 }
 
-function formatMetalTypeLabel(tx: CustomerAccountTx): string {
+function txHasMetalMovement(tx: CustomerAccountTx): boolean {
   const w = Number(tx.weight_gm) || 0
-  const hasMetal =
+  return (
     Math.abs(w) >= 0.0005 ||
     Math.abs(tx.debit_metal_gm ?? 0) >= 0.0005 ||
-    Math.abs(tx.credit_metal_gm ?? 0) >= 0.0005
-  if (!hasMetal) return ''
+    Math.abs(tx.credit_metal_gm ?? 0) >= 0.0005 ||
+    String(tx.payment_mode || '').toLowerCase() === 'metal'
+  )
+}
+
+function formatMetalTypeLabel(tx: CustomerAccountTx): string {
+  if (!txHasMetalMovement(tx)) return ''
   const s = String(tx.jewellery_metal || '').trim().toLowerCase()
   if (s === 'gold') return 'Gold'
   if (s === 'silver') return 'Silver'
+  if (tx.metal_ledger_mode || (tx.kind === 'sale' && (tx.weight_gm || 0) > 0)) return 'Silver'
   return ''
 }
 
@@ -128,6 +135,11 @@ export function ErpCustomerAccountPanel({
   const [filterFrom, setFilterFrom] = useState(from)
   const [filterTo, setFilterTo] = useState(to)
   const [onDate, setOnDate] = useState('')
+
+  const showMetalTypeColumn = useMemo(() => {
+    if (metalView) return true
+    return (account?.transactions || []).some((t) => Boolean(formatMetalTypeLabel(t)))
+  }, [metalView, account?.transactions])
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -392,6 +404,69 @@ export function ErpCustomerAccountPanel({
     }
   }
 
+  const setOfficialBillLedgerMode = async (billId: number, mode: 'metal' | 'amount') => {
+    const label =
+      mode === 'metal'
+        ? 'Convert this sale on the ledger to metal owed (g) + MC (₹)? The bill PDF/total stays the same; only the customer statement splits weight and MC.'
+        : 'Show this sale as the full bill amount (₹) on the ledger again?'
+    if (!(await appConfirm(label))) return
+    setBusy(true)
+    try {
+      const res = await axios.post<{
+        metal_owed_gm?: number
+        mc_owed_inr?: number
+        mc_inr?: number
+        amount_inr?: number
+      }>(`/api/reseller/erp/bills/${billId}/ledger-mode`, { mode })
+      if (mode === 'metal') {
+        const gm = res.data.metal_owed_gm ?? 0
+        const mc = res.data.mc_owed_inr ?? res.data.mc_inr ?? 0
+        appAlert(
+          `Ledger: ${gm.toFixed(3)} g metal + ₹${Math.round(mc).toLocaleString('en-IN')} MC/GST.`,
+          'success',
+        )
+      } else {
+        appAlert('Sale shown as full ₹ amount on the ledger.', 'success')
+      }
+      if (selected) await loadAccount(selected)
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const applyMetalRateCut = async (ledgerEntryId: number, jewelleryMetal?: string | null) => {
+    const metalWord = jewelleryMetal === 'gold' ? 'Gold' : jewelleryMetal === 'silver' ? 'Silver' : 'Metal'
+    const rateStr = await appPrompt(`${metalWord} rate cut — ₹/g:`, '160')
+    if (rateStr == null || !rateStr.trim()) return
+    const rate = Number(rateStr.replace(/[,₹\s]/g, ''))
+    if (!Number.isFinite(rate) || rate <= 0) {
+      appAlert('Enter a valid rate.', 'error')
+      return
+    }
+    if (
+      !(await appConfirm(
+        `Apply ₹${rate}/g to this metal receipt? Metal balance for cleared grams goes to 0; excess is valued into ₹ balance.`,
+      ))
+    ) {
+      return
+    }
+    setBusy(true)
+    try {
+      await axios.post(`/api/reseller/erp/ledger/entries/${ledgerEntryId}/apply-metal-rate`, {
+        metal_rate_per_g: rate,
+        jewellery_metal: jewelleryMetal || undefined,
+      })
+      appAlert('Rate cut applied.', 'success')
+      if (selected) await loadAccount(selected)
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const setShadowLedgerMode = async (shadowBillId: number, mode: 'metal' | 'amount') => {
     const label =
       mode === 'metal'
@@ -589,12 +664,27 @@ export function ErpCustomerAccountPanel({
             </button>
           </div>
           <div className="overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)]">
-            <table className="w-full min-w-[720px] table-fixed text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
+            <table className="w-full min-w-[760px] table-fixed text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
+              <colgroup>
+                <col className="w-[4.5rem]" />
+                <col className="w-[3.5rem]" />
+                {showMetalTypeColumn ? <col className="w-[4rem]" /> : null}
+                <col className="w-[4.5rem]" />
+                <col />
+                <col className="w-[4.5rem]" />
+                <col className="w-[5.5rem]" />
+                <col className="w-[5.5rem]" />
+                <col className="w-[6rem]" />
+                {metalView ? <col className="w-[5rem]" /> : null}
+                {metalView && account.summary.has_gold_metal ? <col className="w-[4.5rem]" /> : null}
+                {metalView && account.summary.has_silver_metal ? <col className="w-[4.5rem]" /> : null}
+                {metalView ? <col className="w-[5.5rem]" /> : null}
+              </colgroup>
               <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
                 <tr>
-                  <th className="px-2.5 py-2.5 sm:px-3">Date</th>
-                  <th className="px-2.5 py-2.5 sm:px-3">Type</th>
-                  {metalView ? <th className="px-2.5 py-2.5 sm:px-3">Metal type</th> : null}
+                  <th className="px-2 py-2.5 sm:px-2.5">Date</th>
+                  <th className="px-2 py-2.5 sm:px-2.5">Type</th>
+                  {showMetalTypeColumn ? <th className="px-2 py-2.5 sm:px-2.5">Metal</th> : null}
                   <th className="px-2.5 py-2.5 sm:px-3">Bill / ref</th>
                   <th className="px-2.5 py-2.5 sm:px-3">Description</th>
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Weight</th>
@@ -616,8 +706,8 @@ export function ErpCustomerAccountPanel({
                   <tr key={`${t.date}-${t.ref}-${i}`} className="border-t border-[var(--color-slate-700,#e8e4df)]/60">
                     <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-3">{formatErpDateDdMmYyyy(t.date)}</td>
                     <td className="px-2.5 py-2.5 sm:px-3">{formatLedgerTransactionKind(t.kind)}</td>
-                    {metalView ? (
-                      <td className="px-2.5 py-2.5 capitalize sm:px-3">
+                    {showMetalTypeColumn ? (
+                      <td className="px-2 py-2.5 text-[11px] font-medium capitalize sm:px-2.5">
                         {formatMetalTypeLabel(t) || '—'}
                       </td>
                     ) : null}
@@ -676,15 +766,32 @@ export function ErpCustomerAccountPanel({
                           </button>
                         ) : null}
                         {metalLedgerEnabled &&
+                        t.kind === 'sale' &&
+                        t.bill_id &&
+                        !t.shadow_bill_id ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="mb-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-900"
+                            onClick={() =>
+                              void setOfficialBillLedgerMode(t.bill_id!, t.metal_ledger_mode ? 'amount' : 'metal')
+                            }
+                          >
+                            {t.metal_ledger_mode ? '₹ only' : 'Metal+MC'}
+                          </button>
+                        ) : null}
+                        {metalLedgerEnabled &&
                         (t.kind === 'sale' || t.kind === 'credit' || t.kind === 'sales_return') &&
                         t.bill_id &&
+                        !t.shadow_bill_id &&
+                        !t.metal_ledger_mode &&
                         (t.debit > 0 || t.credit > 0) &&
                         (t.debit_metal_gm ?? 0) <= 0 &&
                         (t.credit_metal_gm ?? 0) <= 0 ? (
                           <button
                             type="button"
                             disabled={busy}
-                            className="mb-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-900"
+                            className="mb-1 whitespace-nowrap rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 py-1 text-[9px] font-semibold text-[#1a1814]"
                             onClick={() =>
                               void convertInrToMetal({
                                 billId: t.bill_id,
@@ -692,12 +799,14 @@ export function ErpCustomerAccountPanel({
                               })
                             }
                           >
-                            Convert ₹→metal
+                            ₹→metal (full)
                           </button>
                         ) : null}
                         {metalLedgerEnabled &&
                         t.kind === 'sale' &&
                         t.bill_id &&
+                        !t.shadow_bill_id &&
+                        !t.metal_ledger_mode &&
                         (t.debit_metal_gm ?? 0) > 0 &&
                         t.debit <= 0 ? (
                           <button
@@ -706,7 +815,25 @@ export function ErpCustomerAccountPanel({
                             className="mb-1 whitespace-nowrap rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 py-1 text-[9px] font-semibold text-[#1a1814]"
                             onClick={() => void revertBillMetalToInr(t.bill_id!)}
                           >
-                            Convert metal→₹
+                            Metal→₹
+                          </button>
+                        ) : null}
+                        {metalLedgerEnabled &&
+                        t.ledger_entry_id &&
+                        t.weight_gm &&
+                        t.weight_gm > 0 &&
+                        !t.virtual_metal_inr &&
+                        (t.kind === 'payment_in' ||
+                          t.kind === 'payment_out' ||
+                          t.kind === 'purchase' ||
+                          String(t.payment_mode || '').toLowerCase() === 'metal') ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="mb-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-900"
+                            onClick={() => void applyMetalRateCut(t.ledger_entry_id!, t.jewellery_metal)}
+                          >
+                            Rate cut
                           </button>
                         ) : null}
                         {metalLedgerEnabled &&

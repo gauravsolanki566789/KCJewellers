@@ -51,7 +51,11 @@ const {
     isFixedAssetMetalRow,
     normalizeJewelleryMetal,
 } = require('./erpLedgerMetal');
-const { getCustomerBalancesBeforeLedgerEntry, loadShopDaybookOpening } = require('./resellerErpCustomerAccount');
+const {
+    getCustomerBalancesBeforeLedgerEntry,
+    loadShopDaybookOpening,
+    setOfficialBillLedgerMode,
+} = require('./resellerErpCustomerAccount');
 const {
     createMetalIssueFromLedgerEntry,
     deleteLinkedMetalIssueBill,
@@ -1737,6 +1741,15 @@ function registerResellerErpLedgerRoutes(app, deps) {
                     }
                 }
                 session = session && typeof session === 'object' ? session : {};
+                if (session.metal_bill === true || session.metalBill === true) {
+                    const result = await setOfficialBillLedgerMode(query, req.user.id, billId, 'amount');
+                    return res.json({
+                        success: true,
+                        bill_id: billId,
+                        bill_number: bill.bill_number,
+                        amount_inr: result.amount_inr,
+                    });
+                }
                 if (session.metalLedgerConverted !== true) {
                     return res.status(400).json({ error: 'This sale is not converted to metal on the ledger' });
                 }
@@ -1758,6 +1771,31 @@ function registerResellerErpLedgerRoutes(app, deps) {
             } catch (e) {
                 console.error('bill convert-metal-to-inr:', e);
                 res.status(500).json({ error: e.message || 'Failed to revert sale to ₹' });
+            }
+        },
+    );
+
+    app.post(
+        '/api/reseller/erp/bills/:id/ledger-mode',
+        checkAuth,
+        erpGate,
+        requireJson,
+        async (req, res) => {
+            try {
+                if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
+                    return res.status(403).json({
+                        error: 'Turn on Ledger in metal under Print formats → Templates',
+                    });
+                }
+                const billId = parseInt(String(req.params.id), 10);
+                if (!Number.isFinite(billId)) return res.status(400).json({ error: 'Invalid bill id' });
+                const mode = req.body.mode || req.body.ledger_mode || 'metal';
+                const result = await setOfficialBillLedgerMode(query, req.user.id, billId, mode);
+                res.json(result);
+            } catch (e) {
+                const status = e.status || 500;
+                if (status >= 500) console.error('bill ledger-mode:', e);
+                res.status(status).json({ error: e.message || 'Failed to update bill ledger mode' });
             }
         },
     );

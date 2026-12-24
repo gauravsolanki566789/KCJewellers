@@ -20,6 +20,7 @@ const {
     applyVirtualMetalInrCredit,
     roundMetalGm,
     inferLedgerMetalKind,
+    normalizeJewelleryMetal,
 } = require('./erpLedgerMetal');
 
 function ledgerEntryShowsMetalMovement(entry, metalGmDisplay, metalDc) {
@@ -869,7 +870,7 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
             virtual_metal_inr: !!p.virtual_metal_inr,
             metal_cleared_gm: p.metal_cleared_gm != null ? roundMetalGm(p.metal_cleared_gm) : undefined,
             jewellery_metal: ledgerEntryShowsMetalMovement(p, metalGmDisplay, metalDc)
-                ? inferLedgerMetalKind(p)
+                ? normalizeJewelleryMetal(p.jewellery_metal) || inferLedgerMetalKind(p)
                 : null,
         });
     }
@@ -1077,17 +1078,160 @@ function isOfficialMetalBillSession(session) {
     return s.metal_bill === true || s.metalBill === true;
 }
 
-function officialMetalBillLedger(session, linesJson, billTotal) {
+function parseBillLinesJson(linesJson) {
+    let lines = linesJson;
+    if (typeof lines === 'string') {
+        try {
+            lines = JSON.parse(lines);
+        } catch {
+            lines = [];
+        }
+    }
+    return Array.isArray(lines) ? lines : [];
+}
+
+function computeOfficialMetalBillLedgerAmount(session, linesJson, billTotal) {
     const s = session && typeof session === 'object' ? session : {};
-    const weight = roundMetalGm(
-        Number(s.metalLedgerWeightGm || s.metalBillWeightGm) || totalWeightGmFromLines(linesJson) || 0,
+    const lines = parseBillLinesJson(linesJson);
+    const slab = String(s.rateSlab || s.rate_slab || 'W').trim() || 'W';
+    const weightGm = roundMetalGm(
+        Number(s.metalLedgerWeightGm || s.metalBillWeightGm) ||
+            jainavMetalOwedGmFromLines(lines, slab) ||
+            totalWeightGmFromLines(linesJson) ||
+            0,
     );
-    const net = Number(s.metalBillNetInr);
-    const amt =
-        Number.isFinite(net) && net > 0
-            ? Math.round(net * 100) / 100
-            : Math.round((Number(billTotal) || 0) * 100) / 100;
-    return { weightGm: weight, amountInr: amt };
+    let mcInr = Number(s.metalBillMcInr);
+    if (!Number.isFinite(mcInr) || mcInr <= 0) {
+        mcInr = jainavMcOwedInrFromLines(lines);
+    }
+    if (mcInr <= 0) {
+        const owed = Number(s.jainavMcOwedInr);
+        if (Number.isFinite(owed) && owed > 0) mcInr = owed;
+    }
+    const gstExplicit = Number(s.metalBillGstInr);
+    const gstOn = s.gstEnabled !== false && s.gstOn !== false;
+    const gstPct = gstOn ? Number(s.gstRatePct || s.gst_pct || 3) : 0;
+    const gstInr =
+        Number.isFinite(gstExplicit) && gstExplicit > 0
+            ? gstExplicit
+            : mcInr > 0 && gstPct > 0
+              ? Math.round(mcInr * (gstPct / 100) * 100) / 100
+              : 0;
+    const netStored = Number(s.metalBillNetInr);
+    let net =
+        Number.isFinite(netStored) && netStored > 0
+            ? Math.round(netStored * 100) / 100
+            : mcInr > 0
+              ? Math.round(mcInr + gstInr)
+              : Math.round((Number(billTotal) || 0) * 100) / 100;
+    if (mcInr > 0 && net <= mcInr) net = Math.round(mcInr + gstInr);
+    return { weightGm, mcInr: Math.round(mcInr * 100) / 100, gstInr, amountInr: net };
+}
+
+function officialMetalBillLedger(session, linesJson, billTotal) {
+    const split = computeOfficialMetalBillLedgerAmount(session, linesJson, billTotal);
+    return { weightGm: split.weightGm, amountInr: split.amountInr };
+}
+
+function parseBillSessionJson(sessionJson) {
+    let session = sessionJson;
+    if (typeof session === 'string') {
+        try {
+            session = JSON.parse(session);
+        } catch {
+            session = {};
+        }
+    }
+    return session && typeof session === 'object' ? session : {};
+}
+
+function clearOfficialMetalBillSessionFlags(session) {
+    const s = session && typeof session === 'object' ? session : {};
+    delete s.metal_bill;
+    delete s.metalBill;
+    delete s.metalBillNetInr;
+    delete s.metalBillMcInr;
+    delete s.metalBillGstInr;
+    delete s.metalBillWeightGm;
+    delete s.metal_ledger_mode;
+    delete s.metalLedgerConverted;
+    delete s.metalLedgerWeightGm;
+    delete s.metalLedgerRatePerG;
+    return s;
+}
+
+async function setOfficialBillLedgerMode(query, resellerUserId, billId, modeRaw) {
+    const mode = String(modeRaw || 'metal')
+        .trim()
+        .toLowerCase();
+    if (mode !== 'metal' && mode !== 'amount') {
+        const err = new Error('mode must be metal or amount');
+        err.status = 400;
+        throw err;
+    }
+    const rows = await query(
+        `SELECT id, bill_number, session_json, lines_json, total_inr, bill_type
+         FROM reseller_erp_bills
+         WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
+        [billId, resellerUserId],
+    );
+    if (!rows.length) {
+        const err = new Error('Bill not found');
+        err.status = 404;
+        throw err;
+    }
+    const bill = rows[0];
+    let session = parseBillSessionJson(bill.session_json);
+    const lines = parseBillLinesJson(bill.lines_json);
+    if (mode === 'amount') {
+        session = clearOfficialMetalBillSessionFlags(session);
+        await query(
+            `UPDATE reseller_erp_bills SET session_json = $1::jsonb, updated_at = NOW()
+             WHERE id = $2 AND reseller_user_id = $3`,
+            [JSON.stringify(session), billId, resellerUserId],
+        );
+        return {
+            success: true,
+            bill_id: billId,
+            bill_number: bill.bill_number,
+            metal_ledger_mode: false,
+            amount_inr: Number(bill.total_inr) || 0,
+        };
+    }
+    const split = computeOfficialMetalBillLedgerAmount(session, bill.lines_json, bill.total_inr);
+    if (split.weightGm <= 0) {
+        const err = new Error('No metal weight found on this bill — check line weights on the bill.');
+        err.status = 400;
+        throw err;
+    }
+    session.metal_bill = true;
+    session.metalBill = true;
+    session.metal_ledger_mode = 'metal';
+    session.metalBillWeightGm = split.weightGm;
+    session.metalLedgerWeightGm = split.weightGm;
+    session.metalBillMcInr = split.mcInr;
+    session.metalBillGstInr = split.gstInr;
+    session.metalBillNetInr = split.amountInr;
+    session.jainavMetalOwedGm = split.weightGm;
+    session.jainavMcOwedInr = split.amountInr;
+    delete session.metalLedgerConverted;
+    delete session.metalLedgerRatePerG;
+    delete session.rupee_only_debit;
+    await query(
+        `UPDATE reseller_erp_bills SET session_json = $1::jsonb, updated_at = NOW()
+         WHERE id = $2 AND reseller_user_id = $3`,
+        [JSON.stringify(session), billId, resellerUserId],
+    );
+    return {
+        success: true,
+        bill_id: billId,
+        bill_number: bill.bill_number,
+        metal_ledger_mode: true,
+        metal_owed_gm: split.weightGm,
+        mc_owed_inr: split.amountInr,
+        mc_inr: split.mcInr,
+        gst_inr: split.gstInr,
+    };
 }
 
 async function loadShopDaybookOpening(query, resellerUserId, ledgerScope) {
@@ -1887,4 +2031,6 @@ module.exports = {
     relinkOrphanedCustomerRecords,
     getCustomerBalancesBeforeLedgerEntry,
     loadShopDaybookOpening,
+    setOfficialBillLedgerMode,
+    computeOfficialMetalBillLedgerAmount,
 };

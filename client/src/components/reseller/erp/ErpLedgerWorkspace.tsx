@@ -1834,6 +1834,26 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     }
   }
 
+  const convertOfficialBillLedgerMode = async (billId: number, toMetal: boolean) => {
+    const label = toMetal
+      ? 'Show this sale as metal owed (g) + MC (₹) on the ledger?'
+      : 'Show this sale as full bill amount (₹) only on the ledger?'
+    if (!(await appConfirm(label))) return
+    setBusy(true)
+    try {
+      await axios.post(`/api/reseller/erp/bills/${billId}/ledger-mode`, {
+        mode: toMetal ? 'metal' : 'amount',
+      })
+      appAlert(toMetal ? 'Sale converted to metal + MC on ledger.' : 'Sale shown as amount only.', 'success')
+      await loadDaybook()
+      setAccountResetToken((t) => t + 1)
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const convertShadowBillLedgerMode = async (shadowBillId: number, toMetal: boolean) => {
     const label = toMetal
       ? 'Show this sale as metal owed (g) + MC (₹) on the ledger?'
@@ -4894,6 +4914,18 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
                               className="rounded-lg border border-emerald-300 bg-emerald-50 px-1.5 py-1 text-[9px] font-semibold text-emerald-900"
                               onClick={() =>
                                 void convertShadowBillLedgerMode(row.shadow_bill_id!, !row.metal_ledger_mode)
+                              }
+                            >
+                              {row.metal_ledger_mode ? '₹ only' : 'Metal+MC'}
+                            </button>
+                          ) : null}
+                          {!laneMode && metalLedgerShop && row.bill_id && row.source === 'bill' ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-1.5 py-1 text-[9px] font-semibold text-emerald-900"
+                              onClick={() =>
+                                void convertOfficialBillLedgerMode(row.bill_id!, !row.metal_ledger_mode)
                               }
                             >
                               {row.metal_ledger_mode ? '₹ only' : 'Metal+MC'}
