@@ -1590,11 +1590,6 @@ function registerResellerErpLedgerRoutes(app, deps) {
         requireJson,
         async (req, res) => {
             try {
-                if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
-                    return res.status(403).json({
-                        error: 'Turn on Ledger in metal under Print formats → Templates',
-                    });
-                }
                 const id = parseInt(String(req.params.id), 10);
                 if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid id' });
                 const rate = parseAmount(req.body.metal_rate_per_g ?? req.body.metalRatePerG);
@@ -1658,11 +1653,6 @@ function registerResellerErpLedgerRoutes(app, deps) {
         requireJson,
         async (req, res) => {
             try {
-                if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
-                    return res.status(403).json({
-                        error: 'Turn on Ledger in metal under Print formats → Templates',
-                    });
-                }
                 const billId = parseInt(String(req.params.id), 10);
                 if (!Number.isFinite(billId)) return res.status(400).json({ error: 'Invalid bill id' });
                 const rate = parseAmount(req.body.metal_rate_per_g ?? req.body.metalRatePerG);
@@ -1717,11 +1707,6 @@ function registerResellerErpLedgerRoutes(app, deps) {
         requireJson,
         async (req, res) => {
             try {
-                if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
-                    return res.status(403).json({
-                        error: 'Turn on Ledger in metal under Print formats → Templates',
-                    });
-                }
                 const billId = parseInt(String(req.params.id), 10);
                 if (!Number.isFinite(billId)) return res.status(400).json({ error: 'Invalid bill id' });
                 const bills = await query(
@@ -1782,11 +1767,6 @@ function registerResellerErpLedgerRoutes(app, deps) {
         requireJson,
         async (req, res) => {
             try {
-                if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
-                    return res.status(403).json({
-                        error: 'Turn on Ledger in metal under Print formats → Templates',
-                    });
-                }
                 const billId = parseInt(String(req.params.id), 10);
                 if (!Number.isFinite(billId)) return res.status(400).json({ error: 'Invalid bill id' });
                 const mode = req.body.mode || req.body.ledger_mode || 'metal';
@@ -1807,11 +1787,6 @@ function registerResellerErpLedgerRoutes(app, deps) {
         requireJson,
         async (req, res) => {
             try {
-                if (!(await loadJewelleryLedgerMetalEnabled(query, req.user.id))) {
-                    return res.status(403).json({
-                        error: 'Turn on Ledger in metal under Print formats → Templates',
-                    });
-                }
                 const id = parseInt(String(req.params.id), 10);
                 if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid id' });
                 const existing = await query(

@@ -84,9 +84,9 @@ function isMetalPaymentRow(tx: CustomerAccountTx): boolean {
 }
 
 const ledgerActionBtnPrimary =
-  'mb-1 min-h-[36px] w-full whitespace-nowrap rounded-lg border border-emerald-400 bg-emerald-50 px-2.5 py-2 text-[10px] font-semibold leading-tight text-emerald-950 shadow-sm sm:min-h-[32px] sm:py-1.5 sm:text-[10px]'
+  'mb-1 min-h-[36px] w-full max-w-full whitespace-nowrap rounded-lg border-2 border-emerald-600 bg-[#e8f7f1] px-2 py-2 text-[10px] font-bold leading-tight text-[#0a2e22] shadow-sm hover:bg-emerald-100 disabled:opacity-50 sm:min-h-[32px] sm:px-2.5 sm:py-1.5'
 const ledgerActionBtnSecondary =
-  'mb-1 min-h-[36px] w-full whitespace-nowrap rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2 text-[10px] font-semibold leading-tight text-[#1a1814] shadow-sm sm:min-h-[32px] sm:py-1.5'
+  'mb-1 min-h-[36px] w-full max-w-full whitespace-nowrap rounded-lg border-2 border-[var(--color-slate-700,#c8c2bc)] bg-white px-2 py-2 text-[10px] font-bold leading-tight text-[#1a1814] shadow-sm hover:bg-[var(--color-slate-900,#f7f4ef)] disabled:opacity-50 sm:min-h-[32px] sm:px-2.5 sm:py-1.5'
 
 function formatMetalTypeLabel(tx: CustomerAccountTx): string {
   if (!txHasMetalMovement(tx)) return ''
@@ -155,15 +155,6 @@ export function ErpCustomerAccountPanel({
   const splitMetalColumns = metalView || showMetalTypeColumn
 
   const showActionsColumn = Boolean(account?.transactions?.length)
-
-  const ensureMetalLedgerOn = useCallback(async (): Promise<boolean> => {
-    if (metalLedgerEnabled || laneMode) return true
-    appAlert(
-      'Turn on Ledger in metal under Print formats → Templates, then refresh this page.',
-      'error',
-    )
-    return false
-  }, [metalLedgerEnabled, laneMode])
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -317,7 +308,6 @@ export function ErpCustomerAccountPanel({
   }, [selected, filterFrom, filterTo, onDate, loadAccount])
 
   const convertInrToMetal = async (opts: { ledgerEntryId?: number; billId?: number; inrAmount: number }) => {
-    if (!(await ensureMetalLedgerOn())) return
     const { ledgerEntryId, billId, inrAmount } = opts
     if (inrAmount < 0.01) return
     const rateStr = await appPrompt(
@@ -361,7 +351,6 @@ export function ErpCustomerAccountPanel({
   }
 
   const revertBillMetalToInr = async (billId: number) => {
-    if (!(await ensureMetalLedgerOn())) return
     if (!(await appConfirm('Show this sale as full bill amount (₹) on the ledger again?'))) return
     setBusy(true)
     try {
@@ -376,7 +365,6 @@ export function ErpCustomerAccountPanel({
   }
 
   const revertEntryMetalToInr = async (ledgerEntryId: number) => {
-    if (!(await ensureMetalLedgerOn())) return
     const rateStr = await appPrompt('Metal rate (₹/g) for converting back to ₹:', '230')
     if (rateStr == null || !rateStr.trim()) return
     const rate = Number(rateStr.replace(/[,₹\s]/g, ''))
@@ -399,7 +387,6 @@ export function ErpCustomerAccountPanel({
   }
 
   const convertMetalCreditToInr = async () => {
-    if (!(await ensureMetalLedgerOn())) return
     if (!selected || !account) return
     const bal = account.summary.metal_balance_gm || 0
     if (bal >= -0.0005) {
@@ -433,7 +420,6 @@ export function ErpCustomerAccountPanel({
   }
 
   const setOfficialBillLedgerMode = async (billId: number, mode: 'metal' | 'amount') => {
-    if (!(await ensureMetalLedgerOn())) return
     const label =
       mode === 'metal'
         ? 'Convert this sale on the ledger to metal owed (g) + MC (₹)? The bill PDF/total stays the same; only the customer statement splits weight and MC.'
@@ -466,7 +452,6 @@ export function ErpCustomerAccountPanel({
   }
 
   const applyMetalRateCut = async (ledgerEntryId: number, jewelleryMetal?: string | null) => {
-    if (!(await ensureMetalLedgerOn())) return
     const metalWord = jewelleryMetal === 'gold' ? 'Gold' : jewelleryMetal === 'silver' ? 'Silver' : 'Metal'
     const rateStr = await appPrompt(`${metalWord} rate cut — ₹/g:`, '160')
     if (rateStr == null || !rateStr.trim()) return
@@ -498,7 +483,6 @@ export function ErpCustomerAccountPanel({
   }
 
   const setShadowLedgerMode = async (shadowBillId: number, mode: 'metal' | 'amount') => {
-    if (!(await ensureMetalLedgerOn())) return
     const label =
       mode === 'metal'
         ? 'Show this sale as metal owed (g) + MC (₹) on the ledger? Bill total stays on the bill; only the ledger view changes.'
@@ -684,14 +668,6 @@ export function ErpCustomerAccountPanel({
               ) : null}
             </div>
           ) : null}
-          {!metalLedgerEnabled && !laneMode ? (
-            <p className="text-[11px] leading-snug text-[var(--color-jewelry-black,#1a1814)]/65">
-              Use <span className="font-semibold text-[#1a1814]">Metal+MC</span> and{' '}
-              <span className="font-semibold text-[#1a1814]">Rate cut</span> in the Actions column (scroll right on
-              mobile). Enable <span className="font-semibold text-[#1a1814]">Ledger in metal</span> under Print
-              formats → Templates if a button asks you to turn it on.
-            </p>
-          ) : null}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={erpBtnPrimary} disabled={busy} onClick={() => void exportAccount('csv')}>
               <Download className="size-4" />
@@ -703,21 +679,21 @@ export function ErpCustomerAccountPanel({
             </button>
           </div>
           <div className="-mx-1 overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)] px-1 sm:mx-0 sm:px-0">
-            <table className="w-full min-w-[880px] table-fixed text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
+            <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
               <colgroup>
-                <col className="w-[4.5rem]" />
-                <col className="w-[3.25rem]" />
-                {showMetalTypeColumn ? <col className="w-[3.5rem]" /> : null}
-                <col className="w-[4.25rem]" />
-                <col />
-                <col className="w-[4.25rem]" />
-                <col className="w-[5.25rem]" />
-                <col className="w-[5.25rem]" />
-                <col className="w-[5.75rem]" />
-                {metalView ? <col className="w-[4.75rem]" /> : null}
-                {metalView && account.summary.has_gold_metal ? <col className="w-[4.25rem]" /> : null}
-                {metalView && account.summary.has_silver_metal ? <col className="w-[4.25rem]" /> : null}
-                {showActionsColumn ? <col className="w-[5.75rem]" /> : null}
+                <col className="w-[5rem]" />
+                <col className="w-[3.5rem]" />
+                {showMetalTypeColumn ? <col className="w-[4rem]" /> : null}
+                <col className="w-[4.75rem]" />
+                <col className="min-w-[7rem]" />
+                <col className="w-[6.25rem]" />
+                <col className="w-[6.75rem]" />
+                <col className="w-[6.75rem]" />
+                <col className="w-[7rem]" />
+                {metalView ? <col className="w-[5.25rem]" /> : null}
+                {metalView && account.summary.has_gold_metal ? <col className="w-[4.75rem]" /> : null}
+                {metalView && account.summary.has_silver_metal ? <col className="w-[4.75rem]" /> : null}
+                {showActionsColumn ? <col className="w-[6.75rem]" /> : null}
               </colgroup>
               <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
                 <tr>
@@ -758,22 +734,22 @@ export function ErpCustomerAccountPanel({
                     <td className="max-w-[10rem] truncate px-2.5 py-2.5 sm:px-3" title={t.description}>
                       {t.description}
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
+                    <td className="max-w-[6.25rem] overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                       {t.weight_gm && t.weight_gm > 0 ? `${t.weight_gm.toFixed(3)} g` : '—'}
                     </td>
-                    <td className="px-2.5 py-2.5 text-right tabular-nums sm:px-3">
+                    <td className="max-w-[6.75rem] overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                       {formatLedgerDebitCell(t, {
                         laneLedger: metalView,
                         splitMetalColumn: splitMetalColumns,
                       })}
                     </td>
-                    <td className="px-2.5 py-2.5 text-right tabular-nums sm:px-3">
+                    <td className="max-w-[6.75rem] overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                       {formatLedgerVirtualMetalCredit(t, {
                         laneLedger: metalView,
                         splitMetalColumn: splitMetalColumns,
                       })}
                     </td>
-                    <td className="px-2.5 py-2.5 text-right font-semibold tabular-nums sm:px-3">
+                    <td className="max-w-[7rem] overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums sm:px-3">
                       {formatLedgerBalanceCell(t.balance_inr, t.balance_metal_gm, {
                         laneLedger: metalView,
                         splitMetalColumn: splitMetalColumns,
@@ -795,8 +771,8 @@ export function ErpCustomerAccountPanel({
                       </td>
                     ) : null}
                     {showActionsColumn ? (
-                      <td className="sticky right-0 z-10 border-l border-[var(--color-slate-700,#e8e4df)]/80 bg-white px-1 py-2 align-top sm:px-1.5">
-                        <div className="flex min-w-[5.25rem] flex-col gap-0.5">
+                      <td className="sticky right-0 z-10 border-l border-[var(--color-slate-700,#e8e4df)]/80 bg-white px-1 py-2 align-top shadow-[-4px_0_8px_rgba(0,0,0,0.04)] sm:px-1.5">
+                        <div className="flex min-w-[6.25rem] flex-col gap-1">
                           {t.kind === 'sale' && t.bill_id && !t.shadow_bill_id ? (
                             <button
                               type="button"

@@ -42,11 +42,14 @@ export function formatLedgerVirtualMetalCredit(
   if (tx.virtual_metal_inr) {
     return formatLedgerMoneyOrMetal(0, tx.weight_gm ?? tx.credit_metal_gm, opts)
   }
-  return formatLedgerMoneyOrMetal(
-    tx.credit,
-    tx.credit_metal_gm ?? (tx.credit ? tx.weight_gm : 0),
-    opts,
-  )
+  const metalGm =
+    tx.credit_metal_gm ??
+    (opts.splitMetalColumn
+      ? 0
+      : tx.credit
+        ? tx.weight_gm
+        : 0)
+  return formatLedgerMoneyOrMetal(tx.credit, metalGm, opts)
 }
 
 export function formatLedgerMoneyOrMetal(
@@ -115,9 +118,20 @@ export function formatLedgerDebitCell(
   if (isRupeeOnlyGstSale(row)) {
     return formatLedgerMoneyOrMetal(inr, 0, opts)
   }
+  if (opts.splitMetalColumn && (Number(row.weight_gm) || 0) > 0.0005) {
+    const debitMetal = row.debit_metal_gm ?? 0
+    if (Math.abs(debitMetal) < 0.0005) {
+      return formatLedgerMoneyOrMetal(inr, 0, opts)
+    }
+    return formatLedgerMoneyOrMetal(inr, debitMetal, opts)
+  }
   const metal =
     row.debit_metal_gm ??
-    (Math.abs(Number(inr) || 0) >= 0.005 ? row.weight_gm : 0)
+    (opts.splitMetalColumn
+      ? 0
+      : Math.abs(Number(inr) || 0) >= 0.005
+        ? row.weight_gm
+        : 0)
   return formatLedgerMoneyOrMetal(inr, metal, opts)
 }
 

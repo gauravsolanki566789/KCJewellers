@@ -4,7 +4,6 @@
 
 const { parseDateOrNull, normDateIso } = require('./erpDateNormalize');
 const { jainavMetalOwedGmFromLines, jainavMcOwedInrFromLines } = require('./erpJainavSettlement');
-const { loadJewelleryLedgerMetalEnabled } = require('./erpJewelleryLedgerSettings');
 const {
     compactLedgerRef,
     formatLedgerPaymentDescription,
@@ -599,7 +598,7 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
         }
     }
 
-    const metalLedgerOn = await loadJewelleryLedgerMetalEnabled(query, resellerUserId);
+    const metalLedgerOn = true;
     const customer = await loadCustomerRow(query, resellerUserId, customerId);
     if (!customer) throw Object.assign(new Error('Customer not found'), { status: 404 });
     await relinkOrphanedCustomerRecords(query, resellerUserId, customer);
