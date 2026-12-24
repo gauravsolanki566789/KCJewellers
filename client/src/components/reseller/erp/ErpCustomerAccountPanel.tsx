@@ -77,6 +77,17 @@ function txHasMetalMovement(tx: CustomerAccountTx): boolean {
   )
 }
 
+function isMetalPaymentRow(tx: CustomerAccountTx): boolean {
+  const k = String(tx.kind || '').toLowerCase()
+  if (k === 'payment_in' || k === 'payment_out' || k === 'purchase' || k === 'bill_advance') return true
+  return String(tx.payment_mode || '').toLowerCase() === 'metal'
+}
+
+const ledgerActionBtnPrimary =
+  'mb-1 min-h-[36px] w-full whitespace-nowrap rounded-lg border border-emerald-400 bg-emerald-50 px-2.5 py-2 text-[10px] font-semibold leading-tight text-emerald-950 shadow-sm sm:min-h-[32px] sm:py-1.5 sm:text-[10px]'
+const ledgerActionBtnSecondary =
+  'mb-1 min-h-[36px] w-full whitespace-nowrap rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2.5 py-2 text-[10px] font-semibold leading-tight text-[#1a1814] shadow-sm sm:min-h-[32px] sm:py-1.5'
+
 function formatMetalTypeLabel(tx: CustomerAccountTx): string {
   if (!txHasMetalMovement(tx)) return ''
   const s = String(tx.jewellery_metal || '').trim().toLowerCase()
@@ -140,6 +151,19 @@ export function ErpCustomerAccountPanel({
     if (metalView) return true
     return (account?.transactions || []).some((t) => Boolean(formatMetalTypeLabel(t)))
   }, [metalView, account?.transactions])
+
+  const splitMetalColumns = metalView || showMetalTypeColumn
+
+  const showActionsColumn = Boolean(account?.transactions?.length)
+
+  const ensureMetalLedgerOn = useCallback(async (): Promise<boolean> => {
+    if (metalLedgerEnabled || laneMode) return true
+    appAlert(
+      'Turn on Ledger in metal under Print formats → Templates, then refresh this page.',
+      'error',
+    )
+    return false
+  }, [metalLedgerEnabled, laneMode])
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -293,6 +317,7 @@ export function ErpCustomerAccountPanel({
   }, [selected, filterFrom, filterTo, onDate, loadAccount])
 
   const convertInrToMetal = async (opts: { ledgerEntryId?: number; billId?: number; inrAmount: number }) => {
+    if (!(await ensureMetalLedgerOn())) return
     const { ledgerEntryId, billId, inrAmount } = opts
     if (inrAmount < 0.01) return
     const rateStr = await appPrompt(
@@ -336,6 +361,7 @@ export function ErpCustomerAccountPanel({
   }
 
   const revertBillMetalToInr = async (billId: number) => {
+    if (!(await ensureMetalLedgerOn())) return
     if (!(await appConfirm('Show this sale as full bill amount (₹) on the ledger again?'))) return
     setBusy(true)
     try {
@@ -350,6 +376,7 @@ export function ErpCustomerAccountPanel({
   }
 
   const revertEntryMetalToInr = async (ledgerEntryId: number) => {
+    if (!(await ensureMetalLedgerOn())) return
     const rateStr = await appPrompt('Metal rate (₹/g) for converting back to ₹:', '230')
     if (rateStr == null || !rateStr.trim()) return
     const rate = Number(rateStr.replace(/[,₹\s]/g, ''))
@@ -372,6 +399,7 @@ export function ErpCustomerAccountPanel({
   }
 
   const convertMetalCreditToInr = async () => {
+    if (!(await ensureMetalLedgerOn())) return
     if (!selected || !account) return
     const bal = account.summary.metal_balance_gm || 0
     if (bal >= -0.0005) {
@@ -405,6 +433,7 @@ export function ErpCustomerAccountPanel({
   }
 
   const setOfficialBillLedgerMode = async (billId: number, mode: 'metal' | 'amount') => {
+    if (!(await ensureMetalLedgerOn())) return
     const label =
       mode === 'metal'
         ? 'Convert this sale on the ledger to metal owed (g) + MC (₹)? The bill PDF/total stays the same; only the customer statement splits weight and MC.'
@@ -437,6 +466,7 @@ export function ErpCustomerAccountPanel({
   }
 
   const applyMetalRateCut = async (ledgerEntryId: number, jewelleryMetal?: string | null) => {
+    if (!(await ensureMetalLedgerOn())) return
     const metalWord = jewelleryMetal === 'gold' ? 'Gold' : jewelleryMetal === 'silver' ? 'Silver' : 'Metal'
     const rateStr = await appPrompt(`${metalWord} rate cut — ₹/g:`, '160')
     if (rateStr == null || !rateStr.trim()) return
@@ -468,6 +498,7 @@ export function ErpCustomerAccountPanel({
   }
 
   const setShadowLedgerMode = async (shadowBillId: number, mode: 'metal' | 'amount') => {
+    if (!(await ensureMetalLedgerOn())) return
     const label =
       mode === 'metal'
         ? 'Show this sale as metal owed (g) + MC (₹) on the ledger? Bill total stays on the bill; only the ledger view changes.'
@@ -653,6 +684,14 @@ export function ErpCustomerAccountPanel({
               ) : null}
             </div>
           ) : null}
+          {!metalLedgerEnabled && !laneMode ? (
+            <p className="text-[11px] leading-snug text-[var(--color-jewelry-black,#1a1814)]/65">
+              Use <span className="font-semibold text-[#1a1814]">Metal+MC</span> and{' '}
+              <span className="font-semibold text-[#1a1814]">Rate cut</span> in the Actions column (scroll right on
+              mobile). Enable <span className="font-semibold text-[#1a1814]">Ledger in metal</span> under Print
+              formats → Templates if a button asks you to turn it on.
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={erpBtnPrimary} disabled={busy} onClick={() => void exportAccount('csv')}>
               <Download className="size-4" />
@@ -663,22 +702,22 @@ export function ErpCustomerAccountPanel({
               PDF download
             </button>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)]">
-            <table className="w-full min-w-[760px] table-fixed text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
+          <div className="-mx-1 overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)] px-1 sm:mx-0 sm:px-0">
+            <table className="w-full min-w-[880px] table-fixed text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
               <colgroup>
                 <col className="w-[4.5rem]" />
-                <col className="w-[3.5rem]" />
-                {showMetalTypeColumn ? <col className="w-[4rem]" /> : null}
-                <col className="w-[4.5rem]" />
+                <col className="w-[3.25rem]" />
+                {showMetalTypeColumn ? <col className="w-[3.5rem]" /> : null}
+                <col className="w-[4.25rem]" />
                 <col />
-                <col className="w-[4.5rem]" />
-                <col className="w-[5.5rem]" />
-                <col className="w-[5.5rem]" />
-                <col className="w-[6rem]" />
-                {metalView ? <col className="w-[5rem]" /> : null}
-                {metalView && account.summary.has_gold_metal ? <col className="w-[4.5rem]" /> : null}
-                {metalView && account.summary.has_silver_metal ? <col className="w-[4.5rem]" /> : null}
-                {metalView ? <col className="w-[5.5rem]" /> : null}
+                <col className="w-[4.25rem]" />
+                <col className="w-[5.25rem]" />
+                <col className="w-[5.25rem]" />
+                <col className="w-[5.75rem]" />
+                {metalView ? <col className="w-[4.75rem]" /> : null}
+                {metalView && account.summary.has_gold_metal ? <col className="w-[4.25rem]" /> : null}
+                {metalView && account.summary.has_silver_metal ? <col className="w-[4.25rem]" /> : null}
+                {showActionsColumn ? <col className="w-[5.75rem]" /> : null}
               </colgroup>
               <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
                 <tr>
@@ -698,7 +737,11 @@ export function ErpCustomerAccountPanel({
                   {metalView && account.summary.has_silver_metal ? (
                     <th className="px-2.5 py-2.5 text-right sm:px-3">Silver bal.</th>
                   ) : null}
-                  {metalView ? <th className="px-2.5 py-2.5 sm:px-3"> </th> : null}
+                  {showActionsColumn ? (
+                    <th className="sticky right-0 z-10 border-l border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)] px-1.5 py-2.5 text-[9px] font-bold uppercase sm:px-2">
+                      Actions
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -719,15 +762,21 @@ export function ErpCustomerAccountPanel({
                       {t.weight_gm && t.weight_gm > 0 ? `${t.weight_gm.toFixed(3)} g` : '—'}
                     </td>
                     <td className="px-2.5 py-2.5 text-right tabular-nums sm:px-3">
-                      {formatLedgerDebitCell(t, { laneLedger: metalView, splitMetalColumn: metalView })}
+                      {formatLedgerDebitCell(t, {
+                        laneLedger: metalView,
+                        splitMetalColumn: splitMetalColumns,
+                      })}
                     </td>
                     <td className="px-2.5 py-2.5 text-right tabular-nums sm:px-3">
-                      {formatLedgerVirtualMetalCredit(t, { laneLedger: metalView, splitMetalColumn: metalView })}
+                      {formatLedgerVirtualMetalCredit(t, {
+                        laneLedger: metalView,
+                        splitMetalColumn: splitMetalColumns,
+                      })}
                     </td>
                     <td className="px-2.5 py-2.5 text-right font-semibold tabular-nums sm:px-3">
                       {formatLedgerBalanceCell(t.balance_inr, t.balance_metal_gm, {
                         laneLedger: metalView,
-                        splitMetalColumn: metalView,
+                        splitMetalColumn: splitMetalColumns,
                       })}
                     </td>
                     {metalView ? (
@@ -745,128 +794,106 @@ export function ErpCustomerAccountPanel({
                         {formatMetalBalanceCell(t.balance_silver_metal_gm)}
                       </td>
                     ) : null}
-                    {metalView ? (
-                      <td className="px-2 py-2.5">
-                        {metalLedgerEnabled &&
-                        t.ledger_entry_id &&
-                        (t.credit > 0 || t.debit > 0) &&
-                        (!t.weight_gm || t.weight_gm <= 0) ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="mb-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-900"
-                            onClick={() =>
-                              void convertInrToMetal({
-                                ledgerEntryId: t.ledger_entry_id,
-                                inrAmount: t.credit > 0 ? t.credit : t.debit,
-                              })
-                            }
-                          >
-                            Convert ₹→metal
-                          </button>
-                        ) : null}
-                        {metalLedgerEnabled &&
-                        t.kind === 'sale' &&
-                        t.bill_id &&
-                        !t.shadow_bill_id ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="mb-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-900"
-                            onClick={() =>
-                              void setOfficialBillLedgerMode(t.bill_id!, t.metal_ledger_mode ? 'amount' : 'metal')
-                            }
-                          >
-                            {t.metal_ledger_mode ? '₹ only' : 'Metal+MC'}
-                          </button>
-                        ) : null}
-                        {metalLedgerEnabled &&
-                        (t.kind === 'sale' || t.kind === 'credit' || t.kind === 'sales_return') &&
-                        t.bill_id &&
-                        !t.shadow_bill_id &&
-                        !t.metal_ledger_mode &&
-                        (t.debit > 0 || t.credit > 0) &&
-                        (t.debit_metal_gm ?? 0) <= 0 &&
-                        (t.credit_metal_gm ?? 0) <= 0 ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="mb-1 whitespace-nowrap rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 py-1 text-[9px] font-semibold text-[#1a1814]"
-                            onClick={() =>
-                              void convertInrToMetal({
-                                billId: t.bill_id,
-                                inrAmount: t.debit > 0 ? t.debit : t.credit,
-                              })
-                            }
-                          >
-                            ₹→metal (full)
-                          </button>
-                        ) : null}
-                        {metalLedgerEnabled &&
-                        t.kind === 'sale' &&
-                        t.bill_id &&
-                        !t.shadow_bill_id &&
-                        !t.metal_ledger_mode &&
-                        (t.debit_metal_gm ?? 0) > 0 &&
-                        t.debit <= 0 ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="mb-1 whitespace-nowrap rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 py-1 text-[9px] font-semibold text-[#1a1814]"
-                            onClick={() => void revertBillMetalToInr(t.bill_id!)}
-                          >
-                            Metal→₹
-                          </button>
-                        ) : null}
-                        {metalLedgerEnabled &&
-                        t.ledger_entry_id &&
-                        t.weight_gm &&
-                        t.weight_gm > 0 &&
-                        !t.virtual_metal_inr &&
-                        (t.kind === 'payment_in' ||
-                          t.kind === 'payment_out' ||
-                          t.kind === 'purchase' ||
-                          String(t.payment_mode || '').toLowerCase() === 'metal') ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="mb-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-900"
-                            onClick={() => void applyMetalRateCut(t.ledger_entry_id!, t.jewellery_metal)}
-                          >
-                            Rate cut
-                          </button>
-                        ) : null}
-                        {metalLedgerEnabled &&
-                        t.ledger_entry_id &&
-                        t.weight_gm &&
-                        t.weight_gm > 0 &&
-                        t.debit <= 0 &&
-                        t.credit <= 0 &&
-                        !t.virtual_metal_inr ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="mb-1 whitespace-nowrap rounded-lg border border-[var(--color-slate-700,#e8e4df)] bg-white px-2 py-1 text-[9px] font-semibold text-[#1a1814]"
-                            onClick={() => void revertEntryMetalToInr(t.ledger_entry_id!)}
-                          >
-                            Convert metal→₹
-                          </button>
-                        ) : null}
-                        {t.kind === 'sale' && t.shadow_bill_id ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900"
-                            onClick={() =>
-                              void setShadowLedgerMode(
-                                t.shadow_bill_id!,
-                                t.metal_ledger_mode ? 'amount' : 'metal',
-                              )
-                            }
-                          >
-                            {t.metal_ledger_mode ? '₹ only' : 'Metal+MC'}
-                          </button>
-                        ) : null}
+                    {showActionsColumn ? (
+                      <td className="sticky right-0 z-10 border-l border-[var(--color-slate-700,#e8e4df)]/80 bg-white px-1 py-2 align-top sm:px-1.5">
+                        <div className="flex min-w-[5.25rem] flex-col gap-0.5">
+                          {t.kind === 'sale' && t.bill_id && !t.shadow_bill_id ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className={ledgerActionBtnPrimary}
+                              onClick={() =>
+                                void setOfficialBillLedgerMode(
+                                  t.bill_id!,
+                                  t.metal_ledger_mode ? 'amount' : 'metal',
+                                )
+                              }
+                            >
+                              {t.metal_ledger_mode ? '₹ only' : 'Metal+MC'}
+                            </button>
+                          ) : null}
+                          {t.kind === 'sale' && t.shadow_bill_id ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className={ledgerActionBtnPrimary}
+                              onClick={() =>
+                                void setShadowLedgerMode(
+                                  t.shadow_bill_id!,
+                                  t.metal_ledger_mode ? 'amount' : 'metal',
+                                )
+                              }
+                            >
+                              {t.metal_ledger_mode ? '₹ only' : 'Metal+MC'}
+                            </button>
+                          ) : null}
+                          {t.ledger_entry_id &&
+                          isMetalPaymentRow(t) &&
+                          txHasMetalMovement(t) &&
+                          !t.virtual_metal_inr ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className={ledgerActionBtnPrimary}
+                              onClick={() => void applyMetalRateCut(t.ledger_entry_id!, t.jewellery_metal)}
+                            >
+                              Rate cut
+                            </button>
+                          ) : null}
+                          {t.ledger_entry_id &&
+                          (t.credit > 0 || t.debit > 0) &&
+                          (!t.weight_gm || t.weight_gm <= 0) ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className={ledgerActionBtnSecondary}
+                              onClick={() =>
+                                void convertInrToMetal({
+                                  ledgerEntryId: t.ledger_entry_id,
+                                  inrAmount: t.credit > 0 ? t.credit : t.debit,
+                                })
+                              }
+                            >
+                              ₹→metal
+                            </button>
+                          ) : null}
+                          {(t.kind === 'sale' || t.kind === 'credit' || t.kind === 'sales_return') &&
+                          t.bill_id &&
+                          !t.shadow_bill_id &&
+                          !t.metal_ledger_mode &&
+                          (t.debit > 0 || t.credit > 0) &&
+                          (t.debit_metal_gm ?? 0) <= 0 &&
+                          (t.credit_metal_gm ?? 0) <= 0 ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className={ledgerActionBtnSecondary}
+                              onClick={() =>
+                                void convertInrToMetal({
+                                  billId: t.bill_id,
+                                  inrAmount: t.debit > 0 ? t.debit : t.credit,
+                                })
+                              }
+                            >
+                              Full ₹→metal
+                            </button>
+                          ) : null}
+                          {t.ledger_entry_id &&
+                          t.weight_gm &&
+                          t.weight_gm > 0 &&
+                          t.debit <= 0 &&
+                          t.credit <= 0 &&
+                          !t.virtual_metal_inr ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className={ledgerActionBtnSecondary}
+                              onClick={() => void revertEntryMetalToInr(t.ledger_entry_id!)}
+                            >
+                              Metal→₹
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     ) : null}
                   </tr>
