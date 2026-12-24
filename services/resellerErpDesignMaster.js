@@ -445,9 +445,12 @@ function buildCatalogProductDetails(rows) {
 function isLikelyProductSlugSku(sku) {
     const s = String(sku || '').trim();
     if (!s) return true;
+    const letters = s.replace(/[^A-Za-z]/g, '');
+    // Jewellery catalogue SKUs are usually uppercase (GOLD FINGER-0.90, FOXTAIL -180).
+    if (letters.length > 0 && letters === letters.toUpperCase()) return false;
     if (/[a-z]/.test(s) && s.includes('-')) return true;
-    if (/\d+\.\d+/.test(s) && s.includes('-')) return true;
-    if ((s.match(/-/g) || []).length >= 2) return true;
+    if (/\d+\.\d+/.test(s) && s.includes('-') && /[a-z]/.test(s)) return true;
+    if ((s.match(/-/g) || []).length >= 3) return true;
     return false;
 }
 
@@ -726,7 +729,12 @@ function purityHintMatches(rowPurity, purityHint) {
     if (!Number.isFinite(want)) return true;
     const have = rowPurity != null ? Number(rowPurity) : null;
     if (have == null || !Number.isFinite(have)) return false;
-    return Math.abs(have - want) < 0.0001;
+    if (Math.abs(have - want) < 0.0001) return true;
+    const scale = (p) => (p >= 100 && p <= 999 && Number.isInteger(p) ? p / 10 : p);
+    const hs = scale(have);
+    const ws = scale(want);
+    if (hs !== have || ws !== want) return Math.abs(hs - ws) < 0.05;
+    return false;
 }
 
 function pickDesignSkuRow(rows, jewelleryMetalHint, purityHint) {
@@ -1108,6 +1116,12 @@ function collapseDesignStyleCode(raw) {
         .trim();
 }
 
+function numOrNullImportField(raw, key) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw[key] == null || raw[key] === '') return null;
+    return numOrNullImport(raw[key]);
+}
+
 function normalizeImportRow(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const style_code = collapseDesignStyleCode(raw.style_code || raw.style).slice(0, 128);
@@ -1119,7 +1133,87 @@ function normalizeImportRow(raw) {
         : null;
     const purity = numOrNullImport(raw.purity);
     if (!style_code || !sku) return null;
-    return { style_code, sku, product_name, metal_type, mc_type, purity };
+    return {
+        style_code,
+        sku,
+        product_name,
+        metal_type,
+        mc_type,
+        purity,
+        wastage_pct: numOrNullImportField(raw, 'wastage_pct'),
+        mc_rate: numOrNullImportField(raw, 'mc_rate'),
+        mc_rate_slab_r: numOrNullImportField(raw, 'mc_rate_slab_r'),
+        mc_rate_slab_r1: numOrNullImportField(raw, 'mc_rate_slab_r1'),
+        mc_rate_slab_w: numOrNullImportField(raw, 'mc_rate_slab_w'),
+        mc_rate_slab_f: numOrNullImportField(raw, 'mc_rate_slab_f'),
+        metal_slab_r_pct: numOrNullImportField(raw, 'metal_slab_r_pct'),
+        metal_slab_r1_pct: numOrNullImportField(raw, 'metal_slab_r1_pct'),
+        metal_slab_w_pct: numOrNullImportField(raw, 'metal_slab_w_pct'),
+        metal_slab_f_pct: numOrNullImportField(raw, 'metal_slab_f_pct'),
+        wastage_pct_slab_r: numOrNullImportField(raw, 'wastage_pct_slab_r'),
+        wastage_pct_slab_r1: numOrNullImportField(raw, 'wastage_pct_slab_r1'),
+        wastage_pct_slab_w: numOrNullImportField(raw, 'wastage_pct_slab_w'),
+        wastage_pct_slab_f: numOrNullImportField(raw, 'wastage_pct_slab_f'),
+    };
+}
+
+async function applyDesignSkuMapFields(query, designSkuId, row, opts = {}) {
+    const {
+        productName,
+        productNamesJson,
+        overwriteProductName,
+        styleMetal,
+        rowMcType,
+        rowPurity,
+    } = opts;
+    await query(
+        `UPDATE reseller_erp_design_skus SET
+            product_name = CASE
+                WHEN $4::boolean AND $1::text IS NOT NULL AND trim($1::text) <> '' THEN $1::text
+                WHEN NOT $4::boolean AND $1::text IS NOT NULL AND trim($1::text) <> '' THEN
+                    COALESCE(NULLIF(trim(product_name), ''), $1::text)
+                ELSE product_name
+            END,
+            product_names = CASE
+                WHEN $4::boolean AND $2::jsonb IS NOT NULL THEN $2::jsonb
+                WHEN NOT $4::boolean AND $2::jsonb IS NOT NULL THEN COALESCE(product_names, $2::jsonb)
+                ELSE product_names
+            END,
+            metal_type = COALESCE($7, metal_type),
+            mc_type = COALESCE($5, mc_type),
+            purity = COALESCE($6, purity),
+            wastage_pct = COALESCE($8, wastage_pct),
+            mc_rate = COALESCE($9, mc_rate),
+            mc_rate_slab_r = COALESCE($10, mc_rate_slab_r),
+            mc_rate_slab_r1 = COALESCE($11, mc_rate_slab_r1),
+            mc_rate_slab_w = COALESCE($12, mc_rate_slab_w),
+            mc_rate_slab_f = COALESCE($13, mc_rate_slab_f),
+            metal_slab_r_pct = COALESCE($14, metal_slab_r_pct),
+            metal_slab_r1_pct = COALESCE($15, metal_slab_r1_pct),
+            metal_slab_w_pct = COALESCE($16, metal_slab_w_pct),
+            metal_slab_f_pct = COALESCE($17, metal_slab_f_pct),
+            updated_at = CURRENT_TIMESTAMP
+         WHERE id = $3`,
+        [
+            productName || null,
+            productNamesJson,
+            designSkuId,
+            overwriteProductName,
+            rowMcType,
+            rowPurity,
+            styleMetal,
+            row.wastage_pct,
+            row.mc_rate,
+            row.mc_rate_slab_r,
+            row.mc_rate_slab_r1,
+            row.mc_rate_slab_w,
+            row.mc_rate_slab_f,
+            row.metal_slab_r_pct,
+            row.metal_slab_r1_pct,
+            row.metal_slab_w_pct,
+            row.metal_slab_f_pct,
+        ],
+    );
 }
 
 /**
@@ -1206,13 +1300,24 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
             [resellerUserId, styleId, sku, rowPurity],
         );
 
+        const mapOpts = {
+            productName,
+            productNamesJson,
+            overwriteProductName,
+            styleMetal,
+            rowMcType,
+            rowPurity,
+        };
+
         let designSkuId;
         if (!existingSku.length) {
             try {
                 const ins = await query(
                     `INSERT INTO reseller_erp_design_skus (
-                        reseller_user_id, style_id, sku, product_name, product_names, metal_type, mc_type, purity
-                     ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8) RETURNING id`,
+                        reseller_user_id, style_id, sku, product_name, product_names, metal_type, mc_type, purity,
+                        wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
+                        metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct
+                     ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
                     [
                         resellerUserId,
                         styleId,
@@ -1222,6 +1327,16 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
                         styleMetal,
                         rowMcType,
                         rowPurity,
+                        row.wastage_pct,
+                        row.mc_rate,
+                        row.mc_rate_slab_r,
+                        row.mc_rate_slab_r1,
+                        row.mc_rate_slab_w,
+                        row.mc_rate_slab_f,
+                        row.metal_slab_r_pct,
+                        row.metal_slab_r1_pct,
+                        row.metal_slab_w_pct,
+                        row.metal_slab_f_pct,
                     ],
                 );
                 designSkuId = ins[0].id;
@@ -1242,14 +1357,17 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
                 );
                 if (dup.length) {
                     designSkuId = dup[0].id;
+                    await applyDesignSkuMapFields(query, designSkuId, row, mapOpts);
                     skusUpdated += 1;
                     stockPiecesUpdated += await propagateDesignSkuToStock(query, resellerUserId, designSkuId);
                     continue;
                 }
                 const retry = await query(
                     `INSERT INTO reseller_erp_design_skus (
-                        reseller_user_id, style_id, sku, product_name, product_names, metal_type, mc_type, purity
-                     ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8) RETURNING id`,
+                        reseller_user_id, style_id, sku, product_name, product_names, metal_type, mc_type, purity,
+                        wastage_pct, mc_rate, mc_rate_slab_r, mc_rate_slab_r1, mc_rate_slab_w, mc_rate_slab_f,
+                        metal_slab_r_pct, metal_slab_r1_pct, metal_slab_w_pct, metal_slab_f_pct
+                     ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
                     [
                         resellerUserId,
                         styleId,
@@ -1259,6 +1377,16 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
                         styleMetal,
                         rowMcType,
                         rowPurity,
+                        row.wastage_pct,
+                        row.mc_rate,
+                        row.mc_rate_slab_r,
+                        row.mc_rate_slab_r1,
+                        row.mc_rate_slab_w,
+                        row.mc_rate_slab_f,
+                        row.metal_slab_r_pct,
+                        row.metal_slab_r1_pct,
+                        row.metal_slab_w_pct,
+                        row.metal_slab_f_pct,
                     ],
                 );
                 designSkuId = retry[0].id;
@@ -1266,34 +1394,7 @@ async function importDesignMasterSkuMap(query, resellerUserId, rawRows, opts = {
             }
         } else {
             designSkuId = existingSku[0].id;
-            await query(
-                `UPDATE reseller_erp_design_skus SET
-                    product_name = CASE
-                        WHEN $4::boolean AND $1::text IS NOT NULL AND trim($1::text) <> '' THEN $1::text
-                        WHEN NOT $4::boolean AND $1::text IS NOT NULL AND trim($1::text) <> '' THEN
-                            COALESCE(NULLIF(trim(product_name), ''), $1::text)
-                        ELSE product_name
-                    END,
-                    product_names = CASE
-                        WHEN $4::boolean AND $2::jsonb IS NOT NULL THEN $2::jsonb
-                        WHEN NOT $4::boolean AND $2::jsonb IS NOT NULL THEN COALESCE(product_names, $2::jsonb)
-                        ELSE product_names
-                    END,
-                    metal_type = COALESCE($7, metal_type),
-                    mc_type = COALESCE($5, mc_type),
-                    purity = COALESCE($6, purity),
-                    updated_at = CURRENT_TIMESTAMP
-                 WHERE id = $3`,
-                [
-                    productName || null,
-                    productNamesJson,
-                    designSkuId,
-                    overwriteProductName,
-                    rowMcType,
-                    rowPurity,
-                    styleMetal,
-                ],
-            );
+            await applyDesignSkuMapFields(query, designSkuId, row, mapOpts);
             skusUpdated += 1;
         }
         stockPiecesUpdated += await propagateDesignSkuToStock(query, resellerUserId, designSkuId);

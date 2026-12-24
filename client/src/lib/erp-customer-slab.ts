@@ -37,9 +37,13 @@ function normStyle(v: unknown): string {
 }
 
 /** Stock labels sometimes truncate SKU (e.g. STONE HALF S vs STONE HALF SET). */
+function skuNormLoose(v: string): string {
+  return norm(v).replace(/\s*-\s*/g, '-').replace(/\s+/g, ' ')
+}
+
 function skuMatches(stockSku: string, slabSku: string): boolean {
-  const a = norm(stockSku)
-  const b = norm(slabSku)
+  const a = skuNormLoose(stockSku)
+  const b = skuNormLoose(slabSku)
   if (!a || !b) return false
   if (a === b) return true
   if (a.length >= 6 && b.startsWith(a)) return true
@@ -55,7 +59,13 @@ function metalKey(v: unknown): string {
 }
 
 function purityNear(a: number, b: number): boolean {
-  return Math.abs(a - b) < 0.05
+  if (Math.abs(a - b) < 0.05) return true
+  // Sterling fineness is often stored as 925 or 92.5 (display only — no stock rewrite).
+  const scale = (p: number) => (p >= 100 && p <= 999 && Number.isInteger(p) ? p / 10 : p)
+  const aa = scale(a)
+  const bb = scale(b)
+  if (aa !== a || bb !== b) return Math.abs(aa - bb) < 0.05
+  return false
 }
 
 export function matchCustomerSlab(
