@@ -25,6 +25,8 @@ export type CustomerAccountPdfMeta = {
   onDate?: string | null
   /** Lane ledger or shop “Ledger in metal”: split ₹ / metal columns in PDF. */
   laneLedger?: boolean
+  /** Weight column separate from debit (customer ledger with metal type). */
+  splitMetalColumn?: boolean
 }
 
 function pdfDateLabel(isoOrDisplay: string | null | undefined): string {
@@ -114,11 +116,22 @@ function LedgerStatementDocument({
   const headline = period
     ? `Ledger of ${customer} ${period}`
     : `Ledger of ${customer}`
+  const showMetalType =
+    !!meta.laneLedger || !!account.summary.has_gold_metal || !!account.summary.has_silver_metal
+  const showGoldBal = !!account.summary.has_gold_metal
+  const showSilverBal = !!account.summary.has_silver_metal
+  const showCombinedMetalBal = !!meta.laneLedger
+  const splitMetalColumn =
+    meta.splitMetalColumn !== undefined ? meta.splitMetalColumn : showMetalType || !!meta.laneLedger
   const laneFmt: LedgerCellFormatOpts = {
     pdfSafe: true,
     laneLedger: !!meta.laneLedger,
-    splitMetalColumn: !!meta.laneLedger,
+    splitMetalColumn,
   }
+  const colMetal = { width: '7%' as const }
+  const colGoldBal = { width: '8%' as const }
+  const colSilverBal = { width: '9%' as const }
+  const colMetalBal = { width: '8%' as const }
 
   return (
     <Document>
@@ -165,27 +178,38 @@ function LedgerStatementDocument({
           <View style={styles.tableHeader} fixed>
             <Text style={[styles.th, styles.c1]}>Date</Text>
             <Text style={[styles.th, styles.c2]}>Type</Text>
-            {meta.laneLedger ? <Text style={[styles.th, { width: '8%' }]}>Metal</Text> : null}
+            {showMetalType ? <Text style={[styles.th, colMetal]}>Metal</Text> : null}
             <Text style={[styles.th, styles.c3]}>Ref</Text>
             <Text style={[styles.th, styles.c4]}>Description</Text>
             <Text style={[styles.th, styles.cW, styles.tdRight]}>Weight</Text>
             <Text style={[styles.th, styles.c5, styles.tdRight]}>Debit</Text>
             <Text style={[styles.th, styles.c6, styles.tdRight]}>Credit</Text>
+            {showGoldBal ? (
+              <Text style={[styles.th, colGoldBal, styles.tdRight]}>Gold metal bal.</Text>
+            ) : null}
+            {showSilverBal ? (
+              <Text style={[styles.th, colSilverBal, styles.tdRight]}>Silver metal bal.</Text>
+            ) : null}
             <Text
-              style={[styles.th, styles.c7, styles.tdRight, ...(meta.laneLedger ? [] : [styles.lastCol])]}
+              style={[
+                styles.th,
+                styles.c7,
+                styles.tdRight,
+                ...(showCombinedMetalBal ? [] : [styles.lastCol]),
+              ]}
             >
-              Balance
+              Balance ₹
             </Text>
-            {meta.laneLedger ? (
-              <Text style={[styles.th, styles.c8, styles.tdRight, styles.lastCol]}>Metal bal.</Text>
+            {showCombinedMetalBal ? (
+              <Text style={[styles.th, colMetalBal, styles.tdRight, styles.lastCol]}>Metal bal.</Text>
             ) : null}
           </View>
           {account.transactions.map((t, i) => (
             <View key={`${t.ref}-${i}`} style={styles.tableRow}>
               <Text style={[styles.td, styles.c1]}>{pdfDateLabel(t.date)}</Text>
               <Text style={[styles.td, styles.c2]}>{formatLedgerTransactionKind(t.kind)}</Text>
-              {meta.laneLedger ? (
-                <Text style={[styles.td, { width: '8%' }]}>
+              {showMetalType ? (
+                <Text style={[styles.td, colMetal]}>
                   {t.jewellery_metal === 'gold'
                     ? 'Gold'
                     : t.jewellery_metal === 'silver'
@@ -211,11 +235,23 @@ function LedgerStatementDocument({
                   laneFmt,
                 )}
               </Text>
-              <Text style={[styles.td, styles.c7, styles.tdRight, ...(meta.laneLedger ? [] : [styles.lastCol])]}>
+              {showGoldBal ? (
+                <Text style={[styles.td, colGoldBal, styles.tdRight]}>
+                  {formatMetalBalanceCell(t.balance_gold_metal_gm)}
+                </Text>
+              ) : null}
+              {showSilverBal ? (
+                <Text style={[styles.td, colSilverBal, styles.tdRight]}>
+                  {formatMetalBalanceCell(t.balance_silver_metal_gm)}
+                </Text>
+              ) : null}
+              <Text
+                style={[styles.td, styles.c7, styles.tdRight, ...(showCombinedMetalBal ? [] : [styles.lastCol])]}
+              >
                 {formatLedgerBalanceCell(t.balance_inr, t.balance_metal_gm, laneFmt)}
               </Text>
-              {meta.laneLedger ? (
-                <Text style={[styles.td, styles.c8, styles.tdRight, styles.lastCol]}>
+              {showCombinedMetalBal ? (
+                <Text style={[styles.td, colMetalBal, styles.tdRight, styles.lastCol]}>
                   {formatMetalBalanceCell(t.balance_metal_gm)}
                 </Text>
               ) : null}

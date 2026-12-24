@@ -25,6 +25,7 @@ const {
     buildCustomerBalancesReport,
     buildMetalBalancesByTypeReport,
     customerAccountToCsv,
+    ledgerPaymentEntriesToCsv,
     customerBalancesReportToCsv,
     daybookToCsv,
 } = require('./resellerErpCustomerAccount');
@@ -892,6 +893,103 @@ async function createBillAdvanceLedgerEntry(query, resellerUserId, bill) {
     return rows[0] || null;
 }
 
+/** Shared list query for GET /ledger/entries and CSV export. */
+async function queryResellerLedgerEntries(query, userId, opts = {}) {
+    const from = parseDateOrNull(opts.from);
+    const to = parseDateOrNull(opts.to);
+    const customerId = parseInt(String(opts.customer_id || ''), 10);
+    const suspenseOnly = !!opts.suspense_only;
+    const importBatchId = parseInt(String(opts.import_batch_id || ''), 10);
+    const laneView = !!opts.lane_view;
+    const daybook = !!opts.daybook;
+    const unassignedOnly = !!opts.unassigned_only;
+    const q = trimStr(opts.q, 120);
+    const exportAll = !!opts.export_all;
+    const params = [userId];
+    let cashBook = null;
+    if (Number.isFinite(customerId) && customerId > 0) {
+        const named = await query(
+            `SELECT name FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
+            [customerId, userId],
+        );
+        const n = String(named[0]?.name || '')
+            .trim()
+            .toLowerCase()
+            .replace(/[\s._-]+/g, '');
+        if (n === 'cash' || n === 'cashbook') cashBook = 'cash';
+        if (n === 'jainav2') cashBook = 'jainav2';
+    }
+    let sql = `
+        SELECT e.*, c.name AS customer_name, b.bill_number,
+               pv.pv_number, emp.name AS employee_name
+        FROM reseller_erp_ledger_entries e
+        LEFT JOIN reseller_erp_customers c ON c.id = e.customer_id
+        LEFT JOIN reseller_erp_bills b ON b.id = e.bill_id
+        LEFT JOIN reseller_erp_purchase_vouchers pv ON pv.id = e.pv_id
+        LEFT JOIN reseller_erp_employees emp ON emp.id = e.employee_id
+        WHERE e.reseller_user_id = $1`;
+    if (cashBook === 'cash') {
+        sql += ` AND e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash'`;
+    } else if (cashBook === 'jainav2') {
+        if (laneView) {
+            sql += ` AND (
+                e.ledger_scope = 'lane'
+                OR e.entry_type = 'purchase'
+                OR (e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash')
+            )`;
+        } else {
+            sql += ` AND e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash'`;
+        }
+    } else if (laneView) {
+        sql += ` AND (
+            e.ledger_scope = 'lane'
+            OR e.entry_type = 'purchase'
+            OR (e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash')
+        )`;
+    } else {
+        sql += ` AND e.ledger_scope = 'official'`;
+    }
+    if (from) {
+        params.push(from);
+        sql += ` AND e.entry_date >= $${params.length}::date`;
+    }
+    if (to) {
+        params.push(to);
+        sql += ` AND e.entry_date <= $${params.length}::date`;
+    }
+    if (unassignedOnly) {
+        sql += ` AND e.customer_id IS NULL`;
+    } else if (Number.isFinite(customerId) && customerId > 0 && !cashBook) {
+        params.push(customerId);
+        sql += ` AND e.customer_id = $${params.length}`;
+    }
+    if (suspenseOnly) sql += ` AND e.is_suspense = true AND e.resolved_at IS NULL`;
+    if (Number.isFinite(importBatchId) && importBatchId > 0) {
+        params.push(importBatchId);
+        sql += ` AND e.import_batch_id = $${params.length}`;
+    }
+    if (q) {
+        params.push(`%${q}%`);
+        const idx = params.length;
+        sql += ` AND (
+            e.narration ILIKE $${idx}
+            OR e.counterparty_name ILIKE $${idx}
+            OR e.reference_no ILIKE $${idx}
+            OR e.payment_mode ILIKE $${idx}
+            OR c.name ILIKE $${idx}
+            OR b.bill_number ILIKE $${idx}
+            OR pv.pv_number ILIKE $${idx}
+            OR emp.name ILIKE $${idx}
+        )`;
+    }
+    const limit = exportAll || daybook ? 5000 : 2000;
+    sql += daybook
+        ? ` ORDER BY e.created_at ASC NULLS LAST, e.id ASC LIMIT ${limit}`
+        : ` ORDER BY e.entry_date DESC, e.id DESC LIMIT ${limit}`;
+    const rows = await query(sql, params);
+    return rows.map((r) => mapLedgerEntry(r));
+}
+
 function registerResellerErpLedgerRoutes(app, deps) {
     const { query, pool, checkAuth, requireJson, erpGate } = deps;
 
@@ -966,100 +1064,86 @@ function registerResellerErpLedgerRoutes(app, deps) {
 
     app.get('/api/reseller/erp/ledger/entries', checkAuth, erpGate, async (req, res) => {
         try {
-            const from = parseDateOrNull(req.query.from);
-            const to = parseDateOrNull(req.query.to);
-            const customerId = parseInt(String(req.query.customer_id || ''), 10);
-            const suspenseOnly = String(req.query.suspense_only || '') === '1';
-            const importBatchId = parseInt(String(req.query.import_batch_id || ''), 10);
-            const laneView = String(req.query.lane_view || '') === '1';
-            const daybook = String(req.query.daybook || '') === '1';
-            const unassignedOnly = String(req.query.unassigned_only || '') === '1';
-            const q = trimStr(req.query.q, 120);
-            const params = [req.user.id];
-            let cashBook = null;
-            if (Number.isFinite(customerId) && customerId > 0) {
-                const named = await query(
-                    `SELECT name FROM reseller_erp_customers WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
-                    [customerId, req.user.id],
-                );
-                const n = String(named[0]?.name || '')
-                    .trim()
-                    .toLowerCase()
-                    .replace(/[\s._-]+/g, '');
-                if (n === 'cash' || n === 'cashbook') cashBook = 'cash';
-                if (n === 'jainav2') cashBook = 'jainav2';
-            }
-            let sql = `
-                SELECT e.*, c.name AS customer_name, b.bill_number,
-                       pv.pv_number, emp.name AS employee_name
-                FROM reseller_erp_ledger_entries e
-                LEFT JOIN reseller_erp_customers c ON c.id = e.customer_id
-                LEFT JOIN reseller_erp_bills b ON b.id = e.bill_id
-                LEFT JOIN reseller_erp_purchase_vouchers pv ON pv.id = e.pv_id
-                LEFT JOIN reseller_erp_employees emp ON emp.id = e.employee_id
-                WHERE e.reseller_user_id = $1`;
-            if (cashBook === 'cash') {
-                sql += ` AND e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash'`;
-            } else if (cashBook === 'jainav2') {
-                if (laneView) {
-                    sql += ` AND (
-                        e.ledger_scope = 'lane'
-                        OR e.entry_type = 'purchase'
-                        OR (e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash')
-                    )`;
-                } else {
-                    sql += ` AND e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash'`;
-                }
-            } else if (laneView) {
-                sql += ` AND (
-                    e.ledger_scope = 'lane'
-                    OR e.entry_type = 'purchase'
-                    OR (e.ledger_scope = 'official' AND LOWER(COALESCE(e.payment_mode, '')) = 'cash')
-                )`;
-            } else {
-                sql += ` AND e.ledger_scope = 'official'`;
-            }
-            if (from) {
-                params.push(from);
-                sql += ` AND e.entry_date >= $${params.length}::date`;
-            }
-            if (to) {
-                params.push(to);
-                sql += ` AND e.entry_date <= $${params.length}::date`;
-            }
-            if (unassignedOnly) {
-                sql += ` AND e.customer_id IS NULL`;
-            } else if (Number.isFinite(customerId) && customerId > 0 && !cashBook) {
-                params.push(customerId);
-                sql += ` AND e.customer_id = $${params.length}`;
-            }
-            if (suspenseOnly) sql += ` AND e.is_suspense = true AND e.resolved_at IS NULL`;
-            if (Number.isFinite(importBatchId) && importBatchId > 0) {
-                params.push(importBatchId);
-                sql += ` AND e.import_batch_id = $${params.length}`;
-            }
-            if (q) {
-                params.push(`%${q}%`);
-                const idx = params.length;
-                sql += ` AND (
-                    e.narration ILIKE $${idx}
-                    OR e.counterparty_name ILIKE $${idx}
-                    OR e.reference_no ILIKE $${idx}
-                    OR e.payment_mode ILIKE $${idx}
-                    OR c.name ILIKE $${idx}
-                    OR b.bill_number ILIKE $${idx}
-                    OR pv.pv_number ILIKE $${idx}
-                    OR emp.name ILIKE $${idx}
-                )`;
-            }
-            sql += daybook
-                ? ` ORDER BY e.created_at ASC NULLS LAST, e.id ASC LIMIT 5000`
-                : ` ORDER BY e.entry_date DESC, e.id DESC LIMIT 2000`;
-            const rows = await query(sql, params);
-            res.json({ entries: rows.map((r) => mapLedgerEntry(r)) });
+            const entries = await queryResellerLedgerEntries(query, req.user.id, {
+                from: req.query.from,
+                to: req.query.to,
+                customer_id: req.query.customer_id,
+                suspense_only: String(req.query.suspense_only || '') === '1',
+                import_batch_id: req.query.import_batch_id,
+                lane_view: String(req.query.lane_view || '') === '1',
+                daybook: String(req.query.daybook || '') === '1',
+                unassigned_only: String(req.query.unassigned_only || '') === '1',
+                q: req.query.q,
+            });
+            res.json({ entries });
         } catch (e) {
             console.error('erp ledger list:', e);
             res.status(500).json({ error: e.message || 'Failed to list ledger entries' });
+        }
+    });
+
+    app.get('/api/reseller/erp/ledger/entries/export', checkAuth, erpGate, async (req, res) => {
+        try {
+            const metalColumns = String(req.query.metal_columns || '') === '1';
+            const entries = await queryResellerLedgerEntries(query, req.user.id, {
+                from: req.query.from,
+                to: req.query.to,
+                customer_id: req.query.customer_id,
+                suspense_only: String(req.query.suspense_only || '') === '1',
+                import_batch_id: req.query.import_batch_id,
+                lane_view: String(req.query.lane_view || '') === '1',
+                unassigned_only: String(req.query.unassigned_only || '') === '1',
+                q: req.query.q,
+                export_all: true,
+            });
+            let received_inr = null;
+            let paid_out_inr = null;
+            if (req.query.include_summary === '1') {
+                const from = parseDateOrNull(req.query.from);
+                const to = parseDateOrNull(req.query.to);
+                const laneView = String(req.query.lane_view || '') === '1';
+                const params = [req.user.id];
+                const scopeSql = laneView
+                    ? ` AND (
+                    ledger_scope = 'lane'
+                    OR entry_type = 'purchase'
+                    OR (ledger_scope = 'official' AND LOWER(COALESCE(payment_mode, '')) = 'cash')
+                )`
+                    : ` AND ledger_scope = 'official'`;
+                let dateSql = '';
+                if (from) {
+                    params.push(from);
+                    dateSql += ` AND entry_date >= $${params.length}::date`;
+                }
+                if (to) {
+                    params.push(to);
+                    dateSql += ` AND entry_date <= $${params.length}::date`;
+                }
+                const sumRows = await query(
+                    `SELECT
+                        COALESCE(SUM(CASE WHEN amount_inr > 0 THEN amount_inr ELSE 0 END), 0) AS received,
+                        COALESCE(SUM(CASE WHEN amount_inr < 0 THEN ABS(amount_inr) ELSE 0 END), 0) AS paid_out
+                     FROM reseller_erp_ledger_entries
+                     WHERE reseller_user_id = $1 AND is_suspense = false ${scopeSql} ${dateSql}`,
+                    params,
+                );
+                received_inr = Number(sumRows[0]?.received) || 0;
+                paid_out_inr = Number(sumRows[0]?.paid_out) || 0;
+            }
+            const csv = ledgerPaymentEntriesToCsv(entries, {
+                from: req.query.from || '',
+                to: req.query.to || '',
+                received_inr,
+                paid_out_inr,
+                metal_columns: metalColumns,
+            });
+            const fname = `payment-entries-${new Date().toISOString().slice(0, 10)}.csv`;
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+            res.send('\ufeff' + csv);
+        } catch (e) {
+            console.error('erp ledger entries export:', e);
+            res.status(500).json({ error: e.message || 'Export failed' });
         }
     });
 

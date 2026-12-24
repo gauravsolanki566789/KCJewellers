@@ -119,11 +119,7 @@ export function formatLedgerDebitCell(
     return formatLedgerMoneyOrMetal(inr, 0, opts)
   }
   if (opts.splitMetalColumn && (Number(row.weight_gm) || 0) > 0.0005) {
-    const debitMetal = row.debit_metal_gm ?? 0
-    if (Math.abs(debitMetal) < 0.0005) {
-      return formatLedgerMoneyOrMetal(inr, 0, opts)
-    }
-    return formatLedgerMoneyOrMetal(inr, debitMetal, opts)
+    return formatLedgerMoneyOrMetal(inr, 0, opts)
   }
   const metal =
     row.debit_metal_gm ??

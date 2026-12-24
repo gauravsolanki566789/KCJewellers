@@ -156,6 +156,9 @@ export function ErpCustomerAccountPanel({
 
   const showActionsColumn = Boolean(account?.transactions?.length)
 
+  const showSilverMetalCol = Boolean(account?.summary?.has_silver_metal)
+  const showGoldMetalCol = Boolean(account?.summary?.has_gold_metal)
+
   useEffect(() => {
     const t = setTimeout(() => {
       const term = q.trim()
@@ -242,6 +245,7 @@ export function ErpCustomerAccountPanel({
           toDate: onDate ? null : filterTo || null,
           onDate: onDate || null,
           laneLedger: metalView,
+          splitMetalColumn: splitMetalColumns,
         })
         appAlert('PDF downloaded.', 'success')
       } else {
@@ -422,7 +426,7 @@ export function ErpCustomerAccountPanel({
   const setOfficialBillLedgerMode = async (billId: number, mode: 'metal' | 'amount') => {
     const label =
       mode === 'metal'
-        ? 'Convert this sale on the ledger to metal owed (g) + MC (₹)? The bill PDF/total stays the same; only the customer statement splits weight and MC.'
+        ? 'Convert this sale on the ledger to metal owed (g) + MC (₹)?'
         : 'Show this sale as the full bill amount (₹) on the ledger again?'
     if (!(await appConfirm(label))) return
     setBusy(true)
@@ -461,9 +465,7 @@ export function ErpCustomerAccountPanel({
       return
     }
     if (
-      !(await appConfirm(
-        `Apply ₹${rate}/g to this metal receipt? Metal balance for cleared grams goes to 0; excess is valued into ₹ balance.`,
-      ))
+      !(await appConfirm(`Apply ₹${rate}/g to this metal receipt?`))
     ) {
       return
     }
@@ -679,7 +681,7 @@ export function ErpCustomerAccountPanel({
             </button>
           </div>
           <div className="-mx-1 overflow-x-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)] px-1 sm:mx-0 sm:px-0">
-            <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
+            <table className="w-full min-w-[1120px] border-separate border-spacing-0 text-left text-xs text-[var(--color-jewelry-black,#1a1814)]">
               <colgroup>
                 <col className="w-[5rem]" />
                 <col className="w-[3.5rem]" />
@@ -689,10 +691,10 @@ export function ErpCustomerAccountPanel({
                 <col className="w-[6.25rem]" />
                 <col className="w-[6.75rem]" />
                 <col className="w-[6.75rem]" />
+                {showGoldMetalCol ? <col className="w-[5rem]" /> : null}
+                {showSilverMetalCol ? <col className="w-[5.25rem]" /> : null}
                 <col className="w-[7rem]" />
                 {metalView ? <col className="w-[5.25rem]" /> : null}
-                {metalView && account.summary.has_gold_metal ? <col className="w-[4.75rem]" /> : null}
-                {metalView && account.summary.has_silver_metal ? <col className="w-[4.75rem]" /> : null}
                 {showActionsColumn ? <col className="w-[6.75rem]" /> : null}
               </colgroup>
               <thead className="bg-[var(--color-slate-900,#f7f4ef)] text-[10px] font-bold uppercase tracking-wide text-[var(--color-jewelry-black,#1a1814)]/55">
@@ -705,14 +707,14 @@ export function ErpCustomerAccountPanel({
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Weight</th>
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Debit</th>
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Credit</th>
+                  {showGoldMetalCol ? (
+                    <th className="px-2.5 py-2.5 text-right sm:px-3">Gold metal bal.</th>
+                  ) : null}
+                  {showSilverMetalCol ? (
+                    <th className="px-2.5 py-2.5 text-right sm:px-3">Silver metal bal.</th>
+                  ) : null}
                   <th className="px-2.5 py-2.5 text-right sm:px-3">Balance</th>
                   {metalView ? <th className="px-2.5 py-2.5 text-right sm:px-3">Metal balance</th> : null}
-                  {metalView && account.summary.has_gold_metal ? (
-                    <th className="px-2.5 py-2.5 text-right sm:px-3">Gold bal.</th>
-                  ) : null}
-                  {metalView && account.summary.has_silver_metal ? (
-                    <th className="px-2.5 py-2.5 text-right sm:px-3">Silver bal.</th>
-                  ) : null}
                   {showActionsColumn ? (
                     <th className="sticky right-0 z-10 border-l border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)] px-1.5 py-2.5 text-[9px] font-bold uppercase sm:px-2">
                       Actions
@@ -749,6 +751,16 @@ export function ErpCustomerAccountPanel({
                         splitMetalColumn: splitMetalColumns,
                       })}
                     </td>
+                    {showGoldMetalCol ? (
+                      <td className="max-w-[5rem] overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
+                        {formatMetalBalanceCell(t.balance_gold_metal_gm)}
+                      </td>
+                    ) : null}
+                    {showSilverMetalCol ? (
+                      <td className="max-w-[5.25rem] overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-2.5 text-right font-medium tabular-nums sm:px-3">
+                        {formatMetalBalanceCell(t.balance_silver_metal_gm)}
+                      </td>
+                    ) : null}
                     <td className="max-w-[7rem] overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums sm:px-3">
                       {formatLedgerBalanceCell(t.balance_inr, t.balance_metal_gm, {
                         laneLedger: metalView,
@@ -758,16 +770,6 @@ export function ErpCustomerAccountPanel({
                     {metalView ? (
                       <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
                         {formatMetalBalanceCell(t.balance_metal_gm)}
-                      </td>
-                    ) : null}
-                    {metalView && account.summary.has_gold_metal ? (
-                      <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
-                        {formatMetalBalanceCell(t.balance_gold_metal_gm)}
-                      </td>
-                    ) : null}
-                    {metalView && account.summary.has_silver_metal ? (
-                      <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums sm:px-3">
-                        {formatMetalBalanceCell(t.balance_silver_metal_gm)}
                       </td>
                     ) : null}
                     {showActionsColumn ? (

@@ -6,6 +6,7 @@ import {
   BookMarked,
   Check,
   Download,
+  FileText,
   FileSpreadsheet,
   Loader2,
   Pencil,
@@ -48,6 +49,9 @@ import { computeInclusiveGstFromTotal, JOB_WORK_GST_PCT } from '@/lib/erp-metal-
 import { exportDaybookToTallyLocal } from '@/lib/erp-tally-export'
 import { downloadDaybookPdf, type DaybookExportData } from '@/lib/erp-ledger-statement-pdf'
 import { useJewelleryLedgerMetalEnabled } from '@/hooks/useJewelleryLedgerMetalEnabled'
+import { useAuth } from '@/hooks/useAuth'
+import type { WholesaleUserFields } from '@/lib/customer-tier'
+import { previewPaymentEntriesPdf } from '@/lib/erp-ledger-payment-entries-pdf'
 import {
   formatLedgerMoneyOrMetal,
   formatLedgerVirtualMetalCredit,
@@ -625,6 +629,11 @@ function emptyExpenseForm() {
 
 export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean }) {
   const { enabled: metalLedgerShop } = useJewelleryLedgerMetalEnabled()
+  const auth = useAuth()
+  const shopName = useMemo(() => {
+    const name = auth.user && (auth.user as WholesaleUserFields).business_name
+    return typeof name === 'string' && name.trim() ? name.trim() : 'Shop'
+  }, [auth.user])
   const daybookMetalView = laneMode || metalLedgerShop
   const { canDeleteRecords, canEditLedgerDate } = useErpOperator()
   const dateLocked = metalLedgerShop && !canEditLedgerDate
@@ -1077,6 +1086,53 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
     })
     setEntries(res.data.entries || [])
   }, [from, to, customerFilter, q, tab, laneMode, lastBatchId])
+
+  const exportPaymentEntriesCsv = useCallback(async () => {
+    setBusy(true)
+    try {
+      const params: Record<string, string> = { include_summary: '1' }
+      if (from) params.from = from
+      if (to) params.to = to
+      if (customerFilter) params.customer_id = customerFilter
+      if (q.trim()) params.q = q.trim()
+      if (tab === 'suspense') params.suspense_only = '1'
+      if (laneMode) params.lane_view = '1'
+      if (metalLedgerShop) params.metal_columns = '1'
+      const res = await axios.get('/api/reseller/erp/ledger/entries/export', {
+        params,
+        responseType: 'blob',
+      })
+      const url = URL.createObjectURL(res.data)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `payment-entries-${from || 'all'}-${to || 'all'}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+      appAlert('Excel (CSV) downloaded.', 'success')
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }, [from, to, customerFilter, q, tab, laneMode, metalLedgerShop])
+
+  const previewPaymentEntries = useCallback(async () => {
+    setBusy(true)
+    try {
+      await previewPaymentEntriesPdf(entries, {
+        shopName,
+        fromDate: from || undefined,
+        toDate: to || undefined,
+        received_inr: summary?.received_inr,
+        paid_out_inr: summary?.paid_out_inr,
+        metalColumns: metalLedgerShop,
+      })
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }, [entries, shopName, from, to, summary, metalLedgerShop])
 
   const loadSummary = useCallback(async () => {
     const params: Record<string, string> = {}
@@ -2739,6 +2795,29 @@ export function ErpLedgerWorkspace({ laneMode = false }: { laneMode?: boolean })
               />
             </label>
           </div>
+
+          {tab === 'entries' ? (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={erpBtnPrimary}
+                disabled={busy}
+                onClick={() => void exportPaymentEntriesCsv()}
+              >
+                <Download className="size-4" />
+                Excel (CSV)
+              </button>
+              <button
+                type="button"
+                className={erpBtnPrimary}
+                disabled={busy || !entries.length}
+                onClick={() => void previewPaymentEntries()}
+              >
+                <FileText className="size-4" />
+                Preview PDF
+              </button>
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold text-[var(--color-jewelry-black,#1a1814)]">Ledger entries</p>

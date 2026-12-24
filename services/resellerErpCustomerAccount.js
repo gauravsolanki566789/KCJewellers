@@ -1691,10 +1691,10 @@ function customerAccountToCsv(account) {
         'WEIGHT (g)',
         'DEBIT ₹',
         'CREDIT ₹',
-        'BALANCE ₹',
-        'METAL BAL (g)',
         ...(account.summary.has_gold_metal ? ['GOLD METAL BAL (g)'] : []),
         ...(account.summary.has_silver_metal ? ['SILVER METAL BAL (g)'] : []),
+        'BALANCE ₹',
+        'METAL BAL (g)',
     ]);
     for (const t of account.transactions) {
         const particulars =
@@ -1717,8 +1717,6 @@ function customerAccountToCsv(account) {
             wt > 0 ? wt.toFixed(3) : '',
             t.debit ? Number(t.debit).toFixed(2) : '',
             t.credit ? Number(t.credit).toFixed(2) : '',
-            Number(t.balance_inr).toFixed(2),
-            t.balance_metal_gm != null ? Number(t.balance_metal_gm).toFixed(3) : '',
             ...(account.summary.has_gold_metal
                 ? [
                       t.balance_gold_metal_gm != null
@@ -1733,6 +1731,61 @@ function customerAccountToCsv(account) {
                           : '',
                   ]
                 : []),
+            Number(t.balance_inr).toFixed(2),
+            t.balance_metal_gm != null ? Number(t.balance_metal_gm).toFixed(3) : '',
+        ]);
+    }
+    return lines.join('\r\n');
+}
+
+const LEDGER_ENTRY_EXPORT_LABELS = {
+    payment_in: 'Payment',
+    payment_out: 'Payment',
+    suspense_in: 'Suspense',
+    bill_advance: 'Bill advance',
+    adjustment: 'Adjustment',
+    purchase: 'Purchase (PV)',
+    expense: 'Expense',
+    salary: 'Salary',
+    opening: 'Opening',
+    opening_balance: 'Opening balance',
+};
+
+function ledgerPaymentEntriesToCsv(entries, opts = {}) {
+    const lines = [];
+    const push = (row) => lines.push(row.map(accountCsvEscape).join(','));
+    push(['Payment ledger — all entries']);
+    if (opts.from) push(['From', opts.from]);
+    if (opts.to) push(['To', opts.to]);
+    if (opts.received_inr != null) push(['Received (period)', opts.received_inr]);
+    if (opts.paid_out_inr != null) push(['Paid out (period)', opts.paid_out_inr]);
+    lines.push('');
+    const showMetal = !!opts.metal_columns;
+    push([
+        'DATE',
+        'TYPE',
+        ...(showMetal ? ['METAL'] : []),
+        'CUSTOMER / PARTY',
+        'MODE',
+        'REFERENCE',
+        'AMOUNT INR',
+        'METAL (g)',
+        'NARRATION',
+    ]);
+    for (const e of entries || []) {
+        const gm = e.metal_gm != null ? Math.abs(Number(e.metal_gm)) : 0;
+        const metalWord =
+            e.jewellery_metal === 'gold' ? 'Gold' : e.jewellery_metal === 'silver' ? 'Silver' : '';
+        push([
+            fmtLedgerDate(e.entry_date),
+            LEDGER_ENTRY_EXPORT_LABELS[e.entry_type] || String(e.entry_type || ''),
+            ...(showMetal ? [metalWord] : []),
+            e.customer_name || e.counterparty_name || '',
+            String(e.payment_mode || ''),
+            e.reference_no || e.pv_number || e.bill_number || '',
+            Math.abs(Number(e.amount_inr) || 0) >= 0.005 ? Number(e.amount_inr).toFixed(2) : '',
+            gm >= 0.0005 ? gm.toFixed(3) : '',
+            e.narration || '',
         ]);
     }
     return lines.join('\r\n');
@@ -2020,6 +2073,7 @@ module.exports = {
     buildCustomerBalancesReport,
     buildMetalBalancesByTypeReport,
     customerAccountToCsv,
+    ledgerPaymentEntriesToCsv,
     customerBalancesReportToCsv,
     daybookToCsv,
     cashBookKind,
