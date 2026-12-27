@@ -37,7 +37,11 @@ import {
   FileText,
 } from 'lucide-react'
 import { downloadDesignMasterSampleExcel, readDesignMasterExcelFile } from '@/lib/design-master-excel-import'
-import { previewDesignMasterExportPdf, type DesignMasterExportBundle } from '@/lib/design-master-export-pdf'
+import {
+  previewDesignMasterExportPdf,
+  designMasterExportMetalTargets,
+  type DesignMasterExportBundle,
+} from '@/lib/design-master-export-pdf'
 import { appAlert, appConfirm } from '@/lib/app-notice'
 import { useAuth } from '@/hooks/useAuth'
 import type { WholesaleUserFields } from '@/lib/customer-tier'
@@ -171,20 +175,38 @@ export function ErpDesignMasterWorkspace() {
   const skusListRef = useRef<HTMLUListElement>(null)
   const skusScrollTopRef = useRef(0)
 
+  const exportMetalTargets = useMemo(() => designMasterExportMetalTargets(tree), [tree])
+
   const downloadFullExportCsv = async () => {
     setExportBusy(true)
     try {
-      const res = await axios.get('/api/reseller/erp/design-master/export', {
-        params: { format: 'csv' },
-        responseType: 'blob',
-      })
-      const url = URL.createObjectURL(res.data)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `design-master-${new Date().toISOString().slice(0, 10)}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
-      appAlert('Excel (CSV) downloaded.', 'success')
+      const date = new Date().toISOString().slice(0, 10)
+      const targets: (string | null)[] =
+        exportMetalTargets.length > 0
+          ? exportMetalTargets
+          : [null]
+      let downloaded = 0
+      for (const metal of targets) {
+        const res = await axios.get('/api/reseller/erp/design-master/export', {
+          params: { format: 'csv', ...(metal ? { metal_type: metal } : {}) },
+          responseType: 'blob',
+        })
+        const url = URL.createObjectURL(res.data)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = metal
+          ? `design-master-${metal.toLowerCase()}-${date}.csv`
+          : `design-master-${date}.csv`
+        a.click()
+        URL.revokeObjectURL(url)
+        downloaded += 1
+      }
+      appAlert(
+        downloaded > 1
+          ? `Downloaded ${downloaded} files (Gold / Silver).`
+          : 'Excel (CSV) downloaded.',
+        'success',
+      )
     } catch (e) {
       appAlert(erpErr(e), 'error')
     } finally {
@@ -195,8 +217,9 @@ export function ErpDesignMasterWorkspace() {
   const previewFullExportPdf = async () => {
     setExportBusy(true)
     try {
+      const previewOneMetal = exportMetalTargets.length === 1 ? exportMetalTargets[0] : null
       const res = await axios.get<DesignMasterExportBundle>('/api/reseller/erp/design-master/export', {
-        params: { format: 'json' },
+        params: { format: 'json', ...(previewOneMetal ? { metal_type: previewOneMetal } : {}) },
       })
       if (!res.data.rows?.length) {
         appAlert('No design master SKUs to export yet.', 'error')

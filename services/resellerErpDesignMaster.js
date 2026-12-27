@@ -1485,21 +1485,95 @@ function fmtPctExport(n) {
     return String(x);
 }
 
-function sizesSummary(variants) {
-    if (!variants?.length) return '';
-    return variants
-        .map((sv) => {
-            const lbl = String(sv.size_label || '').trim();
-            if (!lbl) return '';
-            const mrp = sv.fixed_price_mrp;
-            if (mrp != null && Number.isFinite(Number(mrp))) return `${lbl} (₹${Math.round(Number(mrp))})`;
-            return lbl;
-        })
-        .filter(Boolean)
-        .join('; ');
+function resolveExportMetalLabel(raw) {
+    const t = String(raw || '')
+        .trim()
+        .toUpperCase();
+    if (t.includes('GOLD')) return 'GOLD';
+    if (t.includes('SILVER')) return 'SILVER';
+    if (t) return t;
+    return 'SILVER';
 }
 
-async function buildDesignMasterExportBundle(query, resellerUserId) {
+function exportMetalFilterMatches(sk, metalFilter) {
+    const f = String(metalFilter || '')
+        .trim()
+        .toLowerCase();
+    if (!f || f === 'all') return true;
+    const metal = resolveExportMetalLabel(sk.metal_type || sk.style_metal_type);
+    if (f === 'gold') return metal === 'GOLD';
+    if (f === 'silver') return metal === 'SILVER';
+    return metal.toLowerCase().includes(f);
+}
+
+function sizeLabelsFromCatalogEntry(item) {
+    if (!item || !Array.isArray(item.sizes)) return [];
+    return item.sizes
+        .map((s) => String(s?.size_label ?? s ?? '').trim())
+        .filter(Boolean);
+}
+
+/** SJ-style: one row per product name × size (sizes from catalogue entry or SKU defaults). */
+function expandSkuToExportRows(sk, skuSizeVariants) {
+    const base = {
+        style_code: sk.style_code,
+        sku: sk.sku,
+        metal_type: resolveExportMetalLabel(sk.metal_type || sk.style_metal_type),
+        purity: sk.purity != null ? Number(sk.purity) : null,
+        wastage_pct: sk.wastage_pct,
+        mc_rate: sk.mc_rate,
+        mc_rate_slab_r: sk.mc_rate_slab_r,
+        mc_rate_slab_r1: sk.mc_rate_slab_r1,
+        mc_rate_slab_w: sk.mc_rate_slab_w,
+        mc_rate_slab_f: sk.mc_rate_slab_f,
+        metal_slab_r_pct: sk.metal_slab_r_pct,
+        metal_slab_r1_pct: sk.metal_slab_r1_pct,
+        metal_slab_w_pct: sk.metal_slab_w_pct,
+        metal_slab_f_pct: sk.metal_slab_f_pct,
+        mc_type: sk.mc_type || '',
+    };
+    const globalSizes = (skuSizeVariants || [])
+        .map((sv) => String(sv.size_label || '').trim())
+        .filter(Boolean);
+    const catalogue = parseProductNames(sk.product_names);
+    const productEntries = [];
+    const seenNames = new Set();
+
+    const pushProduct = (name, sizesFromEntry) => {
+        const n = String(name || '').trim();
+        if (!n) return;
+        const key = normProductNameKey(n);
+        if (seenNames.has(key)) return;
+        seenNames.add(key);
+        productEntries.push({
+            product_name: n,
+            sizes: sizesFromEntry?.length ? sizesFromEntry : [],
+        });
+    };
+
+    pushProduct(sk.product_name, null);
+    for (const item of catalogue) {
+        pushProduct(item?.name, sizeLabelsFromCatalogEntry(item));
+    }
+    if (!productEntries.length) {
+        productEntries.push({ product_name: '', sizes: [] });
+    }
+
+    const out = [];
+    for (const prod of productEntries) {
+        const sizes = prod.sizes.length ? prod.sizes : globalSizes;
+        if (sizes.length) {
+            for (const size of sizes) {
+                out.push({ ...base, product_name: prod.product_name, size });
+            }
+        } else {
+            out.push({ ...base, product_name: prod.product_name, size: '' });
+        }
+    }
+    return out;
+}
+
+async function buildDesignMasterExportBundle(query, resellerUserId, opts = {}) {
     const { loadSlabSettings } = require('./resellerErpSlabSettings');
     const slabSettings = await loadSlabSettings(query, resellerUserId);
     const styles = await query(
@@ -1537,48 +1611,17 @@ async function buildDesignMasterExportBundle(query, resellerUserId) {
             fixed_price_mrp: r.fixed_price_mrp != null ? Number(r.fixed_price_mrp) : null,
         });
     }
+    const metalFilter = opts.metal_type || opts.metal || null;
     const rows = [];
     for (const sk of skus) {
         if (isLikelyProductSlugSku(sk.sku)) continue;
-        const names = parseProductNames(sk.product_names);
-        const altNames = names
-            .map((n) => String(n?.name || '').trim())
-            .filter((n) => n && normProductNameKey(n) !== normProductNameKey(sk.product_name));
+        if (!exportMetalFilterMatches(sk, metalFilter)) continue;
         const variants = sizesBySku[sk.id] || [];
-        rows.push({
-            style_code: sk.style_code,
-            style_name: sk.style_name || '',
-            style_metal_type: sk.style_metal_type || '',
-            sku: sk.sku,
-            product_name: sk.product_name || '',
-            alt_product_names: altNames.join('; '),
-            sizes: sizesSummary(variants),
-            metal_type: sk.metal_type || sk.style_metal_type || '',
-            purity: sk.purity != null ? Number(sk.purity) : null,
-            wastage_pct: sk.wastage_pct,
-            mc_rate: sk.mc_rate,
-            mc_rate_slab_r: sk.mc_rate_slab_r,
-            mc_rate_slab_r1: sk.mc_rate_slab_r1,
-            mc_rate_slab_w: sk.mc_rate_slab_w,
-            mc_rate_slab_f: sk.mc_rate_slab_f,
-            metal_slab_r_pct: sk.metal_slab_r_pct,
-            metal_slab_r1_pct: sk.metal_slab_r1_pct,
-            metal_slab_w_pct: sk.metal_slab_w_pct,
-            metal_slab_f_pct: sk.metal_slab_f_pct,
-            mc_type: sk.mc_type || '',
-            hsn_code: sk.hsn_code || '',
-            invoice_item_name: sk.invoice_item_name || '',
-            fixed_price: sk.fixed_price,
-            mrp_cost: sk.mrp_cost,
-            metal_cost_pct: sk.metal_cost_pct,
-            mc_cost: sk.mc_cost,
-            wastage_cost_pct: sk.wastage_cost_pct,
-        });
+        rows.push(...expandSkuToExportRows(sk, variants));
     }
     return {
         slab_settings: slabSettings,
-        style_count: styles.length,
-        sku_count: rows.length,
+        metal_filter: metalFilter || 'all',
         rows,
     };
 }
@@ -1587,91 +1630,47 @@ function designMasterExportToCsv(bundle) {
     const lines = [];
     const push = (row) => lines.push(row.map(csvEscapeCell).join(','));
     const slab = bundle.slab_settings || { enabled_keys: ['R', 'R1', 'W', 'F', 'Q'], labels: {} };
-    const labels = slab.labels || {};
     const enabled = new Set(slab.enabled_keys || []);
-    push(['Design master export']);
-    push(['Style count', bundle.style_count ?? '']);
-    push(['SKU row count', bundle.sku_count ?? '']);
-    lines.push('');
-    push(['Slabs in use (key)', 'Enabled', 'Display label']);
-    for (const key of ['R', 'R1', 'W', 'F', 'Q']) {
-        push([key, enabled.has(key) ? 'yes' : 'no', labels[key] || key]);
-    }
-    lines.push('');
     const header = [
         'Style Code',
         'SKU',
         'Product_name',
-        'Alt product names',
-        'Size variants',
-        'Style metal',
+        'Size',
         'Metal',
         'PURITY',
         'Wastage%',
         'MC',
     ];
-    if (enabled.has('R')) {
-        header.push(`MC ${labels.R || 'R'}`);
-        header.push(`MET ${labels.R || 'R'}%`);
-    }
-    if (enabled.has('R1')) {
-        header.push(`MC ${labels.R1 || 'R1'}`);
-        header.push(`MET ${labels.R1 || 'R1'}%`);
-    }
-    if (enabled.has('W')) {
-        header.push(`MC ${labels.W || 'W'}`);
-        header.push(`MET ${labels.W || 'W'}%`);
-    }
-    if (enabled.has('F')) {
-        header.push(`MC ${labels.F || 'F'}`);
-        header.push(`MET ${labels.F || 'F'}%`);
-    }
-    header.push(
-        'MC TYPE',
-        'HSN',
-        'Invoice item',
-        'Fixed price',
-        'MrpCost',
-        'Metal%Cost',
-        'McCost',
-        'WastageCost%',
-    );
+    if (enabled.has('R')) header.push('MC R');
+    if (enabled.has('R1')) header.push('MC R1');
+    if (enabled.has('W')) header.push('MC W');
+    if (enabled.has('F')) header.push('MC F');
+    header.push('MC TYPE');
+    if (enabled.has('R')) header.push('MET R%');
+    if (enabled.has('R1')) header.push('MET R1%');
+    if (enabled.has('W')) header.push('MET W%');
+    if (enabled.has('F')) header.push('MET F%');
     push(header);
     for (const r of bundle.rows || []) {
         const row = [
             r.style_code,
             r.sku,
             r.product_name,
-            r.alt_product_names,
-            r.sizes,
-            r.style_metal_type,
+            r.size ?? '',
             r.metal_type,
             fmtPctExport(r.purity),
             fmtPctExport(r.wastage_pct),
             fmtPctExport(r.mc_rate),
         ];
-        if (enabled.has('R')) {
-            row.push(fmtPctExport(r.mc_rate_slab_r), fmtPctExport(r.metal_slab_r_pct));
-        }
-        if (enabled.has('R1')) {
-            row.push(fmtPctExport(r.mc_rate_slab_r1), fmtPctExport(r.metal_slab_r1_pct));
-        }
-        if (enabled.has('W')) {
-            row.push(fmtPctExport(r.mc_rate_slab_w), fmtPctExport(r.metal_slab_w_pct));
-        }
-        if (enabled.has('F')) {
-            row.push(fmtPctExport(r.mc_rate_slab_f), fmtPctExport(r.metal_slab_f_pct));
-        }
-        row.push(
-            r.mc_type,
-            r.hsn_code,
-            r.invoice_item_name,
-            fmtPctExport(r.fixed_price),
-            fmtPctExport(r.mrp_cost),
-            fmtPctExport(r.metal_cost_pct),
-            fmtPctExport(r.mc_cost),
-            fmtPctExport(r.wastage_cost_pct),
-        );
+        if (enabled.has('R')) row.push(fmtPctExport(r.mc_rate_slab_r));
+        if (enabled.has('R1')) row.push(fmtPctExport(r.mc_rate_slab_r1));
+        if (enabled.has('W')) row.push(fmtPctExport(r.mc_rate_slab_w));
+        if (enabled.has('F')) row.push(fmtPctExport(r.mc_rate_slab_f));
+        row.push(r.mc_type || '');
+        if (enabled.has('R')) row.push(fmtPctExport(r.metal_slab_r_pct));
+        if (enabled.has('R1')) row.push(fmtPctExport(r.metal_slab_r1_pct));
+        if (enabled.has('W')) row.push(fmtPctExport(r.metal_slab_w_pct));
+        if (enabled.has('F')) row.push(fmtPctExport(r.metal_slab_f_pct));
         push(row);
     }
     return lines.join('\r\n');
@@ -1684,13 +1683,20 @@ function registerDesignMasterRoutes(app, deps) {
 
     app.get('/api/reseller/erp/design-master/export', checkAuth, erpGate, async (req, res) => {
         try {
-            const bundle = await buildDesignMasterExportBundle(query, req.user.id);
+            const metalType = req.query.metal_type || req.query.metal || '';
+            const bundle = await buildDesignMasterExportBundle(query, req.user.id, {
+                metal_type: metalType,
+            });
             const format = String(req.query.format || 'csv').toLowerCase();
             if (format === 'json') {
                 return res.json(bundle);
             }
             const csv = designMasterExportToCsv(bundle);
-            const fname = `design-master-${new Date().toISOString().slice(0, 10)}.csv`;
+            const metalBit =
+                bundle.metal_filter && bundle.metal_filter !== 'all'
+                    ? `-${String(bundle.metal_filter).toLowerCase()}`
+                    : '';
+            const fname = `design-master${metalBit}-${new Date().toISOString().slice(0, 10)}.csv`;
             res.setHeader('Content-Type', 'text/csv; charset=utf-8');
             res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
             res.send('\ufeff' + csv);

@@ -5,8 +5,8 @@ export type DesignMasterExportRow = {
   style_code: string
   sku: string
   product_name?: string
+  size?: string
   metal_type?: string
-  style_metal_type?: string
   purity?: number | null
   wastage_pct?: number | null
   mc_rate?: number | null
@@ -19,7 +19,6 @@ export type DesignMasterExportRow = {
   metal_slab_w_pct?: number | null
   metal_slab_f_pct?: number | null
   mc_type?: string
-  sizes?: string
 }
 
 export type DesignMasterExportBundle = {
@@ -27,16 +26,14 @@ export type DesignMasterExportBundle = {
     enabled_keys: string[]
     labels: Record<string, string>
   }
-  style_count?: number
-  sku_count?: number
+  metal_filter?: string
   rows: DesignMasterExportRow[]
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 28, fontSize: 6, fontFamily: 'Helvetica', color: '#1a1814' },
-  shopName: { fontSize: 12, fontWeight: 'bold', textAlign: 'center', marginBottom: 2 },
-  title: { fontSize: 9, fontWeight: 'bold', textAlign: 'center', marginBottom: 4 },
-  slabLine: { fontSize: 6, textAlign: 'center', color: '#444', marginBottom: 6 },
+  page: { padding: 16, paddingBottom: 24, fontSize: 5.5, fontFamily: 'Helvetica', color: '#1a1814' },
+  shopName: { fontSize: 11, fontWeight: 'bold', textAlign: 'center', marginBottom: 2 },
+  title: { fontSize: 8, fontWeight: 'bold', textAlign: 'center', marginBottom: 6, color: '#1a1814' },
   tableOuter: { borderWidth: 1, borderColor: '#1a1814' },
   tableHeader: { flexDirection: 'row', backgroundColor: '#f7f4ef' },
   tableRow: { flexDirection: 'row' },
@@ -46,33 +43,24 @@ const styles = StyleSheet.create({
     borderColor: '#1a1814',
     padding: 2,
     fontWeight: 'bold',
-    fontSize: 5.5,
+    fontSize: 5,
+    color: '#1a1814',
   },
   td: {
     borderRightWidth: 0.5,
     borderBottomWidth: 0.5,
     borderColor: '#1a1814',
     padding: 2,
-    fontSize: 5.5,
+    fontSize: 5,
+    color: '#1a1814',
   },
   lastCol: { borderRightWidth: 0 },
 })
 
 function num(v: number | null | undefined): string {
-  if (v == null) return '—'
+  if (v == null) return ''
   const n = Number(v)
-  return Number.isFinite(n) ? String(n) : '—'
-}
-
-function slabSummary(bundle: DesignMasterExportBundle): string {
-  const slab = bundle.slab_settings
-  if (!slab) return ''
-  const parts: string[] = []
-  for (const key of ['R', 'R1', 'W', 'F', 'Q']) {
-    if (!slab.enabled_keys.includes(key)) continue
-    parts.push(`${slab.labels[key] || key}`)
-  }
-  return parts.length ? `Slabs: ${parts.join(', ')}` : ''
+  return Number.isFinite(n) ? String(n) : ''
 }
 
 function DesignMasterExportDocument({
@@ -82,69 +70,57 @@ function DesignMasterExportDocument({
   bundle: DesignMasterExportBundle
   shopName: string
 }) {
-  const enabled = new Set(bundle.slab_settings?.enabled_keys || [])
-  const labels = bundle.slab_settings?.labels || {}
-  const wStyle = '11%'
-  const wSku = '10%'
-  const wProd = '14%'
-  const wNum = '5%'
+  const enabled = new Set(bundle.slab_settings?.enabled_keys || ['R', 'R1', 'W', 'F'])
+  const metalLabel =
+    bundle.metal_filter && bundle.metal_filter !== 'all'
+      ? ` — ${bundle.metal_filter}`
+      : ''
+  const wStyle = '10%'
+  const wSku = '8%'
+  const wProd = '12%'
+  const wSize = '5%'
+  const wNum = '4.5%'
 
   return (
     <Document>
       <Page size="A4" orientation="landscape" style={styles.page}>
         <Text style={styles.shopName}>{shopName.toUpperCase()}</Text>
-        <Text style={styles.title}>Design master</Text>
-        <Text style={styles.slabLine}>
-          {bundle.style_count ?? 0} styles · {bundle.sku_count ?? bundle.rows.length} SKUs
-          {slabSummary(bundle) ? ` · ${slabSummary(bundle)}` : ''}
-        </Text>
+        <Text style={styles.title}>Design master{metalLabel}</Text>
         <View style={styles.tableOuter}>
           <View style={styles.tableHeader} fixed>
             <Text style={[styles.th, { width: wStyle }]}>Style</Text>
             <Text style={[styles.th, { width: wSku }]}>SKU</Text>
             <Text style={[styles.th, { width: wProd }]}>Product</Text>
+            <Text style={[styles.th, { width: wSize }]}>Size</Text>
             <Text style={[styles.th, { width: wNum }]}>Metal</Text>
             <Text style={[styles.th, { width: wNum }]}>Purity</Text>
             <Text style={[styles.th, { width: wNum }]}>Wast%</Text>
             <Text style={[styles.th, { width: wNum }]}>MC</Text>
-            {enabled.has('R') ? (
-              <Text style={[styles.th, { width: wNum }]}>MC {labels.R || 'R'}</Text>
-            ) : null}
-            {enabled.has('R1') ? (
-              <Text style={[styles.th, { width: wNum }]}>MC {labels.R1 || 'R1'}</Text>
-            ) : null}
-            {enabled.has('W') ? (
-              <Text style={[styles.th, { width: wNum }]}>MC {labels.W || 'W'}</Text>
-            ) : null}
-            {enabled.has('F') ? (
-              <Text style={[styles.th, { width: wNum }]}>MC {labels.F || 'F'}</Text>
-            ) : null}
+            {enabled.has('R') ? <Text style={[styles.th, { width: wNum }]}>MC R</Text> : null}
+            {enabled.has('R1') ? <Text style={[styles.th, { width: wNum }]}>MC R1</Text> : null}
+            {enabled.has('W') ? <Text style={[styles.th, { width: wNum }]}>MC W</Text> : null}
+            {enabled.has('F') ? <Text style={[styles.th, { width: wNum }]}>MC F</Text> : null}
             <Text style={[styles.th, { width: wNum }]}>MC type</Text>
-            <Text style={[styles.th, { flex: 1 }, styles.lastCol]}>Sizes</Text>
+            {enabled.has('R') ? <Text style={[styles.th, { width: wNum }, styles.lastCol]}>MET R%</Text> : null}
           </View>
           {bundle.rows.map((r, i) => (
-            <View key={`${r.style_code}-${r.sku}-${i}`} style={styles.tableRow} wrap={false}>
+            <View key={`${r.style_code}-${r.sku}-${r.product_name}-${r.size}-${i}`} style={styles.tableRow} wrap={false}>
               <Text style={[styles.td, { width: wStyle }]}>{r.style_code}</Text>
               <Text style={[styles.td, { width: wSku }]}>{r.sku}</Text>
-              <Text style={[styles.td, { width: wProd }]}>{r.product_name || '—'}</Text>
-              <Text style={[styles.td, { width: wNum }]}>{r.metal_type || r.style_metal_type || '—'}</Text>
+              <Text style={[styles.td, { width: wProd }]}>{r.product_name || ''}</Text>
+              <Text style={[styles.td, { width: wSize }]}>{r.size || ''}</Text>
+              <Text style={[styles.td, { width: wNum }]}>{r.metal_type || ''}</Text>
               <Text style={[styles.td, { width: wNum }]}>{num(r.purity)}</Text>
               <Text style={[styles.td, { width: wNum }]}>{num(r.wastage_pct)}</Text>
               <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate)}</Text>
+              {enabled.has('R') ? <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_r)}</Text> : null}
+              {enabled.has('R1') ? <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_r1)}</Text> : null}
+              {enabled.has('W') ? <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_w)}</Text> : null}
+              {enabled.has('F') ? <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_f)}</Text> : null}
+              <Text style={[styles.td, { width: wNum }]}>{r.mc_type || ''}</Text>
               {enabled.has('R') ? (
-                <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_r)}</Text>
+                <Text style={[styles.td, { width: wNum }, styles.lastCol]}>{num(r.metal_slab_r_pct)}</Text>
               ) : null}
-              {enabled.has('R1') ? (
-                <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_r1)}</Text>
-              ) : null}
-              {enabled.has('W') ? (
-                <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_w)}</Text>
-              ) : null}
-              {enabled.has('F') ? (
-                <Text style={[styles.td, { width: wNum }]}>{num(r.mc_rate_slab_f)}</Text>
-              ) : null}
-              <Text style={[styles.td, { width: wNum }]}>{r.mc_type || '—'}</Text>
-              <Text style={[styles.td, { flex: 1 }, styles.lastCol]}>{r.sizes || '—'}</Text>
             </View>
           ))}
         </View>
@@ -155,9 +131,34 @@ function DesignMasterExportDocument({
 
 export async function previewDesignMasterExportPdf(bundle: DesignMasterExportBundle, shopName: string) {
   const blob = await pdf(<DesignMasterExportDocument bundle={bundle} shopName={shopName} />).toBlob()
-  const fname = `design-master-${new Date().toISOString().slice(0, 10)}.pdf`
+  const metalBit =
+    bundle.metal_filter && bundle.metal_filter !== 'all'
+      ? `-${String(bundle.metal_filter).toLowerCase()}`
+      : ''
+  const fname = `design-master${metalBit}-${new Date().toISOString().slice(0, 10)}.pdf`
   await presentPdfBlob(blob, fname, {
     title: shopName ? `${shopName} — design master` : 'Design master',
     text: fname,
   })
+}
+
+/** Which jewellery metals have at least one style in the design tree. */
+export function designMasterExportMetalTargets(
+  tree: { style_code: string; metal_type?: string | null; skus?: { metal_type?: string | null }[] }[],
+): ('Gold' | 'Silver')[] {
+  const has = { Gold: false, Silver: false }
+  for (const st of tree) {
+    const mt = String(st.metal_type || '').toLowerCase()
+    if (mt.includes('gold')) has.Gold = true
+    if (mt.includes('silver')) has.Silver = true
+    for (const sk of st.skus || []) {
+      const sm = String(sk.metal_type || '').toLowerCase()
+      if (sm.includes('gold')) has.Gold = true
+      if (sm.includes('silver')) has.Silver = true
+    }
+  }
+  const out: ('Gold' | 'Silver')[] = []
+  if (has.Silver) out.push('Silver')
+  if (has.Gold) out.push('Gold')
+  return out
 }
