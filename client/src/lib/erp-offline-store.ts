@@ -25,6 +25,8 @@ export type OfflineSnapshotMeta = {
   customerCount: number
   pieceCount: number
   blockedCount: number
+  /** Set when user downloads the exhibition pack — not background billing cache refresh. */
+  exhibitionKit?: boolean
 }
 
 type OfflinePiece = ErpProductHit & { barcode?: string | null }
@@ -119,6 +121,18 @@ export async function listOfflineQueue(): Promise<OfflineQueueItem[]> {
 export async function pendingOfflineCount(): Promise<number> {
   const rows = await listOfflineQueue()
   return rows.filter((r) => r.status === 'pending' || r.status === 'error').length
+}
+
+/** Browser offline, or exhibition pack was explicitly prepared on this device. */
+export async function shouldPersistOfflineQueue(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
+  const meta = await getOfflineSnapshotMeta()
+  return !!meta?.exhibitionKit
+}
+
+export async function exhibitionKitPrepared(): Promise<boolean> {
+  const meta = await getOfflineSnapshotMeta()
+  return !!meta?.exhibitionKit
 }
 
 async function putLocalSold(barcodes: string[]) {
@@ -278,7 +292,10 @@ export async function saveOfflineSnapshot(opts: {
   pieces: OfflinePiece[]
   blockedBarcodes: string[]
   rates?: unknown
+  exhibitionKit?: boolean
 }): Promise<OfflineSnapshotMeta> {
+  const prevMeta = await getOfflineSnapshotMeta().catch(() => null)
+  const exhibitionKit = opts.exhibitionKit === true || !!prevMeta?.exhibitionKit
   const db = await openDb()
   const tx = db.transaction(['meta', 'customers', 'pieces', 'blocked', 'rates'], 'readwrite')
   tx.objectStore('customers').clear()
@@ -299,6 +316,7 @@ export async function saveOfflineSnapshot(opts: {
     customerCount: opts.customers.length,
     pieceCount: opts.pieces.length,
     blockedCount: opts.blockedBarcodes.length,
+    exhibitionKit: exhibitionKit || undefined,
   }
   tx.objectStore('meta').put(meta, 'snapshot')
   await txDone(tx)
@@ -306,7 +324,9 @@ export async function saveOfflineSnapshot(opts: {
   return meta
 }
 
-export async function captureOfflineSnapshotFromServer(): Promise<OfflineSnapshotMeta> {
+export async function captureOfflineSnapshotFromServer(opts?: {
+  exhibitionKit?: boolean
+}): Promise<OfflineSnapshotMeta> {
   const res = await axios.get<{
     capturedAt: string
     customers: ErpCustomer[]
@@ -327,6 +347,7 @@ export async function captureOfflineSnapshotFromServer(): Promise<OfflineSnapsho
     pieces: res.data.pieces || [],
     blockedBarcodes: res.data.blockedBarcodes || [],
     rates,
+    exhibitionKit: opts?.exhibitionKit === true,
   })
 }
 

@@ -194,10 +194,12 @@ import {
   isOfflineOrNetworkError,
   loadCachedDisplayRates,
   lookupOfflineProduct,
+  exhibitionKitPrepared,
   pendingOfflineCount,
   refreshOfflineSnapshotIfStale,
   registerErpOfflineSw,
   searchOfflineCustomers,
+  shouldPersistOfflineQueue,
 } from '@/lib/erp-offline-store'
 import {
   ErpBillingStyleSkuCell,
@@ -515,6 +517,7 @@ export function ErpBillingWorkspace() {
   const [scanBusy, setScanBusy] = useState(false)
   const [offlineMode, setOfflineMode] = useState(false)
   const [offlinePending, setOfflinePending] = useState(0)
+  const [exhibitionKitOnDevice, setExhibitionKitOnDevice] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [saveBusy, setSaveBusy] = useState(false)
   const [customerSaveBusy, setCustomerSaveBusy] = useState(false)
@@ -675,7 +678,11 @@ export function ErpBillingWorkspace() {
     void registerErpOfflineSw()
     void refreshOfflineSnapshotIfStale()
     const refreshPending = () => {
-      void pendingOfflineCount().then(setOfflinePending)
+      void (async () => {
+        const [pending, kit] = await Promise.all([pendingOfflineCount(), exhibitionKitPrepared()])
+        setOfflinePending(pending)
+        setExhibitionKitOnDevice(kit)
+      })()
     }
     refreshPending()
     const on = () => {
@@ -1462,6 +1469,10 @@ export function ErpBillingWorkspace() {
       selectCustomer(res.data.customer)
     } catch (e) {
       if (isOfflineOrNetworkError(e)) {
+        if (!(await shouldPersistOfflineQueue())) {
+          alert(erpErr(e) || 'Network error. Check connection and try again.')
+          return
+        }
         if (customerId && customerId > 0) {
           alert('No network. Customer details stay on this bill and will save with the bill when Wi-Fi returns.')
           return
@@ -2691,6 +2702,10 @@ export function ErpBillingWorkspace() {
         setSoldStockMessage(formatSoldStockMessage(err.response.data.conflicts))
         setSoldStockOpen(true)
       } else if (isOfflineOrNetworkError(e)) {
+        if (!(await shouldPersistOfflineQueue())) {
+          alert(erpErr(e) || 'Network error. Check connection and try again.')
+          return null
+        }
         try {
           const queued = await enqueueOfflineDocument({
             type: billType,
@@ -3208,7 +3223,7 @@ export function ErpBillingWorkspace() {
         </DialogContent>
       </Dialog>
 
-      {(offlineMode || offlinePending > 0) ? (
+      {offlineMode || (offlinePending > 0 && exhibitionKitOnDevice) ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-[#1a1814]">
           <p>
             {offlineMode

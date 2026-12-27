@@ -63,7 +63,7 @@ export function ErpOfflineWorkspace() {
     try {
       const res = await axios.get('/api/reseller/erp/offline/exhibition-pack', { responseType: 'blob' })
       downloadBlob(res.data, `exhibition-pack-${new Date().toISOString().slice(0, 10)}.json`)
-      await captureOfflineSnapshotFromServer()
+      await captureOfflineSnapshotFromServer({ exhibitionKit: true })
       await reload()
       setMsg('Exhibition pack downloaded.')
     } catch (e) {
