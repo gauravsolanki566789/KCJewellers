@@ -9,6 +9,7 @@ const poshRfid = require('./poshRfid');
 const {
     lookupDesignDefaults,
     lookupDesignDefaultsBySku,
+    lookupSkuByStyleAndProductName,
     applyDesignDefaultsToPiece,
     upsertDesignSkuCostsFromExcel,
 } = require('./resellerErpDesignMaster');
@@ -248,6 +249,21 @@ async function applyDesignMasterToPiece(query, resellerUserId, piece) {
     const lockedMetal = String(piece.metal_type || '').trim();
     const lockedPurity =
         piece.purity != null && Number.isFinite(Number(piece.purity)) ? Number(piece.purity) : null;
+    if (!String(piece.sku || '').trim() && String(piece.style_code || '').trim() && String(piece.product_name || '').trim()) {
+        try {
+            const inferred = await lookupSkuByStyleAndProductName(
+                query,
+                resellerUserId,
+                piece.style_code,
+                piece.product_name,
+                lockedMetal || piece.metal_type,
+                lockedPurity,
+            );
+            if (inferred) piece.sku = inferred;
+        } catch {
+            /* optional */
+        }
+    }
     if (!String(piece.style_code || '').trim() && piece.sku) {
         try {
             const bySku = await lookupDesignDefaultsBySku(

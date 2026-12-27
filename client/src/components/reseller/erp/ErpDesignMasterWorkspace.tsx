@@ -34,9 +34,13 @@ import {
   X,
   Check,
   Upload,
+  FileText,
 } from 'lucide-react'
 import { downloadDesignMasterSampleExcel, readDesignMasterExcelFile } from '@/lib/design-master-excel-import'
-import { appConfirm } from '@/lib/app-notice'
+import { previewDesignMasterExportPdf, type DesignMasterExportBundle } from '@/lib/design-master-export-pdf'
+import { appAlert, appConfirm } from '@/lib/app-notice'
+import { useAuth } from '@/hooks/useAuth'
+import type { WholesaleUserFields } from '@/lib/customer-tier'
 import { useErpSlabSettings } from '@/hooks/useErpSlabSettings'
 import { slabRelatedFieldLabel } from '@/lib/erp-slab-settings'
 
@@ -119,6 +123,11 @@ const COST_FIELDS: { key: string; label: string; hint: string }[] = [
 
 export function ErpDesignMasterWorkspace() {
   const { canDeleteRecords } = useErpOperator()
+  const auth = useAuth()
+  const shopName = useMemo(() => {
+    const name = auth.user && (auth.user as WholesaleUserFields).business_name
+    return typeof name === 'string' && name.trim() ? name.trim() : 'Shop'
+  }, [auth.user])
   const { settings: shopSlabSettings } = useErpSlabSettings()
   const numFieldRows = NUM_FIELDS.map((f) => ({
     ...f,
@@ -143,6 +152,7 @@ export function ErpDesignMasterWorkspace() {
   const [newSku, setNewSku] = useState('')
   const [seedBusy, setSeedBusy] = useState(false)
   const [excelBusy, setExcelBusy] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
   const [excelOverwrite, setExcelOverwrite] = useState(true)
   const excelInputRef = useRef<HTMLInputElement>(null)
   const [invoiceItems, setInvoiceItems] = useState<GstInvoiceItem[]>([])
@@ -160,6 +170,45 @@ export function ErpDesignMasterWorkspace() {
   const stylesScrollTopRef = useRef(0)
   const skusListRef = useRef<HTMLUListElement>(null)
   const skusScrollTopRef = useRef(0)
+
+  const downloadFullExportCsv = async () => {
+    setExportBusy(true)
+    try {
+      const res = await axios.get('/api/reseller/erp/design-master/export', {
+        params: { format: 'csv' },
+        responseType: 'blob',
+      })
+      const url = URL.createObjectURL(res.data)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `design-master-${new Date().toISOString().slice(0, 10)}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+      appAlert('Excel (CSV) downloaded.', 'success')
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
+  const previewFullExportPdf = async () => {
+    setExportBusy(true)
+    try {
+      const res = await axios.get<DesignMasterExportBundle>('/api/reseller/erp/design-master/export', {
+        params: { format: 'json' },
+      })
+      if (!res.data.rows?.length) {
+        appAlert('No design master SKUs to export yet.', 'error')
+        return
+      }
+      await previewDesignMasterExportPdf(res.data, shopName)
+    } catch (e) {
+      appAlert(erpErr(e), 'error')
+    } finally {
+      setExportBusy(false)
+    }
+  }
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -628,6 +677,24 @@ export function ErpDesignMasterWorkspace() {
               if (f) void importSkuMapExcel(f)
             }}
           />
+          <button
+            type="button"
+            className={`${erpBtnGhost} min-h-[44px]`}
+            disabled={excelBusy || exportBusy}
+            onClick={() => void downloadFullExportCsv()}
+          >
+            {exportBusy ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <Download className="size-4 shrink-0" />}
+            Download Excel
+          </button>
+          <button
+            type="button"
+            className={`${erpBtnGhost} min-h-[44px]`}
+            disabled={excelBusy || exportBusy}
+            onClick={() => void previewFullExportPdf()}
+          >
+            <FileText className="size-4 shrink-0" />
+            Preview PDF
+          </button>
           <button
             type="button"
             className={`${erpBtnGhost} min-h-[44px]`}
