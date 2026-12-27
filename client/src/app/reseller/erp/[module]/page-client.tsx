@@ -26,6 +26,7 @@ import { ErpRunningTagsWorkspace } from '@/components/reseller/erp/ErpRunningTag
 import { ErpFloorsWorkspace } from '@/components/reseller/erp/ErpFloorsWorkspace'
 import { ErpTagSplitWorkspace } from '@/components/reseller/erp/ErpTagSplitWorkspace'
 import { ErpTagEditingWorkspace } from '@/components/reseller/erp/ErpTagEditingWorkspace'
+import { ErpTagLookupWorkspace } from '@/components/reseller/erp/ErpTagLookupWorkspace'
 import { ErpUsersWorkspace } from '@/components/reseller/erp/ErpUsersWorkspace'
 import { ErpBackupWorkspace } from '@/components/reseller/erp/ErpBackupWorkspace'
 import { ErpOperatorGate } from '@/components/reseller/erp/ErpOperatorLogin'
@@ -255,6 +256,8 @@ function ModuleBody({ moduleId }: { moduleId: ResellerErpModuleId }) {
       )
     case 'tag-splitting':
       return <ErpTagSplitWorkspace rfidEnabled={rfidEnabled} />
+    case 'tag-lookup':
+      return <ErpTagLookupWorkspace />
     case 'tag-editing':
       return <ErpTagEditingWorkspace />
     case 'erp-users':

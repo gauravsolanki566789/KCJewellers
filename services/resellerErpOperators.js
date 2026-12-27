@@ -11,7 +11,7 @@ const ALL_MODULE_IDS = [
     'customers', 'ledger', 'products', 'design-master', 'floors', 'stock', 'rol',
     'rate-uncut', 'slabs', 'sales-reports', 'sales-percentages',
     'gst', 'e-invoice', 'e-way', 'tally', 'integrations',
-    'barcoding', 'tag-splitting', 'tag-editing', 'scanner', 'hardware', 'print-formats', 'estimate-narrations', 'approval-issue', 'erp-users',
+    'barcoding', 'tag-splitting', 'tag-lookup', 'tag-editing', 'scanner', 'hardware', 'print-formats', 'estimate-narrations', 'approval-issue', 'erp-users',
     'running-tags',
     'customer-routing',
     'metal-routing',

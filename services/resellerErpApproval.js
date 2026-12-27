@@ -7,7 +7,6 @@ const {
     markPiecesSold,
     restorePiecesInStock,
     findSoldBarcodeConflicts,
-    findOpenEstimateBarcodeConflicts,
     assertStockAvailableForBillLines,
     reclassifyOfficialSoldToShadow,
 } = require('./resellerErpStockPieces');
@@ -619,33 +618,6 @@ function registerApprovalIssueRoutes(app, { query, pool, checkAuth, requireJson,
                 });
                 const addedBarcodes = addedLines.map((l) => l.barcode || l.code).filter(Boolean);
                 if (addedBarcodes.length) {
-                    const onOther = await findOpenEstimateBarcodeConflicts(
-                        query,
-                        req.user.id,
-                        addedBarcodes,
-                        id,
-                    );
-                    if (onOther.length) {
-                        const msg = onOther
-                            .map((c) => {
-                                const bits = [
-                                    c.barcode ? `Barcode ${c.barcode}` : null,
-                                    c.name ? `Name ${c.name}` : null,
-                                    c.sku ? `SKU ${c.sku}` : null,
-                                    c.style_code ? `Style ${c.style_code}` : null,
-                                ].filter(Boolean);
-                                const doc =
-                                    c.bill_type === 'approval'
-                                        ? `approval ${c.bill_number}`
-                                        : `estimate ${c.bill_number}`;
-                                return `${bits.join(' · ')} is already in ${doc}`;
-                            })
-                            .join('\n');
-                        return res.status(409).json({
-                            error: `Remove the product from the existing document first:\n${msg}`,
-                            conflicts: onOther,
-                        });
-                    }
                     const sold = await findSoldBarcodeConflicts(query, req.user.id, addedBarcodes, id);
                     if (sold.length) {
                         return res.status(409).json({

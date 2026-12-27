@@ -44,25 +44,48 @@ export type StockCheckArchive = {
   }
 }
 
+export type StockCheckScopeMode = 'floors' | 'catalog'
+
 export type StockCheckWorkspacePersist = {
+  scopeMode: StockCheckScopeMode
   selectedFloorIds: string[]
   selectedBoxIds: string[]
   scopeAll: boolean
+  selectedMetals: string[]
+  selectedStyles: string[]
+  selectedSkus: string[]
   scopeBarcodes: StockCheckScopeBarcode[]
   scopeLoaded: boolean
   scopeLabel: string
   scans: StockCheckScanRow[]
 }
 
-const WORKSPACE_KEY = 'kc-stock-check-workspace-v2'
+const WORKSPACE_KEY = 'kc-stock-check-workspace-v3'
 const DRAFTS_KEY = 'kc-stock-check-drafts-v2'
 const ARCHIVE_KEY = 'kc-stock-check-archive-v2'
 
 export function loadWorkspacePersist(): StockCheckWorkspacePersist | null {
   if (typeof window === 'undefined') return null
   try {
-    const raw = sessionStorage.getItem(WORKSPACE_KEY)
-    return raw ? (JSON.parse(raw) as StockCheckWorkspacePersist) : null
+    let raw = sessionStorage.getItem(WORKSPACE_KEY)
+    if (!raw) {
+      raw = sessionStorage.getItem('kc-stock-check-workspace-v2')
+    }
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<StockCheckWorkspacePersist>
+    return {
+      scopeMode: parsed.scopeMode === 'catalog' ? 'catalog' : 'floors',
+      selectedFloorIds: parsed.selectedFloorIds || [],
+      selectedBoxIds: parsed.selectedBoxIds || [],
+      scopeAll: !!parsed.scopeAll,
+      selectedMetals: parsed.selectedMetals || [],
+      selectedStyles: parsed.selectedStyles || [],
+      selectedSkus: parsed.selectedSkus || [],
+      scopeBarcodes: parsed.scopeBarcodes || [],
+      scopeLoaded: !!parsed.scopeLoaded,
+      scopeLabel: parsed.scopeLabel || '',
+      scans: parsed.scans || [],
+    }
   } catch {
     return null
   }

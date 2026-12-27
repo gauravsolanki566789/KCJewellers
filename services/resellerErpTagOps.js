@@ -11,6 +11,8 @@ const {
     loadStockBarcodeSettings,
     isKcSystemStockBarcode,
     registerBarcodeAliases,
+    mapPiece,
+    resolveScanBarcodesForStockLookup,
 } = require('./resellerErpStockPieces');
 
 function round3(n) {
@@ -217,10 +219,268 @@ async function getActivePiece(query, resellerUserId, barcode) {
     return { piece: hit.piece };
 }
 
+async function buildTagTrace(query, resellerUserId, code) {
+    const q = String(code || '').trim();
+    if (!q) return null;
+    const keys = await resolveScanBarcodesForStockLookup(query, resellerUserId, [q]);
+    const bcKeys = keys.length ? keys : [q.toLowerCase()];
+    const row = await findStockPieceRowByScanCode(query, resellerUserId, q);
+    const piece = row ? mapPiece(row) : null;
+    const stockBc = piece?.stock_barcode || piece?.barcode || q;
+
+    let batch = null;
+    let purchaseVoucher = null;
+    let importBatch = null;
+    if (row?.batch_id) {
+        const batchRows = await query(
+            `SELECT b.id, b.batch_label, b.created_at, b.purchase_voucher_id,
+                    pv.pv_number, pv.metal_type AS pv_metal_type, pv.status AS pv_status
+             FROM reseller_erp_stock_batches b
+             LEFT JOIN reseller_erp_purchase_vouchers pv ON pv.id = b.purchase_voucher_id
+             WHERE b.id = $1::uuid AND b.reseller_user_id = $2 LIMIT 1`,
+            [row.batch_id, resellerUserId],
+        );
+        if (batchRows[0]) {
+            batch = {
+                id: batchRows[0].id,
+                batch_label: batchRows[0].batch_label,
+                created_at: batchRows[0].created_at,
+            };
+            if (batchRows[0].pv_number) {
+                purchaseVoucher = {
+                    id: batchRows[0].purchase_voucher_id,
+                    pv_number: batchRows[0].pv_number,
+                    metal_type: batchRows[0].pv_metal_type,
+                    status: batchRows[0].pv_status,
+                };
+            }
+        }
+    }
+    if (row?.import_batch_id) {
+        const ib = await query(
+            `SELECT id, source_filename, created_at, piece_count
+             FROM reseller_erp_stock_import_batches
+             WHERE id = $1::uuid AND reseller_user_id = $2 LIMIT 1`,
+            [row.import_batch_id, resellerUserId],
+        );
+        importBatch = ib[0] || null;
+    }
+
+    const splitParentRow = row?.split_from_barcode
+        ? await findStockPieceRowByScanCode(query, resellerUserId, row.split_from_barcode)
+        : null;
+    const splitChildren = await query(
+        `SELECT barcode, status, avg_weight, created_at, updated_at
+         FROM reseller_erp_stock_pieces
+         WHERE reseller_user_id = $1
+           AND lower(trim(COALESCE(split_from_barcode, ''))) = lower(trim($2))
+         ORDER BY barcode ASC`,
+        [resellerUserId, stockBc],
+    );
+
+    const billRows = await query(
+        `SELECT b.id, b.bill_number, b.bill_type, b.customer_name, b.status, b.bill_date,
+                b.created_at, b.created_by_name,
+                COALESCE(NULLIF(trim(line->>'barcode'), ''), NULLIF(trim(line->>'code'), '')) AS line_barcode
+         FROM reseller_erp_bills b,
+              jsonb_array_elements(COALESCE(b.lines_json, '[]'::jsonb)) AS line
+         WHERE b.reseller_user_id = $1
+           AND (
+             lower(trim(COALESCE(line->>'barcode', ''))) = ANY($2::text[])
+             OR lower(trim(COALESCE(line->>'code', ''))) = ANY($2::text[])
+           )
+         ORDER BY b.created_at DESC, b.id DESC
+         LIMIT 80`,
+        [resellerUserId, bcKeys],
+    );
+
+    let shadowRows = [];
+    try {
+        shadowRows = await query(
+            `SELECT sb.id, sb.bill_number, sb.customer_name, sb.bill_date, sb.created_at, sb.lane, sb.status,
+                    COALESCE(NULLIF(trim(line->>'barcode'), ''), NULLIF(trim(line->>'code'), '')) AS line_barcode
+             FROM reseller_erp_shadow_bills sb,
+                  jsonb_array_elements(COALESCE(sb.lines_json, '[]'::jsonb)) AS line
+             WHERE sb.reseller_user_id = $1
+               AND (
+                 lower(trim(COALESCE(line->>'barcode', ''))) = ANY($2::text[])
+                 OR lower(trim(COALESCE(line->>'code', ''))) = ANY($2::text[])
+               )
+             ORDER BY sb.created_at DESC
+             LIMIT 40`,
+            [resellerUserId, bcKeys],
+        );
+    } catch {
+        shadowRows = [];
+    }
+
+    const tagOps = await query(
+        `SELECT t.*, u.name AS performed_by_name
+         FROM reseller_erp_tag_operations t
+         LEFT JOIN users u ON u.id = t.performed_by_user_id
+         WHERE t.reseller_user_id = $1
+           AND (
+             EXISTS (
+               SELECT 1 FROM unnest(t.source_barcodes) sb
+               WHERE lower(trim(sb)) = ANY($2::text[])
+             )
+             OR EXISTS (
+               SELECT 1 FROM unnest(t.result_barcodes) rb
+               WHERE lower(trim(rb)) = ANY($2::text[])
+             )
+           )
+         ORDER BY t.created_at DESC
+         LIMIT 40`,
+        [resellerUserId, bcKeys],
+    );
+
+    let soldBill = null;
+    if (piece?.sold_bill_id) {
+        const sb = await query(
+            `SELECT id, bill_number, customer_name, bill_date, created_at, status, created_by_name
+             FROM reseller_erp_bills WHERE id = $1 AND reseller_user_id = $2 LIMIT 1`,
+            [piece.sold_bill_id, resellerUserId],
+        );
+        soldBill = sb[0] || null;
+    }
+
+    const documents = billRows.map((b) => ({
+        source: 'bill',
+        bill_id: b.id,
+        bill_number: b.bill_number,
+        bill_type: b.bill_type,
+        customer_name: b.customer_name,
+        status: b.status,
+        bill_date: b.bill_date,
+        created_at: b.created_at,
+        created_by_name: b.created_by_name,
+        line_barcode: b.line_barcode,
+    }));
+
+    const shadow_documents = shadowRows.map((b) => ({
+        source: 'shadow',
+        bill_id: b.id,
+        bill_number: b.bill_number,
+        customer_name: b.customer_name,
+        lane: b.lane,
+        status: b.status,
+        bill_date: b.bill_date,
+        created_at: b.created_at,
+        line_barcode: b.line_barcode,
+    }));
+
+    const timeline = [];
+    if (batch?.created_at) {
+        timeline.push({
+            at: batch.created_at,
+            kind: 'stock_batch',
+            title: batch.batch_label || 'Stock batch',
+            detail: purchaseVoucher ? `PV ${purchaseVoucher.pv_number}` : 'Stock upload batch',
+        });
+    }
+    if (importBatch?.created_at) {
+        timeline.push({
+            at: importBatch.created_at,
+            kind: 'import',
+            title: 'Stock import',
+            detail: importBatch.source_filename || 'Import file',
+        });
+    }
+    for (const op of tagOps) {
+        timeline.push({
+            at: op.created_at,
+            kind: 'tag_op',
+            title: `${op.operation_type} tag`,
+            detail: [
+                (op.source_barcodes || []).join(', '),
+                '→',
+                (op.result_barcodes || []).join(', '),
+            ]
+                .filter(Boolean)
+                .join(' '),
+            by: op.performed_by_name || null,
+        });
+    }
+    for (const d of documents) {
+        timeline.push({
+            at: d.created_at || d.bill_date,
+            kind: d.bill_type || 'bill',
+            title: `${String(d.bill_type || 'bill').replace(/_/g, ' ')} ${d.bill_number}`,
+            detail: d.customer_name || '',
+            by: d.created_by_name || null,
+        });
+    }
+    for (const d of shadow_documents) {
+        timeline.push({
+            at: d.created_at || d.bill_date,
+            kind: 'shadow_bill',
+            title: `Lane bill ${d.bill_number}`,
+            detail: [d.lane, d.customer_name].filter(Boolean).join(' · '),
+        });
+    }
+    if (soldBill) {
+        timeline.push({
+            at: soldBill.created_at || soldBill.bill_date,
+            kind: 'sold',
+            title: `Sold · ${soldBill.bill_number}`,
+            detail: soldBill.customer_name || '',
+            by: soldBill.created_by_name || null,
+        });
+    }
+    if (piece?.updated_at && piece?.created_at && piece.updated_at !== piece.created_at) {
+        timeline.push({
+            at: piece.updated_at,
+            kind: 'piece_update',
+            title: 'Tag record updated',
+            detail: `Status: ${piece.status}`,
+        });
+    }
+    timeline.sort((a, b) => {
+        const ta = Date.parse(a.at) || 0;
+        const tb = Date.parse(b.at) || 0;
+        return tb - ta;
+    });
+
+    return {
+        query: q,
+        barcode_keys: bcKeys,
+        piece,
+        split_parent: splitParentRow
+            ? { barcode: splitParentRow.barcode, status: splitParentRow.status }
+            : null,
+        split_children: splitChildren.map((c) => ({
+            barcode: c.barcode,
+            status: c.status,
+            avg_weight: c.avg_weight != null ? Number(c.avg_weight) : null,
+        })),
+        batch,
+        purchase_voucher: purchaseVoucher,
+        import_batch: importBatch,
+        sold_bill: soldBill,
+        documents,
+        shadow_documents,
+        tag_operations: tagOps,
+        timeline,
+    };
+}
+
 function registerTagOpsRoutes(app, deps) {
     const { query, pool, checkAuth, requireJson, erpGate } = deps;
 
     ensureTagOpsSchema(pool).catch((e) => console.warn('erp tag ops schema:', e.message));
+
+    app.get('/api/reseller/erp/tags/trace', checkAuth, erpGate, async (req, res) => {
+        try {
+            const q = String(req.query.q || req.query.barcode || req.query.code || '').trim();
+            if (!q) return res.status(400).json({ error: 'Scan or type a barcode / tag' });
+            const trace = await buildTagTrace(query, req.user.id, q);
+            if (!trace) return res.status(400).json({ error: 'Invalid code' });
+            res.json(trace);
+        } catch (e) {
+            console.error('erp tag trace:', e);
+            res.status(500).json({ error: e.message || 'Tag trace failed' });
+        }
+    });
 
     app.get('/api/reseller/erp/tags/lookup', checkAuth, erpGate, async (req, res) => {
         try {

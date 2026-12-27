@@ -34,6 +34,7 @@ const NEVER_JAINAV_LOCK_IDS = new Set<string>([
   'design-master',
   'floors',
   'tag-splitting',
+  'tag-lookup',
   'barcoding',
   'scanner',
   'rate-uncut',

@@ -46,6 +46,7 @@ import {
   type StockCheckDraft,
   type StockCheckScanRow,
   type StockCheckScopeBarcode,
+  type StockCheckScopeMode,
 } from '@/lib/erp-stock-check-storage'
 
 type FloorBox = {
@@ -61,6 +62,22 @@ type Floor = {
   code: string
   piece_count?: number
   boxes: FloorBox[]
+}
+
+type DesignTree = {
+  id: number
+  style_code: string
+  skus: { id: number; sku: string }[]
+}[]
+
+const METAL_OPTIONS = ['SILVER', 'GOLD']
+
+function chipCls(on: boolean) {
+  return `min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold ${
+    on
+      ? 'border-emerald-700 bg-emerald-700 text-white'
+      : 'border-[var(--color-slate-700,#e8e4df)] bg-white text-[var(--color-jewelry-black,#1a1814)]'
+  }`
 }
 
 function downloadCsv(filename: string, rows: string[][]) {
@@ -92,8 +109,13 @@ function buildStats(scopeBarcodes: Map<string, StockCheckScopeBarcode>, scans: S
 }
 
 export function ErpStockCheckWorkspace() {
+  const [scopeMode, setScopeMode] = useState<StockCheckScopeMode>('floors')
   const [floors, setFloors] = useState<Floor[]>([])
+  const [designTree, setDesignTree] = useState<DesignTree>([])
   const [loadingFloors, setLoadingFloors] = useState(true)
+  const [selectedMetals, setSelectedMetals] = useState<string[]>([])
+  const [selectedStyles, setSelectedStyles] = useState<string[]>([])
+  const [selectedSkus, setSelectedSkus] = useState<string[]>([])
   const [selectedFloorIds, setSelectedFloorIds] = useState<string[]>([])
   const [selectedBoxIds, setSelectedBoxIds] = useState<string[]>([])
   const [scopeAll, setScopeAll] = useState(false)
@@ -119,6 +141,10 @@ export function ErpStockCheckWorkspace() {
     setArchive(loadArchive())
     const saved = loadWorkspacePersist()
     if (saved) {
+      setScopeMode(saved.scopeMode === 'catalog' ? 'catalog' : 'floors')
+      setSelectedMetals(saved.selectedMetals || [])
+      setSelectedStyles(saved.selectedStyles || [])
+      setSelectedSkus(saved.selectedSkus || [])
       setSelectedFloorIds(saved.selectedFloorIds || [])
       setSelectedBoxIds(saved.selectedBoxIds || [])
       setScopeAll(saved.scopeAll || false)
@@ -133,11 +159,19 @@ export function ErpStockCheckWorkspace() {
       .then((r) => setFloors(r.data.floors || []))
       .catch(() => setFloors([]))
       .finally(() => setLoadingFloors(false))
+    void axios
+      .get<{ tree: DesignTree }>('/api/reseller/erp/design-master/tree')
+      .then((r) => setDesignTree(r.data.tree || []))
+      .catch(() => setDesignTree([]))
   }, [])
 
   useEffect(() => {
     if (!hydratedRef.current) return
     saveWorkspacePersist({
+      scopeMode,
+      selectedMetals,
+      selectedStyles,
+      selectedSkus,
       selectedFloorIds,
       selectedBoxIds,
       scopeAll,
@@ -146,7 +180,68 @@ export function ErpStockCheckWorkspace() {
       scopeLabel,
       scans,
     })
-  }, [selectedFloorIds, selectedBoxIds, scopeAll, scopeBarcodes, scopeLoaded, scopeLabel, scans])
+  }, [
+    scopeMode,
+    selectedMetals,
+    selectedStyles,
+    selectedSkus,
+    selectedFloorIds,
+    selectedBoxIds,
+    scopeAll,
+    scopeBarcodes,
+    scopeLoaded,
+    scopeLabel,
+    scans,
+  ])
+
+  const styleByCode = useMemo(() => {
+    const map = new Map<string, DesignTree[number]>()
+    for (const s of designTree) map.set(s.style_code, s)
+    return map
+  }, [designTree])
+
+  const skuOptions = useMemo(() => {
+    const styles = selectedStyles.length ? selectedStyles : designTree.map((s) => s.style_code)
+    const out: { style: string; sku: string; id: string }[] = []
+    for (const code of styles) {
+      const row = styleByCode.get(code)
+      for (const sk of row?.skus || []) {
+        out.push({ style: code, sku: sk.sku, id: `${code}::${sk.sku}` })
+      }
+    }
+    return out
+  }, [selectedStyles, designTree, styleByCode])
+
+  const skuKey = (style: string, sku: string) => `${style}::${sku}`
+
+  const toggleMetal = (metal: string) => {
+    setSelectedMetals((prev) => (prev.includes(metal) ? prev.filter((m) => m !== metal) : [...prev, metal]))
+  }
+
+  const toggleStyle = (code: string) => {
+    const style = styleByCode.get(code)
+    const styleSkuKeys = (style?.skus || []).map((s) => skuKey(code, s.sku))
+    setSelectedStyles((prev) => {
+      const on = prev.includes(code)
+      if (on) {
+        setSelectedSkus((skus) => skus.filter((s) => !styleSkuKeys.includes(s)))
+        return prev.filter((s) => s !== code)
+      }
+      setSelectedSkus((skus) => Array.from(new Set([...skus, ...styleSkuKeys])))
+      return [...prev, code]
+    })
+  }
+
+  const toggleSku = (key: string) => {
+    setSelectedSkus((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]))
+  }
+
+  const selectAllStyles = () => {
+    const all = designTree.map((s) => s.style_code)
+    const allSkuKeys = designTree.flatMap((s) => (s.skus || []).map((k) => skuKey(s.style_code, k.sku)))
+    setSelectedStyles(all)
+    setSelectedSkus(Array.from(new Set(allSkuKeys)))
+  }
 
   const toggleFloor = (floor: Floor, checked: boolean) => {
     setScopeAll(false)
@@ -177,6 +272,16 @@ export function ErpStockCheckWorkspace() {
   }
 
   const buildScopeLabel = useCallback(() => {
+    if (scopeMode === 'catalog') {
+      const parts: string[] = []
+      if (selectedMetals.length) parts.push(`Metal: ${selectedMetals.join(', ')}`)
+      if (selectedStyles.length) {
+        if (selectedStyles.length <= 4) parts.push(`Style: ${selectedStyles.join(', ')}`)
+        else parts.push(`${selectedStyles.length} styles`)
+      }
+      if (selectedSkus.length) parts.push(`${selectedSkus.length} SKU(s)`)
+      return parts.join(' · ') || 'Style / SKU scope'
+    }
     if (scopeAll) return 'Entire stock'
     const parts: string[] = []
     for (const f of floors) {
@@ -190,14 +295,31 @@ export function ErpStockCheckWorkspace() {
       }
     }
     return parts.join(' · ') || 'Custom scope'
-  }, [scopeAll, floors, selectedFloorIds, selectedBoxIds])
+  }, [scopeMode, scopeAll, floors, selectedFloorIds, selectedBoxIds, selectedMetals, selectedStyles, selectedSkus])
 
   const loadScope = useCallback(async () => {
     setScopeBusy(true)
     setMsg(null)
     try {
       const params: Record<string, string> = {}
-      if (scopeAll) params.all = '1'
+      if (scopeMode === 'catalog') {
+        if (!selectedMetals.length && !selectedStyles.length && !selectedSkus.length) {
+          setMsg('Choose metal, style, or at least one SKU (same as Stock in hand).')
+          return
+        }
+        if (selectedMetals.length) params.metals = selectedMetals.join(',')
+        if (selectedStyles.length) params.style_codes = selectedStyles.join(',')
+        const styleSkuSet = new Set(
+          selectedStyles.flatMap((code) =>
+            (styleByCode.get(code)?.skus || []).map((s) => `${code}::${s.sku}`),
+          ),
+        )
+        const skuSubset =
+          selectedStyles.length > 0 && selectedSkus.length > 0 && selectedSkus.length < styleSkuSet.size
+        if (skuSubset || (!selectedStyles.length && selectedSkus.length)) {
+          params.skus = selectedSkus.join(',')
+        }
+      } else if (scopeAll) params.all = '1'
       else if (selectedBoxIds.length) params.box_ids = selectedBoxIds.join(',')
       else if (selectedFloorIds.length) params.floor_ids = selectedFloorIds.join(',')
       else {
@@ -224,7 +346,20 @@ export function ErpStockCheckWorkspace() {
     } finally {
       setScopeBusy(false)
     }
-  }, [scopeAll, selectedBoxIds, selectedFloorIds, buildScopeLabel, scopeBarcodes, scopeLoaded])
+  }, [
+    scopeMode,
+    scopeAll,
+    selectedBoxIds,
+    selectedFloorIds,
+    selectedMetals,
+    selectedStyles,
+    selectedSkus,
+    styleByCode,
+    buildScopeLabel,
+    scopeBarcodes,
+    scopeLoaded,
+    setMsg,
+  ])
 
   const uniqueScanRows = useMemo(() => uniqueScans(scans), [scans])
   /** Duplicate detection applies only to barcodes in the loaded scope. */
@@ -597,7 +732,7 @@ export function ErpStockCheckWorkspace() {
             <DialogTitle className="text-rose-950">Product not found / not in scope</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-[var(--color-jewelry-black,#1a1814)]/75">
-            This barcode is not in your loaded scope. Check the floor/box selection or load a wider scope.
+            This barcode is not in your loaded scope. Widen floor/box or style/SKU selection, then load scope again.
           </p>
           <p className="mt-2 rounded-lg bg-[var(--color-slate-900,#f7f4ef)] px-3 py-2 font-mono text-base font-semibold text-[var(--color-jewelry-black,#1a1814)]">
             {outOfScopeBarcode}
@@ -646,8 +781,135 @@ export function ErpStockCheckWorkspace() {
       <div className="grid gap-3 lg:grid-cols-2">
         <div className={erpCardCls}>
           <p className="mb-2 text-xs font-semibold uppercase text-[var(--color-jewelry-black,#1a1814)]/45">
-            Scope — floors & boxes
+            {scopeMode === 'catalog' ? 'Scope — style & SKU' : 'Scope — floors & boxes'}
           </p>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={chipCls(scopeMode === 'floors')}
+              onClick={() => setScopeMode('floors')}
+            >
+              Floors & boxes
+            </button>
+            <button
+              type="button"
+              className={chipCls(scopeMode === 'catalog')}
+              onClick={() => setScopeMode('catalog')}
+            >
+              Style / SKU (stock in hand)
+            </button>
+          </div>
+          {scopeMode === 'catalog' ? (
+            <div className="space-y-3">
+              <p className="text-[11px] leading-relaxed text-[var(--color-jewelry-black,#1a1814)]/60">
+                Choose metal, then style (all SKUs under it are selected), then deselect any SKU you do not need — same
+                as Stock in hand. Only in-stock pieces are loaded.
+              </p>
+              <div>
+                <p className="mb-2 text-xs font-semibold text-[var(--color-jewelry-black,#1a1814)]">Metal</p>
+                <div className="flex flex-wrap gap-2">
+                  {METAL_OPTIONS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={chipCls(selectedMetals.includes(m))}
+                      onClick={() => toggleMetal(m)}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                  {selectedMetals.length ? (
+                    <button
+                      type="button"
+                      className={`${erpBtnGhost} !min-h-[40px] text-[11px]`}
+                      onClick={() => setSelectedMetals([])}
+                    >
+                      All metals
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <div>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-semibold text-[var(--color-jewelry-black,#1a1814)]">Style</p>
+                  <button
+                    type="button"
+                    className="text-[11px] font-medium text-emerald-800 underline"
+                    onClick={selectAllStyles}
+                  >
+                    Select all styles
+                  </button>
+                  {selectedStyles.length ? (
+                    <button
+                      type="button"
+                      className="text-[11px] font-medium text-[var(--color-jewelry-black,#1a1814)]/50 underline"
+                      onClick={() => {
+                        setSelectedStyles([])
+                        setSelectedSkus([])
+                      }}
+                    >
+                      Clear styles
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex max-h-40 flex-wrap gap-2 overflow-auto rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/40 p-2">
+                  {designTree.length ? (
+                    designTree.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={chipCls(selectedStyles.includes(s.style_code))}
+                        onClick={() => toggleStyle(s.style_code)}
+                      >
+                        {s.style_code}
+                        <span className="ml-1 opacity-70">({s.skus?.length || 0})</span>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="px-2 py-1 text-[11px] text-[var(--color-jewelry-black,#1a1814)]/50">
+                      No styles in design master.
+                    </p>
+                  )}
+                </div>
+              </div>
+              {skuOptions.length ? (
+                <div className="rounded-xl border border-[var(--color-slate-700,#e8e4df)] bg-[var(--color-slate-900,#f7f4ef)]/40 p-3">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-semibold text-[var(--color-jewelry-black,#1a1814)]">SKU</p>
+                    <button
+                      type="button"
+                      className="text-[11px] font-medium text-emerald-800 underline"
+                      onClick={() => setSelectedSkus(Array.from(new Set(skuOptions.map((s) => s.id))))}
+                    >
+                      Select all SKUs
+                    </button>
+                    {selectedSkus.length ? (
+                      <button
+                        type="button"
+                        className="text-[11px] font-medium text-[var(--color-jewelry-black,#1a1814)]/50 underline"
+                        onClick={() => setSelectedSkus([])}
+                      >
+                        Clear SKUs
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex max-h-48 flex-wrap gap-2 overflow-auto">
+                    {skuOptions.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={chipCls(selectedSkus.includes(s.id))}
+                        onClick={() => toggleSku(s.id)}
+                      >
+                        <span className="opacity-60">{s.style}</span> · {s.sku}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+          <>
           <label className="mb-3 flex items-center gap-2 text-xs text-[var(--color-jewelry-black,#1a1814)]">
             <input
               type="checkbox"
@@ -702,6 +964,8 @@ export function ErpStockCheckWorkspace() {
               )
             })}
           </ul>
+          </>
+          )}
         </div>
 
         <div className={erpCardCls}>

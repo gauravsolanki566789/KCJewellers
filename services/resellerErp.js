@@ -9,7 +9,6 @@ const {
     normalizeErpStockMetalType,
     markPiecesSold,
     findSoldBarcodeConflicts,
-    findOpenEstimateBarcodeConflicts,
     restorePiecesInStock,
     markReturnedPiecesSoldAgain,
     assertStockAvailableForBillLines,
@@ -576,35 +575,6 @@ async function nextBillNumber(query, userId, billType) {
     const pad = billType === 'estimate' ? 3 : 4;
     const { n, width } = nextGapNumber(used, pad);
     return `${prefix}-${String(n).padStart(width, '0')}`;
-}
-
-function formatOpenDocumentConflictError(conflicts) {
-    const lines = (conflicts || []).map((c) => {
-        const bits = [
-            c.barcode ? `Barcode ${c.barcode}` : null,
-            c.name ? `Name ${c.name}` : null,
-            c.sku ? `SKU ${c.sku}` : null,
-            c.style_code ? `Style ${c.style_code}` : null,
-        ].filter(Boolean);
-        const kind = c.bill_type === 'approval' ? 'approval' : 'estimate';
-        const no = c.bill_number || c.estimate_number || c.approval_number || '';
-        const who = c.customer_name ? ` (${c.customer_name})` : '';
-        return `${bits.join(' · ')} is already in ${kind} ${no}${who}`.trim();
-    });
-    return {
-        error: lines.length
-            ? `Remove the product from the existing document first:\n${lines.join('\n')}`
-            : 'One or more products are already on another estimate',
-        conflicts,
-    };
-}
-
-async function rejectIfBarcodesOnOtherDocuments(query, userId, lines, excludeBillIds) {
-    const barcodes = (lines || []).map((l) => (l.barcode || l.code || '').trim()).filter(Boolean);
-    if (!barcodes.length) return null;
-    const conflicts = await findOpenEstimateBarcodeConflicts(query, userId, barcodes, excludeBillIds);
-    if (!conflicts.length) return null;
-    return formatOpenDocumentConflictError(conflicts);
 }
 
 const AUTO_BILL_PREFIXES = new Set(['SCB', 'ESTIMATE', 'CREDIT', 'ORDER', 'SSR', 'DN', 'GAI', 'SIV']);
@@ -2053,28 +2023,6 @@ function registerResellerErpRoutes(app, deps) {
                     return res.status(409).json({ error: stockErr.message || 'Insufficient stock' });
                 }
             }
-            if (billType === 'estimate' || billType === 'sale') {
-                const sourceEstimateIdsRaw = Array.isArray(req.body.source_estimate_ids)
-                    ? req.body.source_estimate_ids
-                    : [];
-                const sourceEstimateId =
-                    req.body.source_estimate_id != null
-                        ? parseInt(String(req.body.source_estimate_id), 10)
-                        : null;
-                const excludeIds = [
-                    ...(Number.isFinite(sourceEstimateId) && sourceEstimateId > 0 ? [sourceEstimateId] : []),
-                    ...sourceEstimateIdsRaw
-                        .map((v) => parseInt(String(v), 10))
-                        .filter((n) => Number.isFinite(n) && n > 0),
-                ];
-                const openDoc = await rejectIfBarcodesOnOtherDocuments(
-                    query,
-                    req.user.id,
-                    lines,
-                    excludeIds,
-                );
-                if (openDoc) return res.status(409).json(openDoc);
-            }
             const typePrefix = billTypePrefix(billType);
             const explicitBillNumber = trimStr(req.body.bill_number, 64);
             let billNumber = explicitBillNumber || (await nextBillNumber(query, req.user.id, billType));
@@ -2368,8 +2316,6 @@ function registerResellerErpRoutes(app, deps) {
                 }
             }
             if (existingType === 'estimate' || billTypeForTotal === 'estimate' || billTypeForTotal === 'sale') {
-                const openDoc = await rejectIfBarcodesOnOtherDocuments(query, req.user.id, lines, [id]);
-                if (openDoc) return res.status(409).json(openDoc);
             }
             const rows = await query(
                 `UPDATE reseller_erp_bills SET

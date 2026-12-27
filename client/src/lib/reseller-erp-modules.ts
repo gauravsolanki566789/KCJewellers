@@ -16,6 +16,7 @@ import {
   QrCode,
   Receipt,
   ScanLine,
+  Search,
   ClipboardCheck,
   ClipboardList,
   Settings2,
@@ -64,6 +65,7 @@ export type ResellerErpModuleId =
   | 'sales-reports'
   | 'barcoding'
   | 'tag-splitting'
+  | 'tag-lookup'
   | 'tag-editing'
   | 'scanner'
   | 'rate-uncut'
@@ -357,6 +359,15 @@ export const RESELLER_ERP_MODULES: ResellerErpModule[] = [
     kind: 'workspace',
   },
   {
+    id: 'tag-lookup',
+    title: 'Tag lookup',
+    short: 'Tag lookup',
+    description: 'Barcode history — PV, batch, estimates, bills, splits',
+    icon: Search,
+    group: 'inventory',
+    kind: 'workspace',
+  },
+  {
     id: 'tag-editing',
     title: 'Tag editing',
     short: 'Edit tags',
@@ -492,7 +503,7 @@ export const RESELLER_ERP_MODULES: ResellerErpModule[] = [
     id: 'stock-check',
     title: 'Stock checking',
     short: 'Stock scan',
-    description: 'Floor/box scope · continuous barcode scan · export report',
+    description: 'Floor/box or style/SKU scope · scan · missing report',
     icon: ClipboardCheck,
     group: 'jainav',
     kind: 'workspace',
