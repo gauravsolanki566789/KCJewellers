@@ -177,6 +177,12 @@ function metalGmFromLedgerRow(row) {
 /**
  * Debit = customer owes shop metal. Credit = shop received metal / owes customer.
  */
+/** Stock PV on customer ledger: amount entered ⇒ payable in ₹ only (weight is informational). */
+function purchasePvLedgerRupeeOnly(entryType, amountInr) {
+    if (String(entryType || '').toLowerCase() !== 'purchase') return false;
+    return Math.abs(Number(amountInr) || 0) >= 0.01;
+}
+
 function metalDebitCreditFromLedgerEntry(entryType, metalGm, narration) {
     const gm = roundMetalGm(Math.abs(Number(metalGm) || 0));
     if (gm < 0.0005) return { debit_metal_gm: 0, credit_metal_gm: 0 };
@@ -268,6 +274,7 @@ function inferLedgerMetalKind(row) {
 }
 
 module.exports = {
+    purchasePvLedgerRupeeOnly,
     roundMetalGm,
     parseMetalGm,
     isFixedAssetMetalRow,

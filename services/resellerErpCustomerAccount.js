@@ -20,9 +20,11 @@ const {
     roundMetalGm,
     inferLedgerMetalKind,
     normalizeJewelleryMetal,
+    purchasePvLedgerRupeeOnly,
 } = require('./erpLedgerMetal');
 
 function ledgerEntryShowsMetalMovement(entry, metalGmDisplay, metalDc) {
+    if (purchasePvLedgerRupeeOnly(entry?.entry_type, entry?.amount_inr)) return false;
     const mode = String(entry?.payment_mode || '').toLowerCase();
     if (mode === 'metal') return true;
     const w = Number(metalGmDisplay) || 0;
@@ -33,6 +35,12 @@ function ledgerEntryShowsMetalMovement(entry, metalGmDisplay, metalDc) {
 }
 
 function transactionShowsMetalMovement(t) {
+    if (
+        String(t.kind || '').toLowerCase() === 'purchase' &&
+        Math.abs(Number(t.credit) || 0) >= 0.01
+    ) {
+        return false;
+    }
     const w = Number(t.weight_gm) || 0;
     if (Math.abs(w) >= 0.0005) return true;
     const d = Number(t.debit_metal_gm) || 0;
@@ -838,6 +846,12 @@ async function buildCustomerAccount(query, resellerUserId, opts) {
         if (isFixedAssetMetalRow(p) && metalGmDisplay > 0) {
             metalDc = metalDebitCreditFromLedgerEntry(p.entry_type, metalGmDisplay, p.narration);
         }
+        const pvRupeeOnly =
+            p.entry_type === 'purchase' &&
+            (credit >= 0.01 || purchasePvLedgerRupeeOnly(p.entry_type, p.amount_inr));
+        if (pvRupeeOnly) {
+            metalDc = { debit_metal_gm: 0, credit_metal_gm: 0 };
+        }
         const isPay = creditTypes.has(p.entry_type) || p.entry_type === 'payment_out';
         let linkedBillRef = null;
         if (p.shadow_bill_id && shadowBillById[p.shadow_bill_id]) {
@@ -1296,7 +1310,10 @@ async function ledgerOpeningBeforeDay(query, resellerUserId, day, laneView) {
         const dc = ledgerEntryLedgerAmounts(type, e.amount_inr);
         inr += dc.debit_inr - dc.credit_inr;
         const gm = metalGmFromLedgerRow(e);
-        const mdc = metalDebitCreditFromLedgerEntry(type, gm, e.narration);
+        let mdc = metalDebitCreditFromLedgerEntry(type, gm, e.narration);
+        if (purchasePvLedgerRupeeOnly(type, e.amount_inr)) {
+            mdc = { debit_metal_gm: 0, credit_metal_gm: 0 };
+        }
         metal += mdc.debit_metal_gm - mdc.credit_metal_gm;
     }
 
@@ -1553,7 +1570,10 @@ async function buildDaybook(query, resellerUserId, opts) {
         const isPay = ['payment_in', 'bill_advance', 'suspense_in', 'payment_out'].includes(p.entry_type);
         const metalGmDisplay = metalGmFromLedgerRow(p);
         const metalGmBal = metalGmForRunningBalance(p);
-        const metalDc = metalDebitCreditFromLedgerEntry(p.entry_type, metalGmBal, p.narration);
+        let metalDc = metalDebitCreditFromLedgerEntry(p.entry_type, metalGmBal, p.narration);
+        if (purchasePvLedgerRupeeOnly(p.entry_type, p.amount_inr)) {
+            metalDc = { debit_metal_gm: 0, credit_metal_gm: 0 };
+        }
         rows.push({
             row_key: `ledger:${p.id}`,
             source: 'ledger',

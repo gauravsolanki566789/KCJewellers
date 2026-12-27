@@ -28,6 +28,7 @@ export function formatMetalBalanceCell(gm: number | null | undefined): string {
 /** Debit / credit / amount cell: ₹ and/or grams, never a blank ₹0 when metal exists. */
 export function formatLedgerVirtualMetalCredit(
   tx: {
+    kind?: string
     virtual_metal_inr?: boolean
     virtual_metal_show_inr_credit?: boolean
     credit?: number
@@ -36,6 +37,12 @@ export function formatLedgerVirtualMetalCredit(
   },
   opts: LedgerCellFormatOpts = {},
 ): string {
+  if (
+    String(tx.kind || '').toLowerCase() === 'purchase' &&
+    Math.abs(Number(tx.credit) || 0) >= 0.01
+  ) {
+    return formatLedgerMoneyOrMetal(tx.credit, 0, opts)
+  }
   if (tx.virtual_metal_inr && tx.virtual_metal_show_inr_credit) {
     return formatLedgerMoneyOrMetal(tx.credit, 0, opts)
   }

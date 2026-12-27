@@ -67,7 +67,14 @@ export type CustomerAccountData = {
   transactions: CustomerAccountTx[]
 }
 
+function purchasePvRupeeOnlyRow(tx: CustomerAccountTx): boolean {
+  return (
+    String(tx.kind || '').toLowerCase() === 'purchase' && Math.abs(Number(tx.credit) || 0) >= 0.01
+  )
+}
+
 function txHasMetalMovement(tx: CustomerAccountTx): boolean {
+  if (purchasePvRupeeOnlyRow(tx)) return false
   const w = Number(tx.weight_gm) || 0
   return (
     Math.abs(w) >= 0.0005 ||
