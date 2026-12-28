@@ -334,6 +334,10 @@ export function erpLineTagPcs(line: ErpBillLine): number | null {
   return null
 }
 
+export function isOpenEstimateBillType(billType: string | null | undefined): boolean {
+  return String(billType || '').trim().toLowerCase() === 'estimate'
+}
+
 /** Grid / PDF PCS column — estimates may show tag PCS while billing still uses `qty`. */
 export function erpLineDisplayPcs(line: ErpBillLine, opts?: { estimate?: boolean }): number {
   if (opts?.estimate) {

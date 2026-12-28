@@ -36,6 +36,7 @@ import {
   type ErpRateSlab,
   erpSlabUsesWholesaleMetal,
   erpLineDisplayPcs,
+  isOpenEstimateBillType,
   erpLineTagPcs,
   isWholesalePieceSlab,
   mcSlabFieldForBillingSlab,
@@ -359,6 +360,42 @@ function lineDesignLookupKey(
       ? `|${Number(line.purity)}`
       : ''
   return metal ? `${style}|${sku}|${metal}${puritySuffix}` : `${style}|${sku}`
+}
+
+/** Older estimate lines may lack tag_pcs — pull PCS from live stock once when the bill opens. */
+async function backfillTagPcsFromStock(lines: ErpBillLine[]): Promise<ErpBillLine[] | null> {
+  const need = lines.filter(
+    (line) => !line.manualEntry && erpLineTagPcs(line) == null && String(line.barcode || line.code || '').trim(),
+  )
+  if (!need.length) return null
+  let changed = false
+  const byCode = new Map<string, number>()
+  await Promise.all(
+    need.map(async (line) => {
+      const code = String(line.barcode || line.code || '').trim()
+      if (!code || byCode.has(code.toLowerCase())) return
+      try {
+        const res = await axios.get<{ product?: ErpProductHit }>('/api/reseller/erp/products/lookup', {
+          params: { code },
+        })
+        const pcs = Number(res.data.product?.pcs)
+        if (Number.isFinite(pcs) && pcs > 0) {
+          byCode.set(code.toLowerCase(), Math.floor(pcs))
+        }
+      } catch {
+        /* piece sold or missing */
+      }
+    }),
+  )
+  const next = lines.map((line) => {
+    if (erpLineTagPcs(line) != null) return line
+    const code = String(line.barcode || line.code || '').trim()
+    const pcs = code ? byCode.get(code.toLowerCase()) : undefined
+    if (pcs == null || pcs <= 0) return line
+    changed = true
+    return { ...line, tag_pcs: pcs }
+  })
+  return changed ? next : null
 }
 
 function productToLine(p: ErpProductHit, code: string, slab: ErpRateSlab = 'R'): ErpBillLine {
@@ -1069,7 +1106,9 @@ export function ErpBillingWorkspace() {
       if (d.estimateNarration != null) setEstimateNarration(d.estimateNarration)
       if (d.editingBillId != null) setEditingBillId(d.editingBillId)
       if (d.editingBillNumber) setEditingBillNumber(d.editingBillNumber)
-      if (d.editingBillType) setEditingBillType(d.editingBillType)
+      if (d.editingBillType) {
+        setEditingBillType(String(d.editingBillType).trim().toLowerCase())
+      }
       if (d.editingBillStatus) setEditingBillStatus(d.editingBillStatus)
       if (d.gstEnabled != null) setGstEnabled(d.gstEnabled !== false)
     }
@@ -1091,7 +1130,7 @@ export function ErpBillingWorkspace() {
         session.rateSlab || parseRateSlabFromNotes(bill.notes) || 'R'
       setEditingBillId(bill.id)
       setEditingBillNumber(bill.bill_number)
-      setEditingBillType(billType)
+      setEditingBillType(billType || null)
       setEditingBillStatus(bill.status || 'draft')
       setCustomerId(bill.customer_id ?? null)
       setCustomerName(bill.customer_name || '')
@@ -1157,6 +1196,16 @@ export function ErpBillingWorkspace() {
       queueMicrotask(() => {
         skipRatesRecalcRef.current = false
       })
+      if (isOpenEstimateBillType(billType)) {
+        void backfillTagPcsFromStock(recalcedLines).then((patched) => {
+          if (gen !== billLoadGen.current || suppressEditLoadRef.current || !patched) return
+          skipRatesRecalcRef.current = true
+          setLines(patched)
+          queueMicrotask(() => {
+            skipRatesRecalcRef.current = false
+          })
+        })
+      }
       const billedId =
         session.billedSaleBillId != null ? Number(session.billedSaleBillId) : null
       const billedNo =
@@ -1194,7 +1243,7 @@ export function ErpBillingWorkspace() {
           typeof session.estimateNarration === 'string' ? session.estimateNarration : '',
         editingBillId: bill.id,
         editingBillNumber: bill.bill_number,
-        editingBillType: bill.bill_type,
+        editingBillType: billType,
         editingBillStatus: bill.status,
         gstEnabled: restoredGstEnabled,
       })
@@ -2654,7 +2703,7 @@ export function ErpBillingWorkspace() {
     ...(combinedSourceEstimateIds.length > 0 && billType === 'sale'
       ? { source_estimate_ids: combinedSourceEstimateIds }
       : editingBillId &&
-          editingBillType === 'estimate' &&
+          isOpenEstimateBillType(editingBillType) &&
           billType === 'sale' && { source_estimate_id: editingBillId }),
     }
   }
@@ -2678,6 +2727,7 @@ export function ErpBillingWorkspace() {
       if (editingBillId && billType === 'estimate') {
         const res = await axios.put<{ bill: ErpBill }>(`/api/reseller/erp/bills/${editingBillId}`, payload)
         bill = res.data.bill
+        setEditingBillType('estimate')
         setEditingBillStatus(bill.status || status)
       } else {
         const res = await axios.post<{ bill: ErpBill; shadow?: boolean; lane?: 'hitesh' | 'jainav' }>(
@@ -2692,6 +2742,8 @@ export function ErpBillingWorkspace() {
         if (billType === 'estimate') {
           setEditingBillId(bill.id)
           setEditingBillNumber(bill.bill_number)
+          setEditingBillType('estimate')
+          setEditingBillStatus(bill.status || status)
           router.replace(`${resellerErpModulePath('billing')}?edit=${bill.id}`)
         }
       }
@@ -2956,8 +3008,9 @@ export function ErpBillingWorkspace() {
       case 'mc_type':
         return line.mc_type ?? ''
       case 'qty': {
-        const estimatePcs =
-          editingBillType === 'estimate' ? erpLineDisplayPcs(line, { estimate: true }) : null
+        const estimatePcs = isOpenEstimateBillType(editingBillType)
+          ? erpLineDisplayPcs(line, { estimate: true })
+          : null
         if (line.manualCategory === 'gift' || line.mrpMode) {
           if (estimatePcs != null && estimatePcs > 0) return estimatePcs
           return line.qty != null && Number(line.qty) > 0 ? line.qty : ''
@@ -3284,9 +3337,9 @@ export function ErpBillingWorkspace() {
       ) : editingBillNumber ? (
         <div className="rounded-2xl border border-blue-200 bg-blue-50/90 px-4 py-4 shadow-sm sm:px-5">
           <p className="text-sm font-semibold text-blue-950">
-            {editingBillType === 'estimate' ? 'Estimate open' : 'Bill open'} — {editingBillNumber}
+            {isOpenEstimateBillType(editingBillType) ? 'Estimate open' : 'Bill open'} — {editingBillNumber}
           </p>
-          {editingBillType === 'estimate' ? (
+          {isOpenEstimateBillType(editingBillType) ? (
             <p className="mt-1 text-sm text-blue-950/75">
               Update the quote with <strong>Generate quote</strong>, or use <strong>Save bill</strong> to create a sales
               bill and mark this estimate as billed.
@@ -4492,7 +4545,7 @@ export function ErpBillingWorkspace() {
                           const isNumericField = NUMERIC_EDIT_KEYS.includes(k)
                           const tagPcsEstimateReadOnly =
                             k === 'qty' &&
-                            editingBillType === 'estimate' &&
+                            isOpenEstimateBillType(editingBillType) &&
                             erpLineTagPcs(line) != null
                           return (
                             <td key={col.key} className="px-1 py-1">
@@ -4826,33 +4879,6 @@ export function ErpBillingWorkspace() {
                   <p className="font-semibold tabular-nums text-amber-800">
                     {formatErpInr(discountSummary.balanceInr)}
                   </p>
-                </div>
-              ) : null}
-              {!metalLedgerOn && !isWholesalePieceSlab(rateSlab) && discountSummary.totalDiscountInr !== 0 ? (
-                <div>
-                  <p className="text-[10px] uppercase text-[var(--color-jewelry-black,#1a1814)]/45">Discount</p>
-                  <p className="font-semibold tabular-nums text-emerald-700">
-                    {formatErpInr(discountSummary.totalDiscountInr)}
-                  </p>
-                  {discountSummary.mcDiscountInr > 0 ||
-                  discountSummary.rateDiscountInr > 0 ||
-                  parsedExplicitCashDiscount != null ? (
-                    <p className="text-[9px] text-[var(--color-jewelry-black,#1a1814)]/50">
-                      {[
-                        discountSummary.mcDiscountInr > 0
-                          ? `MC ₹${discountSummary.mcDiscountInr.toLocaleString('en-IN')}`
-                          : '',
-                        discountSummary.rateDiscountInr > 0
-                          ? `rate ₹${discountSummary.rateDiscountInr.toLocaleString('en-IN')}`
-                          : '',
-                        parsedExplicitCashDiscount != null && discountSummary.cashDiscountInr !== 0
-                          ? `cash ₹${discountSummary.cashDiscountInr.toLocaleString('en-IN')}`
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' + ')}
-                    </p>
-                  ) : null}
                 </div>
               ) : null}
               {!metalLedgerLiteFooter && parsedCollected != null ? (

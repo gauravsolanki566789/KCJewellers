@@ -22,6 +22,7 @@ const NUMERIC_LINE_KEYS: (keyof ErpBillLine)[] = [
   'metal_slab_w_pct',
   'metal_slab_f_pct',
   'qty',
+  'tag_pcs',
   'box_charges',
   'stone_charges',
   'fixed_price',
