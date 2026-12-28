@@ -175,24 +175,49 @@ export function customerMcForSlab(
 }
 
 /** Customer slab wins when set; otherwise keep design-master / stock values. */
+function isStockMetalLockedLine(
+  line: Pick<ErpBillLine, 'manualEntry' | 'stock_piece_id' | 'barcode' | 'metal_type'>,
+): boolean {
+  if (line.manualEntry) return false
+  if (line.stock_piece_id != null) return true
+  const m = String(line.metal_type || '').toLowerCase()
+  const bucket = m.includes('gold') ? 'gold' : m.includes('silver') ? 'silver' : ''
+  return Boolean(String(line.barcode || '').trim()) && Boolean(bucket)
+}
+
+export function isGiftStockSkuLine(line: ErpBillLine): boolean {
+  const sku = String(line.sku || '').toUpperCase()
+  const style = String(line.style_code || '').toUpperCase()
+  return sku.includes('GIFT') || style.includes('GIFT')
+}
+
 export function applyCustomerSlabToLine(
   line: ErpBillLine,
   row: CustomerSlabRow | null,
   rateSlab?: string | null,
 ): ErpBillLine {
   if (!row) return line
+  const stockLocked = isStockMetalLockedLine(line)
+  const giftStock = stockLocked && isGiftStockSkuLine(line)
+  const stockWast =
+    line.wastage_pct != null && Number.isFinite(Number(line.wastage_pct)) ? Number(line.wastage_pct) : null
+  const pickMc = (customer: number | null, fromLine: number | null | undefined) =>
+    giftStock && fromLine != null && Number.isFinite(Number(fromLine)) && Number(fromLine) > 0
+      ? Number(fromLine)
+      : pickNum(customer, fromLine)
   return {
     ...line,
-    wastage_pct: pickNum(customerWastageForSlab(row, rateSlab), line.wastage_pct),
+    wastage_pct:
+      stockLocked && stockWast != null ? stockWast : pickNum(customerWastageForSlab(row, rateSlab), line.wastage_pct),
     mc_rate: line.mcUserLocked
       ? line.mc_rate
-      : pickNum(customerMcForSlab(row, rateSlab), line.mc_rate),
+      : pickMc(customerMcForSlab(row, rateSlab), line.mc_rate),
     mc_rate_catalog: pickNum(row.mc_rate, line.mc_rate_catalog ?? line.mc_rate),
     mc_type: normalizeMcTypeInput(row.mc_type) ?? line.mc_type,
-    mc_rate_slab_r: pickNum(row.mc_rate_slab_r, line.mc_rate_slab_r),
-    mc_rate_slab_r1: pickNum(row.mc_rate_slab_r1, line.mc_rate_slab_r1),
-    mc_rate_slab_w: pickNum(row.mc_rate_slab_w, line.mc_rate_slab_w),
-    mc_rate_slab_f: pickNum(row.mc_rate_slab_f, line.mc_rate_slab_f),
+    mc_rate_slab_r: pickMc(pickNum(row.mc_rate_slab_r, null), line.mc_rate_slab_r),
+    mc_rate_slab_r1: pickMc(pickNum(row.mc_rate_slab_r1, null), line.mc_rate_slab_r1),
+    mc_rate_slab_w: pickMc(pickNum(row.mc_rate_slab_w, null), line.mc_rate_slab_w),
+    mc_rate_slab_f: pickMc(pickNum(row.mc_rate_slab_f, null), line.mc_rate_slab_f),
     metal_slab_r_pct: pickNum(row.metal_slab_r_pct, line.metal_slab_r_pct),
     metal_slab_r1_pct: pickNum(row.metal_slab_r1_pct, line.metal_slab_r1_pct),
     metal_slab_w_pct: pickNum(row.metal_slab_w_pct, line.metal_slab_w_pct),

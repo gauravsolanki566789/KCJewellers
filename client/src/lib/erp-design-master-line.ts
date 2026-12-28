@@ -7,6 +7,7 @@ import {
   applyCustomerSlabToLine,
   customerMcForSlab,
   customerWastageForSlab,
+  isGiftStockSkuLine,
   type CustomerSlabRow,
 } from '@/lib/erp-customer-slab'
 
@@ -105,6 +106,19 @@ export function mergeDesignMasterIntoBillLine(
 ): ErpBillLine {
   if (!defaults && !customerRow) return line
   const stockLocked = isStockMetalLockedLine(line)
+  const giftStockSnap =
+    stockLocked && isGiftStockSkuLine(line)
+      ? {
+          name: String(line.name || '').trim(),
+          wastage_pct: line.wastage_pct,
+          mc_rate: line.mc_rate,
+          mc_rate_slab_r: line.mc_rate_slab_r,
+          mc_rate_slab_r1: line.mc_rate_slab_r1,
+          mc_rate_slab_w: line.mc_rate_slab_w,
+          mc_rate_slab_f: line.mc_rate_slab_f,
+          mc_type: line.mc_type,
+        }
+      : null
   const stockMetal = stockLocked ? metalBucket(line.metal_type) : ''
   const defaultsMetal = defaults ? metalBucket(defaults.metal_type) : ''
   const defaultsOk = !stockLocked || !defaultsMetal || defaultsMetal === stockMetal
@@ -121,7 +135,9 @@ export function mergeDesignMasterIntoBillLine(
       ? stockMetal || String(line.metal_type || '')
       : null
   const catalogMc = numFrom(defaults, 'mc_rate') ?? line.mc_rate_catalog ?? line.mc_rate
+  const stockLabelName = stockLocked ? String(line.name || '').trim() : ''
   const productName =
+    stockLabelName ||
     String(defaults.product_name || '').trim() ||
     (Array.isArray(defaults.product_names) &&
     defaults.product_names.length === 1 &&
@@ -154,12 +170,18 @@ export function mergeDesignMasterIntoBillLine(
     metal_type: lockedMetal
       ? lockedMetal
       : String(defaults.metal_type || line.metal_type || 'silver'),
-    wastage_pct: (customerWast != null
-      ? customerWast
-      : pickField(null, 'wastage_pct', defaults, 'wastage_pct', line, 'wastage_pct')) as
-      | number
-      | null
-      | undefined,
+    wastage_pct: (() => {
+      if (stockLocked) {
+        const sw = line.wastage_pct
+        if (sw != null && Number.isFinite(Number(sw))) return Number(sw)
+      }
+      return (customerWast != null
+        ? customerWast
+        : pickField(null, 'wastage_pct', defaults, 'wastage_pct', line, 'wastage_pct')) as
+        | number
+        | null
+        | undefined
+    })(),
     mc_rate: line.mcUserLocked
       ? line.mc_rate
       : (customerMcForSlab(customerRow, rateSlab) ??
@@ -238,5 +260,21 @@ export function mergeDesignMasterIntoBillLine(
     displayMcBeforeDiscount: null,
     displayMcDiscountPct: null,
   }
-  return applyCustomerSlabToLine(merged, customerRow, rateSlab)
+  let out = applyCustomerSlabToLine(merged, customerRow, rateSlab)
+  if (giftStockSnap) {
+    const keepNum = (v: unknown) =>
+      v != null && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : undefined
+    out = {
+      ...out,
+      name: giftStockSnap.name || out.name,
+      wastage_pct: keepNum(giftStockSnap.wastage_pct) ?? out.wastage_pct,
+      mc_rate: keepNum(giftStockSnap.mc_rate) ?? out.mc_rate,
+      mc_rate_slab_r: keepNum(giftStockSnap.mc_rate_slab_r) ?? out.mc_rate_slab_r,
+      mc_rate_slab_r1: keepNum(giftStockSnap.mc_rate_slab_r1) ?? out.mc_rate_slab_r1,
+      mc_rate_slab_w: keepNum(giftStockSnap.mc_rate_slab_w) ?? out.mc_rate_slab_w,
+      mc_rate_slab_f: keepNum(giftStockSnap.mc_rate_slab_f) ?? out.mc_rate_slab_f,
+      mc_type: giftStockSnap.mc_type ?? out.mc_type,
+    }
+  }
+  return out
 }

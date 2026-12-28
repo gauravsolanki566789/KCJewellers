@@ -359,7 +359,9 @@ async function enrichStockPieceFromCatalog(query, piece) {
             next.gross_weight = Number(cat.gross_weight);
         }
         if (isGift) {
-            next.wastage_pct = cat.wastage_pct != null ? Number(cat.wastage_pct) : 0;
+            if (piece.wastage_pct == null || piece.wastage_pct === '') {
+                next.wastage_pct = cat.wastage_pct != null ? Number(cat.wastage_pct) : 0;
+            }
         } else if (cat.wastage_pct != null && (piece.wastage_pct == null || piece.wastage_pct === '')) {
             next.wastage_pct = Number(cat.wastage_pct);
         }

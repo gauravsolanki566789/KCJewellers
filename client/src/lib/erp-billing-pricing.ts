@@ -328,6 +328,26 @@ export function isShippingChargeLine(line: ErpBillLine): boolean {
   return line.manualCategory === 'shipping'
 }
 
+export function erpLineTagPcs(line: ErpBillLine): number | null {
+  const t = Number(line.tag_pcs)
+  if (Number.isFinite(t) && t > 0) return t
+  return null
+}
+
+/** Grid / PDF PCS column — estimates may show tag PCS while billing still uses `qty`. */
+export function erpLineDisplayPcs(line: ErpBillLine, opts?: { estimate?: boolean }): number {
+  if (opts?.estimate) {
+    const tag = erpLineTagPcs(line)
+    if (tag != null) return tag
+  }
+  if (line.manualCategory === 'gift' || line.mrpMode) {
+    const parsed = Number(line.qty)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+    return 0
+  }
+  return line.qty ?? 1
+}
+
 /** PCS for footer / PDF item counts — shipping and zero-qty gift rows do not add. */
 export function erpLineBillPieceCount(line: ErpBillLine): number {
   if (isShippingChargeLine(line)) return 0

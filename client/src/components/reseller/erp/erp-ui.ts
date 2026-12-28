@@ -131,6 +131,8 @@ export type ErpBillLine = {
   style_code?: string
   size?: string | null
   qty: number
+  /** PCS printed on the physical tag (one stock row). Estimates show this; ₹ math uses `qty`. */
+  tag_pcs?: number | null
   unitInr?: number | null
   lineTotalInr?: number | null
   weightGm?: number | null

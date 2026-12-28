@@ -21,7 +21,7 @@ import {
   groupBillLinesForSummaryPdf,
   lineShowsMcRPdfColumn,
 } from '@/lib/erp-quote-pdf-summary'
-import { isPiecePricedBillLine, parseSlabSettingsFromUser } from '@/lib/erp-billing-pricing'
+import { erpLineDisplayPcs, isPiecePricedBillLine, parseSlabSettingsFromUser } from '@/lib/erp-billing-pricing'
 import { parseResellerSlabSettings, type ResellerSlabSettings } from '@/lib/catalog-slab-pricing'
 import { giftMrpFixedColumnDisplay } from '@/lib/erp-gift-mrp-pricing'
 import { erpBillLineNameDisplay, erpBillLineSkuDisplay } from '@/lib/erp-billing-shortcuts'
@@ -483,7 +483,7 @@ function cell(
       return mv != null ? String(mv) : '—'
     }
     case 'pcs':
-      return String(line.qty ?? 1)
+      return String(erpLineDisplayPcs(line, { estimate: true }))
     case 'bagWt':
       return line.bag_wt != null ? `${line.bag_wt}` : '—'
     case 'bags':

@@ -35,6 +35,8 @@ import {
   resolveErpSilverMetalRatePerG,
   type ErpRateSlab,
   erpSlabUsesWholesaleMetal,
+  erpLineDisplayPcs,
+  erpLineTagPcs,
   isWholesalePieceSlab,
   mcSlabFieldForBillingSlab,
 } from '@/lib/erp-billing-pricing'
@@ -378,6 +380,10 @@ function productToLine(p: ErpProductHit, code: string, slab: ErpRateSlab = 'R'):
     size: p.size ?? null,
     /** One stock tag scan = one bill line (tag PCS is label-only, not bill qty). */
     qty: shippingStock ? 0 : 1,
+    tag_pcs: (() => {
+      const n = Number(p.pcs)
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : null
+    })(),
     originalWeightGm: wt,
     weightGm: wt,
     gross_weight: p.gross_weight ?? null,
@@ -2949,11 +2955,16 @@ export function ErpBillingWorkspace() {
       }
       case 'mc_type':
         return line.mc_type ?? ''
-      case 'qty':
+      case 'qty': {
+        const estimatePcs =
+          editingBillType === 'estimate' ? erpLineDisplayPcs(line, { estimate: true }) : null
         if (line.manualCategory === 'gift' || line.mrpMode) {
+          if (estimatePcs != null && estimatePcs > 0) return estimatePcs
           return line.qty != null && Number(line.qty) > 0 ? line.qty : ''
         }
+        if (estimatePcs != null) return estimatePcs
         return line.qty ?? 1
+      }
       case 'box_charges':
         return line.box_charges ?? 0
       case 'stone_charges':
@@ -4479,6 +4490,10 @@ export function ErpBillingWorkspace() {
                           const refKey = `${lineKey}-${String(k)}`
                           const isManualFocused = manualFocus?.lineKey === lineKey && manualFocus.field === k
                           const isNumericField = NUMERIC_EDIT_KEYS.includes(k)
+                          const tagPcsEstimateReadOnly =
+                            k === 'qty' &&
+                            editingBillType === 'estimate' &&
+                            erpLineTagPcs(line) != null
                           return (
                             <td key={col.key} className="px-1 py-1">
                               <input
@@ -4493,11 +4508,13 @@ export function ErpBillingWorkspace() {
                                     ? `border-emerald-300 bg-white ${scannedProductsInputTextCls}`
                                     : `border-[var(--color-slate-700,#e8e4df)] bg-white ${scannedProductsInputTextCls}`
                                 } ${goldSlabRMcReadOnly ? 'bg-[var(--color-slate-900,#faf8f4)] text-[var(--color-jewelry-black,#1a1814)]/80' : ''}`}
-                                readOnly={goldSlabRMcReadOnly}
+                                readOnly={goldSlabRMcReadOnly || tagPcsEstimateReadOnly}
                                 title={
-                                  goldSlabRMcReadOnly
-                                    ? mcHint || 'Slab R gold — MC from catalogue (edit MC column on manual rows)'
-                                    : undefined
+                                  tagPcsEstimateReadOnly
+                                    ? 'Tag PCS (for quote only). Billing still counts 1 piece.'
+                                    : goldSlabRMcReadOnly
+                                      ? mcHint || 'Slab R gold — MC from catalogue (edit MC column on manual rows)'
+                                      : undefined
                                 }
                                 value={
                                   isNumericField
